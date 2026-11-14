@@ -55,5 +55,20 @@
             <version>${platform.version}</version>
             <scope>test</scope>
         </dependency>
+        <!-- The rendering script service, which the displayers use to escape what they output. -->
+        <dependency>
+            <groupId>org.xwiki.platform</groupId>
+            <artifactId>xwiki-platform-rendering-xwiki</artifactId>
+            <version>${platform.version}</version>
+            <type>test-jar</type>
+            <scope>test</scope>
+        </dependency>
+        <!-- The macros of the skin, which the displayers use. -->
+        <dependency>
+            <groupId>org.xwiki.platform</groupId>
+            <artifactId>xwiki-platform-web-templates</artifactId>
+            <version>${platform.version}</version>
+            <scope>test</scope>
+        </dependency>
     </dependencies>
 </project>
