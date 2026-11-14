@@ -20,13 +20,17 @@
 package org.xwiki.contrib.llm.internal.xwikistore;
 
 import java.util.ArrayList;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 
 import javax.inject.Inject;
+import javax.inject.Provider;
 import javax.inject.Singleton;
 
+import org.apache.commons.lang3.StringUtils;
 import org.apache.commons.lang3.exception.ExceptionUtils;
+import org.apache.tika.Tika;
 import org.slf4j.Logger;
 import org.xwiki.component.annotation.Component;
 import org.xwiki.contrib.llm.internal.IndexableXDOMNormalizer;
@@ -43,13 +47,15 @@ import org.xwiki.rendering.parser.MissingParserException;
 import org.xwiki.rendering.parser.ParseException;
 import org.xwiki.rendering.syntax.Syntax;
 
+import com.xpn.xwiki.XWikiContext;
+import com.xpn.xwiki.doc.XWikiAttachment;
 import com.xpn.xwiki.doc.XWikiDocument;
 import com.xpn.xwiki.objects.classes.PropertyClass;
 import com.xpn.xwiki.objects.classes.TextAreaClass;
 
 /**
  * Builds the indexed body of a wiki page ({@link XWikiDocumentDocument#getIndexableXDOM()}) from its content and
- * from the given objects and attachments. The content and wiki text
+ * from the given objects and attachments, and extracts the text of attachments. The content and wiki text
  * properties are parsed but not executed, and their macros are replaced by their content
  * ({@link IndexableXDOMNormalizer}). Plain text properties and the text of attachments are kept as plain text,
  * Velocity properties are left out.
@@ -71,6 +77,11 @@ public class XWikiDocumentIndexableXDOMBuilder
 
     @Inject
     private Logger logger;
+
+    @Inject
+    private Provider<XWikiContext> contextProvider;
+
+    private final Tika tika = new Tika();
 
     /**
      * An object selected for indexing.
@@ -115,6 +126,31 @@ public class XWikiDocumentIndexableXDOMBuilder
             blocks.add(new RawBlock(text, Syntax.PLAIN_1_0));
         });
         return new XDOM(blocks, new MetaData(Map.of(MetaData.SYNTAX, syntax)));
+    }
+
+    /**
+     * Extract the text of the attachments of a page. An attachment whose text cannot be extracted is logged and left
+     * out.
+     *
+     * @param document the page
+     * @return the text of the attachments of the page that have text, by file name, in the order of the page
+     */
+    public Map<String, String> getAttachmentTexts(XWikiDocument document)
+    {
+        XWikiContext context = this.contextProvider.get();
+        Map<String, String> result = new LinkedHashMap<>();
+        for (XWikiAttachment attachment : document.getAttachmentList()) {
+            try {
+                String content = this.tika.parseToString(attachment.getContentInputStream(context));
+                if (StringUtils.isNotBlank(content)) {
+                    result.put(attachment.getFilename(), content);
+                }
+            } catch (Exception e) {
+                this.logger.warn("Failed to extract the text of the attachment [{}] of document [{}]: [{}]",
+                    attachment.getFilename(), document.getDocumentReference(), ExceptionUtils.getRootCauseMessage(e));
+            }
+        }
+        return result;
     }
 
     private List<Block> getObjectBlocks(ObjectSection object, XWikiDocument document, Syntax syntax)
