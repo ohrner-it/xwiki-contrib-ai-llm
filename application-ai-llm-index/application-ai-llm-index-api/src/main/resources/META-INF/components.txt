@@ -10,6 +10,7 @@ org.xwiki.contrib.llm.internal.DefaultCollection
 org.xwiki.contrib.llm.internal.DefaultDocument
 org.xwiki.contrib.llm.internal.InternalDocumentStore
 org.xwiki.contrib.llm.internal.MaxCharsChunkingMethod
+org.xwiki.contrib.llm.internal.SectionsChunkingMethod
 org.xwiki.contrib.llm.internal.IndexTextRenderer
 org.xwiki.contrib.llm.internal.IndexableXDOMNormalizer
 org.xwiki.contrib.llm.internal.WriteAttribution
