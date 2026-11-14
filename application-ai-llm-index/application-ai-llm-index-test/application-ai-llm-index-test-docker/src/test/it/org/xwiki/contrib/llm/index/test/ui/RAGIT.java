@@ -49,6 +49,7 @@ import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 
 import static org.hamcrest.MatcherAssert.assertThat;
+import static org.hamcrest.Matchers.allOf;
 import static org.hamcrest.Matchers.containsString;
 import static org.hamcrest.Matchers.hasItem;
 import static org.junit.jupiter.api.Assertions.assertEquals;
@@ -118,7 +119,7 @@ class RAGIT
             "chunkingOverlapOffset", "0", "rightsCheckMethod", "public", "queryGroups", ALL_USERS);
         DocumentReference lighthouse = new DocumentReference("Lighthouse", contentSpace);
         setup.createPage(lighthouse, FACT, "Lighthouse");
-        waitUntilIndexed(setup, testReference.getWikiReference().getName(), "Blauberg lighthouse keeper", ADMIN);
+        waitUntilIndexed(setup, testReference.getWikiReference().getName(), COLLECTION, "Blauberg lighthouse keeper");
 
         DocumentReference ragModel = new DocumentReference("RAGModel", testSpace);
         AIFixtures.addChatModel(setup, ragModel, "RAG model", SERVER, "stub-chat", ALL_USERS);
@@ -143,20 +144,63 @@ class RAGIT
         assertThat(systemMessages, hasItem(containsString(FACT)));
     }
 
+    @Test
+    @Order(2)
+    void answerWithTheContextOfASectionAndItsHeadings(TestUtils setup, TestReference testReference) throws Exception
+    {
+        setup.login(ADMIN, PASSWORD);
+        SpaceReference testSpace = testReference.getLastSpaceReference();
+        DocumentReference embeddingModel = new DocumentReference("Embeddings", testSpace);
+        AIFixtures.addEmbeddingModel(setup, embeddingModel, "Stub embeddings", SERVER, "stub-embeddings", ALL_USERS);
+        // A collection chunking its pages by their sections.
+        SpaceReference contentSpace = new SpaceReference("Content", testSpace);
+        String sectionsCollection = "Sections";
+        DocumentReference collection = new DocumentReference("WebHome",
+            new SpaceReference(sectionsCollection, new SpaceReference("Collections", new SpaceReference("AI",
+                testReference.getWikiReference()))));
+        setup.createPage(collection, "", "Sections");
+        setup.addObject(collection, "AI.Collections.Code.CollectionsClass", "id", sectionsCollection,
+            "documentStore", "xwiki", "embeddingModel", setup.serializeLocalReference(embeddingModel),
+            "documentSpaces", setup.serializeLocalReference(contentSpace), "chunkingMethod", "sections",
+            "chunkingMaxSize", "1000", "chunkingOverlapOffset", "0", "rightsCheckMethod", "public", "queryGroups",
+            ALL_USERS);
+        setup.createPage(new DocumentReference("Lighthouse", contentSpace), "= Keepers =\n\n" + FACT, "Lighthouse");
+        waitUntilIndexed(setup, testReference.getWikiReference().getName(), sectionsCollection,
+            "Blauberg lighthouse keeper");
+        DocumentReference ragModel = new DocumentReference("RAGModel", testSpace);
+        AIFixtures.addChatModel(setup, ragModel, "Sections model", SERVER, "stub-chat", ALL_USERS);
+        setup.addObject(ragModel, "AI.Code.RAGChatRequestFilterClass", "collections", sectionsCollection,
+            "maxResults", "3");
+
+        setup.login("RAGUser", PASSWORD);
+        setup.gotoPage(testReference);
+        new ChatWidgetElement().open().selectModel("Sections model").setStream(true).send("Who is the keeper?");
+
+        // The chunk sent as context starts with where it is: the title of the page and the heading of the section.
+        List<JsonNode> requests = aiServer.getChatRequests();
+        List<String> systemMessages = new ArrayList<>();
+        for (JsonNode message : requests.get(requests.size() - 1).path("messages")) {
+            if ("system".equals(message.path("role").asText())) {
+                systemMessages.add(message.path("content").asText());
+            }
+        }
+        assertThat(systemMessages, hasItem(allOf(containsString("Lighthouse > Keepers"), containsString(FACT))));
+    }
+
     /**
      * Waits until a search of the collection finds the page: the pages of a collection are indexed in the background.
      *
      * @param wiki the wiki of the collection
+     * @param collectionId the collection to search, as the collection administrator
      * @param query the text to search
-     * @param user a user who may search the collection
      */
-    private static void waitUntilIndexed(TestUtils setup, String wiki, String query, String user)
+    private static void waitUntilIndexed(TestUtils setup, String wiki, String collectionId, String query)
     {
         HttpClient client = HttpClient.newHttpClient();
         String credentials = "Basic "
-            + Base64.getEncoder().encodeToString((user + ":" + PASSWORD).getBytes(StandardCharsets.UTF_8));
+            + Base64.getEncoder().encodeToString((ADMIN + ":" + PASSWORD).getBytes(StandardCharsets.UTF_8));
         String aiLLM = setup.rest().getBaseURL() + "/wikis/" + wiki + "/aiLLM/";
-        HttpRequest search = HttpRequest.newBuilder(URI.create(aiLLM + "search?collection=" + COLLECTION + "&query="
+        HttpRequest search = HttpRequest.newBuilder(URI.create(aiLLM + "search?collection=" + collectionId + "&query="
                 + URLEncoder.encode(query, StandardCharsets.UTF_8)))
             .header("Accept", "application/json").header("Authorization", credentials)
             .POST(HttpRequest.BodyPublishers.noBody()).build();
@@ -167,7 +211,7 @@ class RAGIT
                 return foundFact(lastResults[0]);
             }, 60);
         } catch (TimeoutException e) {
-            HttpRequest collection = HttpRequest.newBuilder(URI.create(aiLLM + "collections/" + COLLECTION))
+            HttpRequest collection = HttpRequest.newBuilder(URI.create(aiLLM + "collections/" + collectionId))
                 .header("Accept", "application/json").header("Authorization", credentials).GET().build();
             throw new AssertionError("The collection [" + send(client, collection) + "] has not indexed the page; the "
                 + "last search found [" + lastResults[0] + "]", e);
