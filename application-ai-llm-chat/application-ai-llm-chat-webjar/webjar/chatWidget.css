@@ -424,3 +424,11 @@ button#new-conv {
 .expand-icon {
     float: right;
 }
+
+/* The chat is not part of the page: leave it out of printed pages and PDF exports. */
+@media print {
+    #chat-widget,
+    #toggle-chat-button {
+        display: none;
+    }
+}
