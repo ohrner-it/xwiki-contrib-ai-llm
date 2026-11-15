@@ -60,6 +60,15 @@ class SectionsChunkingMethodTest
 
     private static final String P3 = "Gamma " + "c".repeat(34);
 
+    private static final String S1 = "First paragraph here. It has two sentences.";
+
+    private static final String S2 = "Second paragraph is short.";
+
+    private static final String S3 = "Third paragraph closes the section now.";
+
+    private static final String LONG_PARAGRAPH =
+        "Long paragraph number 1 goes here. Long paragraph number 2 goes here. Long paragraph number 3 goes here.";
+
     @InjectComponentManager
     private MockitoComponentManager componentManager;
 
@@ -137,6 +146,160 @@ class SectionsChunkingMethodTest
 
         assertChunks(List.of("Page > A\n\nThe first sentence is here.",
             "Page > A\n\nis here. The second one follows now.", "Page > A\n\nnow. The third ends it."));
+    }
+
+    @Test
+    void chunksOfASectionSplitBetweenBlocksOverlapByWholeLines() throws Exception
+    {
+        setUpDocument("= A =\n\n%s\n\n%s\n\n%s".formatted(S1, S2, S3), 100);
+        when(this.collection.getChunkingOverlapOffset()).thenReturn(30);
+
+        List<ChunkText> chunks = this.chunkingMethod.chunk(this.collection, this.document);
+
+        // The text of the document is "# A", S1, S2, S3, separated by empty lines: S1 is at 5 to 48, S2 at 50 to 76,
+        // S3 at 78 to 117. S2 is shorter than the overlap and starts a line, so the second chunk repeats it whole.
+        assertEquals(List.of(new ChunkText("Page > A\n\n" + S1 + "\n\n" + S2, 5, 76),
+            new ChunkText("Page > A\n\n" + S2 + "\n\n" + S3, 50, 117)), chunks);
+    }
+
+    @Test
+    void chunksOfASectionSplitBetweenBlocksOverlapBySentences() throws Exception
+    {
+        setUpDocument("= A =\n\n%s\n\n%s".formatted(S1, S2), 70);
+        when(this.collection.getChunkingOverlapOffset()).thenReturn(30);
+
+        List<ChunkText> chunks = this.chunkingMethod.chunk(this.collection, this.document);
+
+        // S1 is longer than the overlap: the second chunk repeats its last sentence, which starts at 48 - 21.
+        assertEquals(List.of(new ChunkText("Page > A\n\n" + S1, 5, 48),
+            new ChunkText("Page > A\n\nIt has two sentences.\n\n" + S2, 27, 76)), chunks);
+    }
+
+    @Test
+    void chunksBeforeAndAfterABlockSplitOnItsOwnOverlapToo() throws Exception
+    {
+        setUpDocument("= A =\n\nShort one.\n\nThe first sentence is here. The second one follows now. The third ends "
+            + "it.\n\nShort two.", 50);
+        when(this.collection.getChunkingOverlapOffset()).thenReturn(12);
+
+        List<ChunkText> chunks = this.chunkingMethod.chunk(this.collection, this.document);
+
+        // The text of the document is "# A", "Short one." at 5 to 15, the paragraph at 17 to 91 and "Short two." at
+        // 93 to 103. "Short one." has neither a line nor a sentence start after its beginning, so only its last word is
+        // repeated.
+        assertEquals(List.of(new ChunkText("Page > A\n\nShort one.", 5, 15),
+            new ChunkText("Page > A\n\none.\n\nThe first sentence is here.", 11, 45),
+            new ChunkText("Page > A\n\nis here. The second one follows now.", 36, 73),
+            new ChunkText("Page > A\n\nfollows now. The third ends it.", 60, 91),
+            new ChunkText("Page > A\n\nends it.\n\nShort two.", 83, 103)), chunks);
+    }
+
+    @Test
+    void leadIsNotAChunkOfItsOwn() throws Exception
+    {
+        setUpDocument("= A =\n\nIntro. Nineteen chars yes.\n\nAlpha beta gamma delta. Epsilon zeta eta theta iota.",
+            50);
+        when(this.collection.getChunkingOverlapOffset()).thenReturn(19);
+
+        // Each piece takes more than half of the new text that fits beside its overlap.
+        assertChunks(List.of("Page > A\n\nIntro. Nineteen chars yes.",
+            "Page > A\n\nNineteen chars yes.\n\nAlpha beta gamma", "Page > A\n\nAlpha beta gamma delta. Epsilon zeta",
+            "Page > A\n\nEpsilon zeta eta theta iota."));
+    }
+
+    @Test
+    void piecesOfAParagraphWithAnEmptyLineOverlap() throws Exception
+    {
+        setUpDocument(
+            "= A =\n\n* (((\nFirst paragraph of the item is here.\n\nSecond paragraph of the item is here.\n)))", 80);
+        when(this.collection.getChunkingOverlapOffset()).thenReturn(15);
+
+        List<ChunkText> chunks = this.chunkingMethod.chunk(this.collection, this.document);
+
+        // The item is split as text after the empty line; the overlap is counted from the end of its first paragraph.
+        assertEquals(List.of(new ChunkText("Page > A\n\n- First paragraph of the item is here.", 5, 84),
+            new ChunkText("Page > A\n\nitem is here.\n\n  Second paragraph of the item is here.", 5, 84)), chunks);
+    }
+
+    @Test
+    void tableAfterALeadStillRepeatsItsRows() throws Exception
+    {
+        setUpDocument("= T =\n\nIntro text. Last bit.\n\n|=H1|=H2\n|a1|b1\n|a2|b2\n|a3|b3\n\nAfter the table.", 60);
+        when(this.collection.getChunkingOverlapOffset()).thenReturn(15);
+
+        List<ChunkText> chunks = this.chunkingMethod.chunk(this.collection, this.document);
+
+        // The paragraph is at 5 to 26, its last sentence from 17, the table at 28 to 89 and the last paragraph at 91 to
+        // 107. The rows of the table are no text to take a lead from.
+        assertEquals(List.of(new ChunkText("Page > T\n\nIntro text. Last bit.", 5, 26),
+            new ChunkText("Page > T\n\nLast bit.\n\n| H1 | H2 |\n| --- | --- |\n| a1 | b1 |", 17, 89),
+            new ChunkText("Page > T\n\n| H1 | H2 |\n| --- | --- |\n| a1 | b1 |\n| a2 | b2 |", 28, 89),
+            new ChunkText("Page > T\n\n| H1 | H2 |\n| --- | --- |\n| a2 | b2 |\n| a3 | b3 |", 28, 89),
+            new ChunkText("Page > T\n\nAfter the table.", 91, 107)), chunks);
+    }
+
+    @Test
+    void leadTakesTheLastWholeParagraphsThatFitButNotAllOfThem() throws Exception
+    {
+        setUpDocument("= A =\n\nA one.\n\nB two.\n\nC three.\n\n" + LONG_PARAGRAPH, 80);
+        when(this.collection.getChunkingOverlapOffset()).thenReturn(30);
+
+        List<ChunkText> chunks = this.chunkingMethod.chunk(this.collection, this.document);
+
+        // "A one." is at 5 to 11, "B two." at 13 to 19, "C three." at 21 to 29 and the long paragraph at 31 to 135. All
+        // three short paragraphs would fit into the overlap, but the lead never repeats a whole chunk.
+        assertEquals(List.of(new ChunkText("Page > A\n\nA one.\n\nB two.\n\nC three.", 5, 29),
+            new ChunkText("Page > A\n\nB two.\n\nC three.\n\nLong paragraph number 1 goes here.", 13, 66),
+            new ChunkText("Page > A\n\nparagraph number 1 goes here. Long paragraph number 2 goes here.", 36, 101),
+            new ChunkText("Page > A\n\nparagraph number 2 goes here. Long paragraph number 3 goes here.", 71, 135)),
+            chunks);
+    }
+
+    @Test
+    void codeBlockGivesNoLead() throws Exception
+    {
+        setUpDocument("= C =\n\n{{{\nline one\nline two\nline three\n}}}\n\nAfter the code block here.", 50);
+        when(this.collection.getChunkingOverlapOffset()).thenReturn(20);
+
+        assertChunks(List.of("Page > C\n\n```\nline one\nline two\nline three\n```",
+            "Page > C\n\nAfter the code block here."));
+    }
+
+    @Test
+    void chunksOfDifferentSectionsDoNotOverlap() throws Exception
+    {
+        setUpDocument("= A =\n\n%s\n\n= B =\n\n%s".formatted(S1, S2), 60);
+        when(this.collection.getChunkingOverlapOffset()).thenReturn(30);
+
+        assertChunks(List.of("Page > A\n\n" + S1, "Page > B\n\n" + S2));
+    }
+
+    @Test
+    void piecesOfATableOverlapByWholeRows() throws Exception
+    {
+        setUpDocument("= T =\n\n|=H1|=H2\n|a1|b1\n|a2|b2\n|a3|b3", 60);
+        when(this.collection.getChunkingOverlapOffset()).thenReturn(15);
+
+        assertChunks(List.of("Page > T\n\n| H1 | H2 |\n| --- | --- |\n| a1 | b1 |\n| a2 | b2 |",
+            "Page > T\n\n| H1 | H2 |\n| --- | --- |\n| a2 | b2 |\n| a3 | b3 |"));
+    }
+
+    @Test
+    void piecesOfAListOverlapByWholeItemsKeepingTheNumbers() throws Exception
+    {
+        setUpDocument("= L =\n\n1. first item\n1. second item\n1. third item", 40);
+        when(this.collection.getChunkingOverlapOffset()).thenReturn(15);
+
+        assertChunks(List.of("Page > L\n\n1. first item\n2. second item", "Page > L\n\n2. second item\n3. third item"));
+    }
+
+    @Test
+    void piecesOfACodeBlockOverlapByWholeLines() throws Exception
+    {
+        setUpDocument("= C =\n\n{{{\nline one\nline two\nline three\n}}}", 40);
+        when(this.collection.getChunkingOverlapOffset()).thenReturn(10);
+
+        assertChunks(List.of("Page > C\n\n```\nline one\nline two\n```", "Page > C\n\n```\nline two\nline three\n```"));
     }
 
     @Test

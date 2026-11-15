@@ -44,7 +44,8 @@ import org.xwiki.contrib.llm.internal.TextSplitter.Piece;
  * common headings are lines of the text. A breadcrumb longer than a quarter of the maximum size is shortened by
  * replacing elements after the first one by an ellipsis, and cut at that length when this is not enough.</li>
  * <li>A section that does not fit into a chunk on its own is split between its blocks, and a block that does not fit
- * is split by {@link BlockSplitter}.</li>
+ * is split by {@link BlockSplitter}. The chunks of a split section overlap by up to the overlap length; chunks of
+ * different sections do not overlap, as each starts with the headings it belongs to.</li>
  * </ul>
  * The maximum size applies to the whole text of a chunk, breadcrumb included, as that is the text that is embedded.
  *
@@ -73,7 +74,7 @@ final class SectionPacker
      * @param renderer the renderer of split blocks
      * @param documentBreadcrumb the breadcrumb of the document
      * @param maxSize the maximum size of a chunk, at least 10
-     * @param overlap the overlap between the pieces of a text that is split, smaller than half the maximum size
+     * @param overlap the maximum overlap between the chunks of a section that is split
      * @param locale the language of the document
      */
     SectionPacker(IndexTextRenderer renderer, List<String> documentBreadcrumb, int maxSize, int overlap,
@@ -174,44 +175,100 @@ final class SectionPacker
 
     /**
      * Split a section that does not fit into a chunk on its own: as many blocks as fit go into one chunk, a block
-     * that does not fit by itself is split into several chunks.
+     * that does not fit by itself is split into several chunks. Each chunk after the first one starts with a lead, the
+     * end of the chunk before (see {@link #getLead(List, int, TextSplitter)}), as far as it fits.
      */
     private List<ChunkText> split(Section section)
     {
         String breadcrumb = getBreadcrumb(section.path());
         int maxLength = Math.max(1, this.maxSize - withBreadcrumb(breadcrumb, "").length());
         // The overlap is limited by the space the breadcrumb leaves.
-        TextSplitter textSplitter = new TextSplitter(maxLength, Math.min(this.overlap, (maxLength - 1) / 2),
-            this.locale);
-        BlockSplitter blockSplitter = new BlockSplitter(this.renderer, textSplitter, maxLength);
+        int maxOverlap = Math.min(this.overlap, (maxLength - 1) / 2);
+        TextSplitter textSplitter = new TextSplitter(maxLength, maxOverlap, this.locale);
+        BlockSplitter blockSplitter = new BlockSplitter(this.renderer, textSplitter, maxLength, maxOverlap);
 
         List<ChunkText> result = new ArrayList<>();
+        // The parts of the chunk being filled, and those of the chunk before, which the lead is taken from.
         List<Part> pending = new ArrayList<>();
+        List<Part> previous = List.of();
         for (Part part : section.parts()) {
+            if (!pending.isEmpty() && join(pending).length() + EMPTY_LINE.length() + part.text().length()
+                > maxLength) {
+                result.add(toChunk(breadcrumb, pending));
+                previous = pending;
+                pending = new ArrayList<>();
+            }
             if (part.text().length() > maxLength) {
-                addChunk(result, breadcrumb, pending);
-                pending.clear();
-                for (Piece piece : blockSplitter.split(part)) {
-                    result.add(new ChunkText(withBreadcrumb(breadcrumb, piece.text()), piece.start(), piece.end()));
-                }
+                Part lead = getLead(previous, maxOverlap, textSplitter);
+                List<Piece> pieces = blockSplitter.split(part, lead);
+                pieces.forEach(piece -> result.add(
+                    new ChunkText(withBreadcrumb(breadcrumb, piece.text()), piece.start(), piece.end())));
+                // The last piece of a split table, list or code block is no text to take a lead from.
+                previous = pieces.isEmpty() || !isText(part) ? List.of()
+                    : List.of(toPart(pieces.get(pieces.size() - 1)));
             } else {
-                if (!pending.isEmpty() && join(pending).length() + EMPTY_LINE.length() + part.text().length()
-                    > maxLength) {
-                    addChunk(result, breadcrumb, pending);
-                    pending.clear();
+                if (pending.isEmpty()) {
+                    // The lead and the block have to fit together.
+                    Part lead = getLead(previous,
+                        Math.min(maxOverlap, maxLength - EMPTY_LINE.length() - part.text().length()), textSplitter);
+                    if (lead != null) {
+                        pending.add(lead);
+                    }
                 }
                 pending.add(part);
             }
         }
-        addChunk(result, breadcrumb, pending);
+        if (!pending.isEmpty()) {
+            result.add(toChunk(breadcrumb, pending));
+        }
         return result;
     }
 
-    private static void addChunk(List<ChunkText> chunks, String breadcrumb, List<Part> parts)
+    /**
+     * Take the lead of the next chunk from the end of a chunk: its last text blocks that fit as a whole, but never all
+     * of its blocks; otherwise the end of its last text block (see
+     * {@link TextSplitter#getOverlapStart(String, int, int, int)}). A table, list or code block gives no lead: cut out
+     * of its rendered text, the lead could be bare markup, and their own pieces already repeat rows, items or lines.
+     *
+     * @param parts the parts of the chunk
+     * @param length the maximum length of the lead
+     * @return the lead, or {@code null} for none
+     */
+    private static Part getLead(List<Part> parts, int length, TextSplitter textSplitter)
     {
-        if (!parts.isEmpty()) {
-            chunks.add(toChunk(breadcrumb, parts));
+        int first = parts.size();
+        int leadLength = -EMPTY_LINE.length();
+        while (first > 1 && isText(parts.get(first - 1))
+            && leadLength + EMPTY_LINE.length() + parts.get(first - 1).text().length() <= length) {
+            leadLength += EMPTY_LINE.length() + parts.get(first - 1).text().length();
+            first--;
         }
+        Part result = null;
+        if (first < parts.size()) {
+            List<Part> wholeParts = parts.subList(first, parts.size());
+            result = new Part(null, join(wholeParts), wholeParts.get(0).start(),
+                wholeParts.get(wholeParts.size() - 1).end());
+        } else if (!parts.isEmpty() && isText(parts.get(parts.size() - 1))) {
+            Part last = parts.get(parts.size() - 1);
+            String text = last.text();
+            int leadStart = textSplitter.getOverlapStart(text, 0, text.length(), length);
+            String lead = text.substring(leadStart).strip();
+            if (!lead.isEmpty()) {
+                int offset = text.indexOf(lead, leadStart);
+                result = new Part(null, lead, last.start() + offset, last.start() + offset + lead.length());
+            }
+        }
+        return result;
+    }
+
+    private static Part toPart(Piece piece)
+    {
+        return new Part(null, piece.text(), piece.start(), piece.end());
+    }
+
+    private static boolean isText(Part part)
+    {
+        return !BlockSplitter.isStructured(part.block());
     }
 
     private static ChunkText toChunk(String breadcrumb, List<Part> parts)
