@@ -30,11 +30,16 @@
   <artifactId>application-ai-llm-models-test-pageobjects</artifactId>
   <name>LLM - Models - Tests - Page Objects</name>
   <packaging>jar</packaging>
-  <description>Page objects of the chat for the functional tests.</description>
+  <description>Page objects of the chat and of the AI server administration for the functional tests.</description>
   <dependencies>
     <dependency>
       <groupId>org.xwiki.platform</groupId>
       <artifactId>xwiki-platform-test-ui</artifactId>
+      <version>${platform.version}</version>
+    </dependency>
+    <dependency>
+      <groupId>org.xwiki.platform</groupId>
+      <artifactId>xwiki-platform-administration-test-pageobjects</artifactId>
       <version>${platform.version}</version>
     </dependency>
   </dependencies>

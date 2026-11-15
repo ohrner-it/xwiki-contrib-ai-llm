@@ -44,6 +44,14 @@
       <type>xar</type>
       <scope>runtime</scope>
     </dependency>
+    <!-- The AI servers are configured in the wiki administration. -->
+    <dependency>
+      <groupId>org.xwiki.platform</groupId>
+      <artifactId>xwiki-platform-administration-ui</artifactId>
+      <version>${platform.version}</version>
+      <type>xar</type>
+      <scope>runtime</scope>
+    </dependency>
     <!-- Test dependencies. The test tools come first: they shadow a class of the Docker test framework. -->
     <dependency>
       <groupId>org.xwiki.contrib.llm</groupId>
