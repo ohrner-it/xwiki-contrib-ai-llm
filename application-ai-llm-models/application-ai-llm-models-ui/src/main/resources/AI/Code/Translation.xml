@@ -75,6 +75,7 @@ llm.config.test=Connection test
 llm.config.test.hint=The Test button checks the saved URL prefix and token of a server by requesting its list of models. \
     Save your changes before testing them.
 llm.config.test.button=Test
+llm.config.test.server={0}:
 llm.config.test.testing=Testing the connection...
 llm.config.test.error=The test could not be performed. Reload the page and try again.
 # The outcome messages get the number of models as {0} (set for SUCCESS) and the HTTP status of the answer of the
