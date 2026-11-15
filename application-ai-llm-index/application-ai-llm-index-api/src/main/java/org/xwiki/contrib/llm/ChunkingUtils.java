@@ -21,6 +21,7 @@ package org.xwiki.contrib.llm;
 
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 import java.util.function.Function;
 import java.util.stream.Collectors;
@@ -97,6 +98,9 @@ public class ChunkingUtils
         validateChunkSizeAndOffset(collection.getChunkingMaxSize(), collection.getChunkingOverlapOffset());
 
         List<ChunkText> texts = getChunkingMethod(collection).chunk(collection, document);
+        // Sorted, so that the chunks compare equal to the stored ones as long as nothing changed.
+        List<String> translationLocales =
+            document.getTranslationLocales().stream().map(Locale::toString).sorted().toList();
 
         XWikiContext context = this.contextProvider.get();
         List<Chunk> result = new ArrayList<>(texts.size());
@@ -110,6 +114,7 @@ public class ChunkingUtils
             chunk.setChunkIndex(result.size());
             chunk.setWiki(context.getWikiId());
             chunk.setStoreHint(collection.getDocumentStoreHint());
+            setTranslationFields(chunk, document.isTranslation(), translationLocales);
             chunk.computeId();
             result.add(chunk);
         }
@@ -131,6 +136,12 @@ public class ChunkingUtils
             throw new IndexException("The chunking method [%s] of the collection [%s] could not be loaded"
                 .formatted(hint, collection.getID()), e);
         }
+    }
+
+    private static void setTranslationFields(Chunk chunk, boolean translation, List<String> translationLocales)
+    {
+        chunk.setTranslation(translation);
+        chunk.setTranslationLocales(translationLocales);
     }
 
     private static void validateChunkSizeAndOffset(int maxChunkSize, int offset) throws IndexException

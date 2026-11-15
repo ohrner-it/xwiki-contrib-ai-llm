@@ -20,6 +20,7 @@
 package org.xwiki.contrib.llm;
 
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 
 import javax.inject.Named;
@@ -48,6 +49,7 @@ import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.Mockito.when;
 
 /**
@@ -138,6 +140,22 @@ class ChunkingUtilsTest
         assertEquals(2, chunks.size());
         assertChunk(chunks.get(0), 0, "First text", 0, 10);
         assertChunk(chunks.get(1), 1, "Second text", 8, 19);
+    }
+
+    @Test
+    void chunksCarryTheTranslationFieldsOfTheirDocument() throws Exception
+    {
+        when(this.chunkingMethod.chunk(this.collection, this.document))
+            .thenReturn(List.of(new ChunkText("First text", 0, 10), new ChunkText("Second text", 8, 19)));
+        when(this.document.isTranslation()).thenReturn(true);
+        when(this.document.getTranslationLocales()).thenReturn(List.of(Locale.GERMAN, Locale.ENGLISH));
+
+        List<Chunk> chunks = this.chunkingUtils.chunkDocument(this.collection, this.document);
+
+        // Sorted, so that a chunk compares equal to the stored one whatever the order of the translations.
+        assertEquals(List.of(List.of("de", "en"), List.of("de", "en")),
+            chunks.stream().map(Chunk::getTranslationLocales).toList());
+        assertTrue(chunks.stream().allMatch(Chunk::isTranslation));
     }
 
     @Test
