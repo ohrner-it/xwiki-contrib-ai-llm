@@ -81,7 +81,7 @@
   ## The test uses the saved configuration, which the REST resource finds by its saved name. The name is URL encoded,
   ## so the URL contains no character that is special in the HTML or the wiki syntax.
   #set ($serverName = "$!serverObject.getValue('Name')")
-  #set ($testURL = "${request.contextPath}/rest/wikis/$escapetool.url($xcontext.wikiId)/aiLLM/v1/servers/$escapetool.url($serverName)/test")
+  #set ($testURL = "${request.contextPath}/rest/wikis/$escapetool.url($services.wiki.currentWikiId)/aiLLM/v1/servers/$escapetool.url($serverName)/test")
   #set ($testButtonId = "llm-server-test-${serverObject.number}")
   #set ($testResultId = "llm-server-test-result-${serverObject.number}")
   ## The accessible name of the button is its label followed by the name of the server, taken from the name field.
