@@ -21,6 +21,7 @@ package org.xwiki.contrib.llm.ui;
 
 import java.util.List;
 
+import org.apache.commons.lang3.StringUtils;
 import org.jsoup.nodes.Document;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -62,6 +63,13 @@ class ModelsSheetPageTest extends PageTest
 
     private static final DocumentReference MODELS_CLASS = new DocumentReference("xwiki", CODE_SPACE, "ModelsClass");
 
+    /** The properties read for large language models only, in the order of the class. */
+    private static final List<String> LLM_PROPERTIES = List.of("contextSize", "reasoningEffort");
+
+    /** The properties read for embedding models only, in the order of the class. */
+    private static final List<String> EMBEDDING_PROPERTIES =
+        List.of("embeddingIndexPrefix", "embeddingQueryPrefix", "dimensions", "maximumParallelism");
+
     private static final DocumentReference MODEL = new DocumentReference("xwiki", List.of("AI", "Models"), "Test");
 
     // The AI server of a model is chosen from a list of the AI servers of the wiki, which the sheet displays.
@@ -91,12 +99,15 @@ class ModelsSheetPageTest extends PageTest
     }
 
     /**
-     * @return the number of the properties of the given model type that are shown or hidden: a property used by one
-     *     type of model only is wrapped in an element marked with that type, hidden for a model of the other type
+     * @return the properties of the given model type that are shown or hidden: a property used by one type of model
+     *     only is wrapped in an element marked with that type, hidden for a model of the other type; the page test
+     *     renders the label of a property as its translation key, which ends with the property name
      */
-    private static int count(Document page, String modelType, boolean hidden)
+    private static List<String> properties(Document page, String modelType, boolean hidden)
     {
-        return page.select("dl [data-model-type=" + modelType + "]" + (hidden ? "[hidden]" : ":not([hidden])")).size();
+        return page.select("dl [data-model-type=" + modelType + "]" + (hidden ? "[hidden]" : ":not([hidden])"))
+            .stream().map(wrapper -> StringUtils.substringAfterLast(wrapper.selectFirst("label").text(), "_"))
+            .toList();
     }
 
     @Test
@@ -105,8 +116,8 @@ class ModelsSheetPageTest extends PageTest
         Document page = renderModel("llm");
 
         assertEquals("llm", page.selectFirst(".llm-model-properties").attr("data-saved-model-type"));
-        assertEquals(1, count(page, "llm", false));
-        assertEquals(4, count(page, "emb", true));
+        assertEquals(LLM_PROPERTIES, properties(page, "llm", false));
+        assertEquals(EMBEDDING_PROPERTIES, properties(page, "emb", true));
         assertFalse(page.selectFirst(".llm-chat-filters").hasAttr("hidden"));
     }
 
@@ -115,8 +126,8 @@ class ModelsSheetPageTest extends PageTest
     {
         Document page = renderModel("emb");
 
-        assertEquals(4, count(page, "emb", false));
-        assertEquals(1, count(page, "llm", true));
+        assertEquals(EMBEDDING_PROPERTIES, properties(page, "emb", false));
+        assertEquals(LLM_PROPERTIES, properties(page, "llm", true));
         // The chat request filters are used by large language models only.
         assertTrue(page.selectFirst(".llm-chat-filters").hasAttr("hidden"));
     }
@@ -126,8 +137,8 @@ class ModelsSheetPageTest extends PageTest
     {
         Document page = renderModel("");
 
-        assertEquals(1, count(page, "llm", false));
-        assertEquals(4, count(page, "emb", false));
+        assertEquals(LLM_PROPERTIES, properties(page, "llm", false));
+        assertEquals(EMBEDDING_PROPERTIES, properties(page, "emb", false));
         assertFalse(page.selectFirst(".llm-chat-filters").hasAttr("hidden"));
     }
 

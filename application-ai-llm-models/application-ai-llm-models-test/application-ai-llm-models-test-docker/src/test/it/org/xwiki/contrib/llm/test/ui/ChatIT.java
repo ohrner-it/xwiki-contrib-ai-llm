@@ -154,19 +154,49 @@ class ChatIT
 
         // The model cannot be used either: the request does not reach the AI server.
         int requests = aiServer.getChatRequests().size();
-        String credentials = OTHER_USER + ":" + PASSWORD;
-        HttpRequest chatRequest = HttpRequest.newBuilder(URI.create(setup.rest().getBaseURL() + "/wikis/"
+        HttpResponse<String> response = chat(setup, testReference, OTHER_USER, "{\"model\":\""
+            + setup.serializeLocalReference(modelPage(testReference, "ChatModel"))
+            + "\",\"stream\":false,\"messages\":[{\"role\":\"user\",\"content\":\"Hello\"}]}");
+        assertNotEquals(200, response.statusCode(), response.body());
+        assertEquals(requests, aiServer.getChatRequests().size());
+    }
+
+    @Test
+    @Order(3)
+    void reasoningEffortOfTheModelGoesToTheAIServer(TestUtils setup, TestReference testReference) throws Exception
+    {
+        setup.loginAsSuperAdmin();
+        DocumentReference reasoningModel = modelPage(testReference, "ReasoningModel");
+        AIFixtures.addChatModel(setup, reasoningModel, "Reasoning model", SERVER, "stub-reasoning",
+            "XWiki.XWikiAllGroup");
+        setup.updateObject(reasoningModel, "AI.Models.Code.ModelsClass", 0, "reasoningEffort", "high");
+
+        // The effort configured on the model replaces the one the client asks for.
+        int requestCount = aiServer.getChatRequests().size();
+        HttpResponse<String> response = chat(setup, testReference, OTHER_USER, "{\"model\":\""
+            + setup.serializeLocalReference(reasoningModel) + "\",\"stream\":false,\"reasoning_effort\":\"low\","
+            + "\"messages\":[{\"role\":\"user\",\"content\":\"Think\"}]}");
+
+        assertEquals(200, response.statusCode(), response.body());
+        List<JsonNode> requests = aiServer.getChatRequests();
+        assertEquals(requestCount + 1, requests.size());
+        assertEquals("high", requests.get(requestCount).path("reasoning_effort").asText());
+    }
+
+    /**
+     * Sends a chat request to the OpenAI compatible API of the wiki, as a client application does.
+     */
+    private static HttpResponse<String> chat(TestUtils setup, TestReference testReference, String user, String body)
+        throws Exception
+    {
+        String credentials = user + ":" + PASSWORD;
+        HttpRequest request = HttpRequest.newBuilder(URI.create(setup.rest().getBaseURL() + "/wikis/"
                 + testReference.getWikiReference().getName() + "/aiLLM/v1/chat/completions"))
             .header("Content-Type", "application/json")
             .header("Authorization",
                 "Basic " + Base64.getEncoder().encodeToString(credentials.getBytes(StandardCharsets.UTF_8)))
-            .POST(HttpRequest.BodyPublishers.ofString("{\"model\":\""
-                + setup.serializeLocalReference(modelPage(testReference, "ChatModel"))
-                + "\",\"stream\":false,\"messages\":[{\"role\":\"user\",\"content\":\"Hello\"}]}"))
+            .POST(HttpRequest.BodyPublishers.ofString(body))
             .build();
-        HttpResponse<String> response =
-            HttpClient.newHttpClient().send(chatRequest, HttpResponse.BodyHandlers.ofString());
-        assertNotEquals(200, response.statusCode(), response.body());
-        assertEquals(requests, aiServer.getChatRequests().size());
+        return HttpClient.newHttpClient().send(request, HttpResponse.BodyHandlers.ofString());
     }
 }
