@@ -24,6 +24,7 @@ import java.util.Map;
 
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.RegisterExtension;
+import org.xwiki.contrib.llm.internal.IndexTextRenderer;
 import org.xwiki.contrib.llm.internal.IndexableXDOMNormalizer;
 import org.xwiki.contrib.llm.internal.xwikistore.XWikiDocumentIndexableXDOMBuilder.ObjectSection;
 import org.xwiki.contrib.llm.internal.xwikistore.XWikiDocumentIndexableXDOMBuilder.PropertyValue;
@@ -34,6 +35,7 @@ import org.xwiki.rendering.parser.ContentParser;
 import org.xwiki.rendering.parser.ParseException;
 import org.xwiki.rendering.syntax.Syntax;
 import org.xwiki.test.LogLevel;
+import org.xwiki.test.annotation.ComponentList;
 import org.xwiki.test.junit5.LogCaptureExtension;
 import org.xwiki.test.junit5.mockito.ComponentTest;
 import org.xwiki.test.junit5.mockito.InjectMockComponents;
@@ -54,6 +56,7 @@ import static org.mockito.Mockito.when;
  * @version $Id$
  */
 @ComponentTest
+@ComponentList(IndexTextRenderer.class)
 class XWikiDocumentIndexableXDOMBuilderTest
 {
     private static final DocumentReference DOCUMENT_REFERENCE = new DocumentReference("wiki", "Space", "Page");

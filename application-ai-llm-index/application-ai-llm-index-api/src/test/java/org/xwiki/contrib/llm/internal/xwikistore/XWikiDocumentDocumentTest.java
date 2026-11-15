@@ -46,9 +46,12 @@ import org.xwiki.contrib.llm.internal.IndexableXDOMNormalizer;
 import org.xwiki.localization.ContextualLocalizationManager;
 import org.xwiki.mail.GeneralMailConfiguration;
 import org.xwiki.model.reference.DocumentReference;
+import org.xwiki.rendering.block.ImageBlock;
 import org.xwiki.rendering.block.ParagraphBlock;
 import org.xwiki.rendering.block.WordBlock;
 import org.xwiki.rendering.block.XDOM;
+import org.xwiki.rendering.listener.reference.ResourceReference;
+import org.xwiki.rendering.listener.reference.ResourceType;
 import org.xwiki.rendering.parser.ContentParser;
 import org.xwiki.rendering.syntax.Syntax;
 import org.xwiki.test.annotation.ComponentList;
@@ -90,7 +93,7 @@ import static org.mockito.Mockito.when;
  */
 @ComponentTest
 @ReferenceComponentList
-@ComponentList({ IndexTextRenderer.class, XWikiDocumentIndexableXDOMBuilder.class })
+@ComponentList({ IndexTextRenderer.class, XWikiDocumentIndexableXDOMBuilder.class, XWikiDocumentAttachmentTexts.class })
 class XWikiDocumentDocumentTest
 {
     private static final String COLLECTION = "mycollection";
@@ -697,6 +700,32 @@ class XWikiDocumentDocumentTest
         setObjects(xObject);
 
         assertEquals("Page text", renderIndexableXDOM());
+    }
+
+    @Test
+    void getIndexableXDOMLeavesOutAPropertyWhoseValueHasNoText() throws Exception
+    {
+        setUpIndexableContent("Page text");
+        List<PropertyClass> properties = new ArrayList<>();
+        BaseObject xObject = mockObject(mockClass(properties));
+        properties.add(mockProperty(xObject, "poster", mockTextArea("FullyRenderedText")));
+        properties.add(mockProperty(xObject, "runtime"));
+        setObjects(xObject);
+        // An image without alternative text, like [[image:poster.png||width="64"]].
+        XDOM poster = new XDOM(List.of(new ParagraphBlock(List.of(
+            new ImageBlock(new ResourceReference("poster.png", ResourceType.ATTACHMENT), false,
+                Map.of("width", "64"))))));
+        when(this.contentParser.parse("posterValue", Syntax.XWIKI_2_1, DOCUMENT_REFERENCE.withoutLocale()))
+            .thenReturn(poster);
+
+        assertEquals("""
+            Page text
+
+            # Metadata of Type AI.XClass
+
+            ## Property runtime
+
+            runtimeValue""", renderIndexableXDOM());
     }
 
     @Test

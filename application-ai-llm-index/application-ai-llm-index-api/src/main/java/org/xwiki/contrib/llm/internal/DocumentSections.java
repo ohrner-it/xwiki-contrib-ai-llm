@@ -137,14 +137,36 @@ final class DocumentSections
     /**
      * @param xdom the document
      * @param renderer the renderer of the text of the blocks
-     * @return the sections of the document, in order; sections with neither heading nor content are left out
+     * @return the sections of the document, in order; sections with neither heading nor content, and sections with a
+     *     heading but neither content nor nested sections, are left out
      */
     static List<Section> of(XDOM xdom, IndexTextRenderer renderer)
     {
         DocumentSections documentSections = new DocumentSections(renderer);
         documentSections.walk(xdom.getChildren());
         documentSections.endSection();
-        return documentSections.sections;
+        return withoutEmptyLeaves(documentSections.sections);
+    }
+
+    /**
+     * Leave out the sections that have a heading but neither text nor nested sections, e.g. a heading followed only
+     * by an image without alternative text: their heading would stand alone in a chunk. A section without text stays
+     * when sections are nested in it, as its heading is part of their path.
+     */
+    private static List<Section> withoutEmptyLeaves(List<Section> sections)
+    {
+        // Backwards, so that a heading whose nested sections are all left out is left out too.
+        Deque<Section> result = new ArrayDeque<>();
+        for (int i = sections.size() - 1; i >= 0; i--) {
+            Section section = sections.get(i);
+            Section next = result.peekFirst();
+            boolean hasNestedSections = section.heading() != null && next != null
+                && next.path().contains(section.path().get(section.path().size() - 1));
+            if (section.heading() == null || !section.parts().isEmpty() || hasNestedSections) {
+                result.addFirst(section);
+            }
+        }
+        return List.copyOf(result);
     }
 
     private void walk(List<Block> blocks)

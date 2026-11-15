@@ -338,6 +338,24 @@ class SectionsChunkingMethodTest
     }
 
     @Test
+    void headingWithoutTextOrSubsectionsIsLeftOut() throws Exception
+    {
+        // The image has no alternative text, so the Poster section has no text, and no section is nested in it.
+        setUpDocument(
+            "= Movie =\n\nA film.\n\n== Poster ==\n\n[[image:poster.png||width=\"64\"]]\n\n== Runtime ==\n\n87", 1000);
+
+        assertChunks(List.of("Page > Movie\n\nA film.\n\n## Runtime\n\n87"));
+    }
+
+    @Test
+    void headingWhoseNestedSectionsAreAllWithoutTextIsLeftOutToo() throws Exception
+    {
+        setUpDocument("= A =\n\nText A.\n\n= B =\n\n== B1 ==\n\n[[image:b1.png]]\n\n= C =\n\nText C.", 1000);
+
+        assertChunks(List.of("Page\n\n# A\n\nText A.\n\n# C\n\nText C."));
+    }
+
+    @Test
     void documentWithoutTextHasNoChunks() throws Exception
     {
         setUpDocument("= Only a heading =", 80);

@@ -23,6 +23,7 @@ org.xwiki.contrib.llm.internal.CollectionIndexingTaskConsumer
 org.xwiki.contrib.llm.internal.xwikistore.XWikiDocumentCollectionIndexingTaskConsumer
 org.xwiki.contrib.llm.internal.xwikistore.XWikiDocumentDocument
 org.xwiki.contrib.llm.internal.xwikistore.XWikiDocumentIndexableXDOMBuilder
+org.xwiki.contrib.llm.internal.xwikistore.XWikiDocumentAttachmentTexts
 org.xwiki.contrib.llm.internal.xwikistore.XWikiDocumentDocumentIndexingTaskConsumer
 org.xwiki.contrib.llm.internal.xwikistore.XWikiDocumentStore
 org.xwiki.contrib.llm.internal.xwikistore.XWikiDocumentStoreHelper

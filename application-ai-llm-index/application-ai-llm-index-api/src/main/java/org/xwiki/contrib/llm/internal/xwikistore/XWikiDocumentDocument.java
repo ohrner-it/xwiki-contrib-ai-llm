@@ -169,6 +169,9 @@ public class XWikiDocumentDocument implements Document
     private XWikiDocumentIndexableXDOMBuilder xdomBuilder;
 
     @Inject
+    private XWikiDocumentAttachmentTexts attachmentTexts;
+
+    @Inject
     private XWikiDocumentStoreHelper storeHelper;
 
     /**
@@ -310,7 +313,7 @@ public class XWikiDocumentDocument implements Document
             List<ObjectSection> objectSections =
                 objects.stream().map(object -> getObjectSection(object, context)).toList();
             return this.xdomBuilder.build(this.xWikiDocument, objectSections,
-                this.xdomBuilder.getAttachmentTexts(this.xWikiDocument));
+                this.attachmentTexts.get(this.xWikiDocument));
         } finally {
             context.setWikiId(previousWiki);
             context.setDoc(previousDocument);
@@ -336,7 +339,7 @@ public class XWikiDocumentDocument implements Document
 
     private String getFormattedAttachments()
     {
-        return this.xdomBuilder.getAttachmentTexts(this.xWikiDocument).entrySet().stream()
+        return this.attachmentTexts.get(this.xWikiDocument).entrySet().stream()
             .map(attachment -> formatHeading(2, attachment.getKey()) + attachment.getValue())
             .collect(Collectors.joining(DELIMITER));
     }
