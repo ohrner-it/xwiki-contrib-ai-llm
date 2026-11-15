@@ -195,7 +195,7 @@
       <cache>long</cache>
     </property>
     <property>
-      <code>require(['jquery', 'xwiki-meta'], ($, xm) =&gt; {
+      <code>require(['jquery'], $ =&gt; {
   'use strict';
 
   /**
@@ -227,12 +227,11 @@
     button.classList.add('disabled');
     showResult(result, button.dataset.testingMessage);
     try {
+      // XWiki's xwiki.js adds the XWiki-Form-Token header to every same-origin fetch; setting it here too would send two
+      // tokens, which the server receives as one invalid, comma-joined value.
       const response = await fetch(button.dataset.testUrl, {
         method: 'POST',
-        headers: {
-          'Accept': 'application/json',
-          'XWiki-Form-Token': xm.form_token
-        }
+        headers: {'Accept': 'application/json'}
       });
       // Every answer of the test resource carries a message, refusals included.
       const answer = await response.json();
