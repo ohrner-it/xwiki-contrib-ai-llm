@@ -61,7 +61,8 @@ llm.config.label=LLM Assistant Configuration
 llm.config.label.hint=Configuration for the LLM application, need at least one configuration with one model and the \
     associated URL prefix/token to work. The URL prefix is the base URL of the API of the server, with or without a \
     final slash: with the prefix https://example.com/v1, the application uses \
-    https://example.com/v1/chat/completions and https://example.com/v1/embeddings.
+    https://example.com/v1/chat/completions and https://example.com/v1/embeddings, and the connection test \
+    https://example.com/v1/models.
 llm.config.name=Server Name
 llm.config.url=URL prefix
 llm.config.token=Token
@@ -82,7 +83,7 @@ llm.config.test.outcome.SUCCESS=The connection works: the server answered and of
     {0,choice,0#no models|1#one model|1&lt;{0,number,integer} models}.
 llm.config.test.outcome.CREDENTIALS_REJECTED=The server rejected the token (HTTP {1}). Check the token.
 llm.config.test.outcome.NOT_FOUND=The server has no list of models at the URL prefix (HTTP 404). Check the URL \
-    prefix: it usually ends with /v1/, including the final slash.
+    prefix: it usually ends with /v1.
 llm.config.test.outcome.HTTP_ERROR=The server answered with the error status HTTP {1}. Check the URL prefix and the \
     logs of the AI server.
 llm.config.test.outcome.INVALID_RESPONSE=The server answered, but not with an OpenAI-compatible list of models. \
