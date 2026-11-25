@@ -30,6 +30,7 @@ import org.xwiki.component.annotation.Component;
 import org.xwiki.component.phase.Initializable;
 import org.xwiki.contrib.llm.internal.AiLLMSolrCoreInitializer;
 import org.xwiki.model.reference.WikiReference;
+import org.xwiki.stability.Unstable;
 import org.xwiki.user.UserReference;
 
 import com.xpn.xwiki.XWikiContext;
@@ -113,6 +114,29 @@ public class EmbeddingsUtils implements Initializable
     }
 
     /**
+     * @param text the text to compute embeddings for
+     * @param modelId the model id
+     * @param userReference the user reference for which the model shall be loaded
+     * @param purpose the purpose of the embeddings
+     * @return the text that the model embeds for the given text and purpose, see
+     *     {@link EmbeddingModel#getTextToEmbed(String, EmbeddingModel.EmbeddingPurpose)}
+     * @throws IndexException if the model cannot be loaded
+     * @since 1.0.2
+     */
+    @Unstable
+    public String getTextToEmbed(String text, String modelId, UserReference userReference,
+        EmbeddingModel.EmbeddingPurpose purpose) throws IndexException
+    {
+        WikiReference wikiReference = this.contextProvider.get().getWikiReference();
+        try {
+            return this.embeddingModelManager.getModel(wikiReference, modelId, userReference)
+                .getTextToEmbed(text, purpose);
+        } catch (GPTAPIException e) {
+            throw new IndexException(getModelFailure(modelId), e);
+        }
+    }
+
+    /**
      * Get the maximum number of texts that can be processed in parallel by the model.
      *
      * @param modelId the model id
@@ -128,8 +152,13 @@ public class EmbeddingsUtils implements Initializable
             EmbeddingModel embeddingModel = this.embeddingModelManager.getModel(wikiReference, modelId, userReference);
             return embeddingModel.getMaximumParallelism();
         } catch (GPTAPIException e) {
-            throw new IndexException("Failed to get the model [" + modelId + "]", e);
+            throw new IndexException(getModelFailure(modelId), e);
         }
+    }
+
+    private static String getModelFailure(String modelId)
+    {
+        return "Failed to get the model [" + modelId + "]";
     }
 
     @Override

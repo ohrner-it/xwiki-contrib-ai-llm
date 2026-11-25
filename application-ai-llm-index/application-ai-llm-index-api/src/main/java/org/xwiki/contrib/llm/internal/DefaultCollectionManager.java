@@ -42,6 +42,7 @@ import org.xwiki.component.annotation.Component;
 import org.xwiki.contrib.llm.Collection;
 import org.xwiki.contrib.llm.CollectionManager;
 import org.xwiki.contrib.llm.HybridSearchParameters;
+import org.xwiki.contrib.llm.HybridSearchTrace;
 import org.xwiki.contrib.llm.IndexException;
 import org.xwiki.contrib.llm.SolrConnector;
 import org.xwiki.contrib.llm.authorization.AuthorizationManager;
@@ -65,6 +66,10 @@ import com.xpn.xwiki.doc.XWikiDocument;
  */
 @Component
 @Singleton
+// The class manages the collections and is the entry point of the search, which needs its collection lookup and
+// rights helpers; the search itself is in HybridSearch. The trace of a search adds one referenced type to the 20
+// allowed.
+@SuppressWarnings("checkstyle:ClassFanOutComplexity")
 public class DefaultCollectionManager implements CollectionManager
 {
     /**
@@ -255,10 +260,26 @@ public class DefaultCollectionManager implements CollectionManager
     public List<Context> hybridSearch(String textQuery, List<String> collections, HybridSearchParameters parameters)
         throws IndexException
     {
+        return runHybridSearch(textQuery, collections, parameters, false).getContexts();
+    }
+
+    @Override
+    public HybridSearchTrace traceHybridSearch(String textQuery, List<String> collections,
+        HybridSearchParameters parameters) throws IndexException
+    {
+        return runHybridSearch(textQuery, collections, parameters, true);
+    }
+
+    /**
+     * @param describeQueries whether to describe the queries of the searches, see {@link HybridSearch}
+     */
+    private HybridSearchTrace runHybridSearch(String textQuery, List<String> collections,
+        HybridSearchParameters parameters, boolean describeQueries) throws IndexException
+    {
         // A blank query has nothing to match: the semantic search would embed an empty text and the keyword search
         // would look for a literal empty or "null" term.
         if (StringUtils.isBlank(textQuery)) {
-            return List.of();
+            return new HybridSearchTrace(textQuery, parameters, List.of(), List.of(), null, null, List.of());
         }
 
         Map<String, DefaultCollection> collectionMap = getAccessibleCollections(collections);
@@ -270,36 +291,16 @@ public class DefaultCollectionManager implements CollectionManager
             .filter(entry -> authorizationManagerMap.containsKey(entry.getKey()))
             .collect(Collectors.toMap(Map.Entry::getKey, entry -> entry.getValue().getEmbeddingModel()));
 
-        if (collectionEmbeddingModelMap.isEmpty()) {
-            return List.of();
-        }
-
         // The rights check of a collection depends on its document store: only the chunks that have been indexed from
         // the current document store of each collection are searched.
         Map<String, String> collectionStoreHintMap = collectionMap.entrySet().stream()
             .filter(entry -> authorizationManagerMap.containsKey(entry.getKey()))
             .collect(Collectors.toMap(Map.Entry::getKey, entry -> entry.getValue().getDocumentStoreHint()));
 
-        try {
-            List<Context> semanticResults = this.solrConnector.similaritySearch(textQuery, collectionEmbeddingModelMap,
-                collectionStoreHintMap, parameters.limitSemanticSimilarity(), parameters.locale());
-            List<Context> keywordResults = this.solrConnector.keywordSearch(textQuery,
-                collectionStoreHintMap, parameters.limitKeywordSearch(), parameters.locale());
-
-            // The access decisions are computed once for both searches, then each list is filtered in its own order:
-            // the position of a result in its list is what the fusion ranks on.
-            Map<String, Map<String, Boolean>> viewableDocuments = getViewableDocuments(
-                Stream.concat(semanticResults.stream(), keywordResults.stream()), authorizationManagerMap);
-            // The minimum applies before the fusion: a chunk below it can still come from the keyword search.
-            List<Context> semanticResultsAboveMinimum = filterSearchResults(semanticResults, viewableDocuments).stream()
-                .filter(context -> context.similarityScore() >= parameters.minSemanticScore())
-                .toList();
-
-            return ReciprocalRankFusion.fuse(semanticResultsAboveMinimum,
-                filterSearchResults(keywordResults, viewableDocuments));
-        } catch (SolrServerException e) {
-            throw new IndexException("Failed to perform similarity search", e);
-        }
+        HybridSearch search = new HybridSearch(this.solrConnector, textQuery, parameters,
+            results -> getViewableDocuments(results.stream(), authorizationManagerMap));
+        return search.run(collections.stream().distinct().toList(), collectionEmbeddingModelMap,
+            collectionStoreHintMap, describeQueries);
     }
 
     private Map<String, AuthorizationManager> getAuthorizationManagerMap(Map<String, DefaultCollection> collectionMap)
@@ -361,21 +362,6 @@ public class DefaultCollectionManager implements CollectionManager
             }
         });
         return viewableDocuments;
-    }
-
-    /**
-     * @param results the search results to filter
-     * @param viewableDocuments the access decisions computed by {@link #getViewableDocuments(Stream, Map)}
-     * @return the results whose document the current user can view, in the order of the given list. The results of
-     *     a collection without access decisions are left out.
-     */
-    private List<Context> filterSearchResults(List<Context> results,
-        Map<String, Map<String, Boolean>> viewableDocuments)
-    {
-        return results.stream()
-            .filter(context -> viewableDocuments.getOrDefault(context.collectionId(), Map.of())
-                .getOrDefault(context.documentId(), false))
-            .toList();
     }
 
     /**

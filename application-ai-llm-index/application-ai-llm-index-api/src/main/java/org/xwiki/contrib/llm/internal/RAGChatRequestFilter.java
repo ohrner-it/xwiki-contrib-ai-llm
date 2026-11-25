@@ -30,6 +30,7 @@ import javax.inject.Provider;
 import org.apache.commons.lang3.exception.ExceptionUtils;
 import org.apache.commons.lang3.StringUtils;
 import org.apache.commons.lang3.function.FailableConsumer;
+import org.apache.commons.lang3.function.FailableSupplier;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.xwiki.component.manager.ComponentLookupException;
@@ -37,12 +38,15 @@ import org.xwiki.component.manager.ComponentManager;
 import org.xwiki.contrib.llm.AbstractChatRequestFilter;
 import org.xwiki.contrib.llm.CollectionManager;
 import org.xwiki.contrib.llm.HybridSearchParameters;
+import org.xwiki.contrib.llm.HybridSearchTrace;
+import org.xwiki.contrib.llm.IndexException;
 import org.xwiki.contrib.llm.openai.ChatCompletionChunk;
 import org.xwiki.contrib.llm.openai.ChatCompletionChunkChoice;
 import org.xwiki.contrib.llm.openai.ChatCompletionRequest;
 import org.xwiki.contrib.llm.openai.ChatCompletionResult;
 import org.xwiki.contrib.llm.openai.ChatMessage;
 import org.xwiki.contrib.llm.openai.Context;
+import org.xwiki.contrib.llm.rest.RAGTrace;
 import org.xwiki.model.reference.WikiReference;
 
 import com.xpn.xwiki.XWikiContext;
@@ -109,6 +113,15 @@ public class RAGChatRequestFilter extends AbstractChatRequestFilter
         WikiReference wiki,
         ComponentManager componentManager) throws ComponentLookupException
     {
+        this(collections, searchParameters, contextPrompt, chunkTemplate, wiki,
+            componentManager.getInstance(CollectionManager.class),
+            componentManager.getInstance(XWikiContext.TYPE_PROVIDER));
+    }
+
+    private RAGChatRequestFilter(List<String> collections, HybridSearchParameters searchParameters,
+        String contextPrompt, String chunkTemplate, WikiReference wiki, CollectionManager collectionManager,
+        Provider<XWikiContext> contextProvider)
+    {
         this.collections = collections;
         if (searchParameters.limitSemanticSimilarity() <= 0 && searchParameters.limitKeywordSearch() <= 0) {
             this.searchParameters =
@@ -119,8 +132,56 @@ public class RAGChatRequestFilter extends AbstractChatRequestFilter
         this.contextPrompt = contextPrompt;
         this.chunkTemplate = StringUtils.isBlank(chunkTemplate) ? DEFAULT_CHUNK_TEMPLATE : chunkTemplate;
         this.wikiReference = wiki;
-        this.collectionManager = componentManager.getInstance(CollectionManager.class);
-        this.contextProvider = componentManager.getInstance(XWikiContext.TYPE_PROVIDER);
+        this.collectionManager = collectionManager;
+        this.contextProvider = contextProvider;
+    }
+
+    /**
+     * @param searchParameters the parameters of the search in the collections, with the same defaults as in the
+     *     constructor
+     * @return a filter like this one, but with the given search parameters
+     */
+    public RAGChatRequestFilter withSearchParameters(HybridSearchParameters searchParameters)
+    {
+        return new RAGChatRequestFilter(this.collections, searchParameters, this.contextPrompt, this.chunkTemplate,
+            this.wikiReference, this.collectionManager, this.contextProvider);
+    }
+
+    /**
+     * @return the collections the filter searches in
+     */
+    public List<String> getCollections()
+    {
+        return this.collections;
+    }
+
+    /**
+     * @return the parameters of the search in the collections, with the defaults applied
+     */
+    public HybridSearchParameters getSearchParameters()
+    {
+        return this.searchParameters;
+    }
+
+    /**
+     * Describe how the filter handles the given request, without passing the request on: the search in the
+     * collections and the messages the request continues with. The search is the one the filter performs for the
+     * request, with the same results.
+     *
+     * @param request the request to trace
+     * @return how the filter handles the request
+     * @throws IndexException if the search fails; the filter itself goes on without search results then
+     */
+    public RAGTrace trace(ChatCompletionRequest request) throws IndexException
+    {
+        String query = getSearchText(request);
+        if (query == null) {
+            return new RAGTrace(null, addContext(request, List.of()).messages());
+        }
+        HybridSearchTrace search =
+            inFilterWiki(() -> this.collectionManager.traceHybridSearch(query, this.collections,
+                this.searchParameters));
+        return new RAGTrace(search, addContext(request, search.getContexts()).messages());
     }
 
     @Override
@@ -235,22 +296,44 @@ public class RAGChatRequestFilter extends AbstractChatRequestFilter
 
     private List<Context> getSearchResults(ChatCompletionRequest request)
     {
-        if (request.messages().isEmpty()) {
+        String query = getSearchText(request);
+        if (query == null) {
             return Collections.emptyList();
         }
-    
-        ChatMessage lastMessage = request.messages().get(request.messages().size() - 1);
-        String message = lastMessage.getContent();
 
         // Perform solr similarity search on the last message
+        try {
+            return inFilterWiki(() -> this.collectionManager.hybridSearch(query, this.collections,
+                this.searchParameters));
+        } catch (Exception e) {
+            LOGGER.error(ERROR_LOG_FORMAT, SIMILARITY_SEARCH_ERROR_MSG, ExceptionUtils.getRootCauseMessage(e));
+            return Collections.emptyList();
+        }
+    }
+
+    /**
+     * @return the text to search for: the content of the last message, or {@code null} when there is no message or
+     *     its content is blank
+     */
+    private static String getSearchText(ChatCompletionRequest request)
+    {
+        if (request.messages().isEmpty()) {
+            return null;
+        }
+        String content = request.messages().get(request.messages().size() - 1).getContent();
+        return StringUtils.isBlank(content) ? null : content;
+    }
+
+    /**
+     * Searches in the wiki where the filter is defined, which is the wiki of its collections.
+     */
+    private <T> T inFilterWiki(FailableSupplier<T, IndexException> search) throws IndexException
+    {
         XWikiContext context = this.contextProvider.get();
         String currentWiki = context.getWikiId();
         try {
             context.setWikiId(this.wikiReference.getName());
-            return this.collectionManager.hybridSearch(message, this.collections, this.searchParameters);
-        } catch (Exception e) {
-            LOGGER.error(ERROR_LOG_FORMAT, SIMILARITY_SEARCH_ERROR_MSG, ExceptionUtils.getRootCauseMessage(e));
-            return Collections.emptyList();
+            return search.get();
         } finally {
             context.setWikiId(currentWiki);
         }

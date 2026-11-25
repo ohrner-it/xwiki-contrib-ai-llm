@@ -22,6 +22,7 @@ package org.xwiki.contrib.llm.internal;
 import java.util.List;
 
 import org.junit.jupiter.api.Test;
+import org.xwiki.contrib.llm.HybridSearchTrace.Result;
 import org.xwiki.contrib.llm.openai.Context;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
@@ -34,6 +35,15 @@ import static org.junit.jupiter.api.Assertions.assertSame;
  */
 class ReciprocalRankFusionTest
 {
+    private static final double RANK_1 = 1.0 / 61;
+
+    private static final double RANK_2 = 1.0 / 62;
+
+    private static List<Context> fuseContexts(List<Context> semanticResults, List<Context> keywordResults)
+    {
+        return ReciprocalRankFusion.fuse(semanticResults, keywordResults).stream().map(Result::context).toList();
+    }
+
     private static Context result(String content, double score)
     {
         return new Context("collection", "document-" + content, null, "url-" + content, content, score,
@@ -47,7 +57,7 @@ class ReciprocalRankFusionTest
         Context keyword = result("keyword", 12.0);
 
         // Both are first in their list: they have the same rank and stay in the order in which they were met.
-        assertEquals(List.of(semantic, keyword), ReciprocalRankFusion.fuse(List.of(semantic), List.of(keyword)));
+        assertEquals(List.of(semantic, keyword), fuseContexts(List.of(semantic), List.of(keyword)));
     }
 
     @Test
@@ -60,7 +70,7 @@ class ReciprocalRankFusionTest
         Context keywordD = result("D", 15.0);
         Context keywordShared = result("shared", 3.0);
 
-        List<Context> fused = ReciprocalRankFusion.fuse(List.of(semanticA, semanticB, semanticShared),
+        List<Context> fused = fuseContexts(List.of(semanticA, semanticB, semanticShared),
             List.of(keywordC, keywordD, keywordShared));
 
         assertEquals(List.of(semanticShared, semanticA, keywordC, semanticB, keywordD), fused);
@@ -74,7 +84,7 @@ class ReciprocalRankFusionTest
         // The scores are deliberately not in descending order: only the position counts.
         List<Context> semantic = List.of(result("A", 0.2), result("B", 0.9), result("C", 0.5));
 
-        assertEquals(semantic, ReciprocalRankFusion.fuse(semantic, List.of()));
+        assertEquals(semantic, fuseContexts(semantic, List.of()));
     }
 
     @Test
@@ -82,13 +92,13 @@ class ReciprocalRankFusionTest
     {
         List<Context> keyword = List.of(result("A", 2.0), result("B", 9.0), result("C", 5.0));
 
-        assertEquals(keyword, ReciprocalRankFusion.fuse(List.of(), keyword));
+        assertEquals(keyword, fuseContexts(List.of(), keyword));
     }
 
     @Test
     void emptyListsGiveAnEmptyList()
     {
-        assertEquals(List.of(), ReciprocalRankFusion.fuse(List.of(), List.of()));
+        assertEquals(List.of(), fuseContexts(List.of(), List.of()));
     }
 
     @Test
@@ -97,7 +107,7 @@ class ReciprocalRankFusionTest
         List<Context> semantic = List.of(result("A", 0.9), result("B", 0.8), result("A", 0.7));
         List<Context> keyword = List.of(result("B", 9.0), result("C", 8.0), result("D", 7.0), result("C", 6.0));
 
-        List<Context> fused = ReciprocalRankFusion.fuse(semantic, keyword);
+        List<Context> fused = fuseContexts(semantic, keyword);
 
         assertEquals(4, fused.size());
         assertEquals(List.of("B", "A", "C", "D"), fused.stream().map(Context::content).toList());
@@ -113,7 +123,7 @@ class ReciprocalRankFusionTest
 
         // B: 1/62 + 1/62, A: 1/61, C: 1/61.
         assertEquals(List.of(semanticB, semanticA, keywordC),
-            ReciprocalRankFusion.fuse(List.of(semanticA, semanticB), List.of(keywordC, keywordB)));
+            fuseContexts(List.of(semanticA, semanticB), List.of(keywordC, keywordB)));
     }
 
     @Test
@@ -128,10 +138,35 @@ class ReciprocalRankFusionTest
 
         // Semantic: repeated (1), semantic (2), both (3). Keyword: keyword (1), both (2). Counting the repetition
         // twice would put "repeated" before "both", and letting it take a rank would put "keyword" before "semantic".
-        List<Context> fused = ReciprocalRankFusion.fuse(List.of(repeated, repeatedAgain, semantic, both),
+        List<Context> fused = fuseContexts(List.of(repeated, repeatedAgain, semantic, both),
             List.of(keyword, bothKeyword));
 
         assertEquals(List.of(both, repeated, keyword, semantic), fused);
         assertSame(repeated, fused.get(1));
+    }
+
+    @Test
+    void eachResultNamesItsFusionScoreAndTheRanksItIsMadeOf()
+    {
+        Context semanticA = result("a", 0.9);
+        Context semanticB = result("b", 0.8);
+        Context keywordB = result("b", 12.0);
+        Context keywordC = result("c", 3.0);
+
+        assertEquals(List.of(new Result(semanticB, RANK_2 + RANK_1, 2, RANK_2, 1, RANK_1),
+            new Result(semanticA, RANK_1, 1, RANK_1, null, null), new Result(keywordC, RANK_2, null, null, 2, RANK_2)),
+            ReciprocalRankFusion.fuse(List.of(semanticA, semanticB), List.of(keywordB, keywordC)));
+    }
+
+    @Test
+    void theRankOfAResultCountsTheDistinctContentsBeforeIt()
+    {
+        Context first = result("a", 9.0);
+        Context repeated = result("a", 8.0);
+        Context second = result("b", 7.0);
+
+        assertEquals(List.of(new Result(first, RANK_1, null, null, 1, RANK_1),
+            new Result(second, RANK_2, null, null, 2, RANK_2)),
+            ReciprocalRankFusion.fuse(List.of(), List.of(first, repeated, second)));
     }
 }

@@ -77,4 +77,14 @@ class CollectionManagerTest
             () -> this.collectionManager.hybridSearch(QUERY, COLLECTIONS, parameters));
         verify(this.collectionManager, never()).hybridSearch(anyString(), anyList(), anyInt(), anyInt(), any());
     }
+
+    @Test
+    void traceHybridSearchIsNotSupported() throws Exception
+    {
+        HybridSearchParameters parameters = new HybridSearchParameters(4, 3, null, 0);
+        when(this.collectionManager.traceHybridSearch(QUERY, COLLECTIONS, parameters)).thenCallRealMethod();
+
+        assertThrows(UnsupportedOperationException.class,
+            () -> this.collectionManager.traceHybridSearch(QUERY, COLLECTIONS, parameters));
+    }
 }

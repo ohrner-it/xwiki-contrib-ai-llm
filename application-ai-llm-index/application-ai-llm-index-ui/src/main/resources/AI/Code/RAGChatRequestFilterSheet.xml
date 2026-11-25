@@ -124,6 +124,209 @@
 
   &lt;/dl&gt;
   {{/html}}
+
+  ## Testing the search of the filter, without saving other search parameters. In its own HTML macro, without wiki
+  ## syntax, so that translations are never parsed as wiki syntax.
+  #if (!$editing &amp;&amp; $hasEdit)
+    #set ($discard = $xwiki.jsx.use('AI.Code.RAGChatRequestFilterSheet'))
+    #set ($discard = $xwiki.ssx.use('AI.Code.RAGTrace'))
+    {{html clean="false"}}
+    &lt;section class="llm-rag-trace-search"&gt;
+      &lt;h4&gt;$escapetool.xml($services.localization.render('llm.rag.trace.form.title'))&lt;/h4&gt;
+      &lt;p&gt;$escapetool.xml($services.localization.render('llm.rag.trace.form.description'))&lt;/p&gt;
+      &lt;form class="llm-rag-trace-form"
+          data-model="$escapetool.xml($services.model.serialize($doc.documentReference, 'local'))"&gt;
+        &lt;label for="llm-rag-trace-question"&gt;
+          $escapetool.xml($services.localization.render('llm.rag.trace.form.question'))
+        &lt;/label&gt;
+        &lt;textarea id="llm-rag-trace-question" class="form-control" name="question" rows="2"&gt;&lt;/textarea&gt;
+        &lt;div class="llm-rag-trace-parameters"&gt;
+          &lt;fieldset class="llm-rag-trace-parameter-row llm-rag-trace-semantic"&gt;
+            &lt;legend class="llm-rag-trace-parameter-search"&gt;
+              $escapetool.xml($services.localization.render('llm.rag.trace.semantic'))
+            &lt;/legend&gt;
+            &lt;label&gt;
+              $escapetool.xml($services.localization.render('llm.rag.trace.form.limit'))
+              &lt;input type="number" class="form-control input-sm" name="limitSemanticResults" min="0" step="1"
+                placeholder="$escapetool.xml("$!object.getValue('maxResults')")"/&gt;
+            &lt;/label&gt;
+            &lt;label&gt;
+              $escapetool.xml($services.localization.render('llm.rag.trace.form.minSemanticScore'))
+              &lt;input type="number" class="form-control input-sm" name="minSemanticScore" min="0" max="1"
+                step="any" placeholder="$escapetool.xml("$!object.getValue('minSemanticScore')")"/&gt;
+            &lt;/label&gt;
+          &lt;/fieldset&gt;
+          &lt;fieldset class="llm-rag-trace-parameter-row llm-rag-trace-keyword"&gt;
+            &lt;legend class="llm-rag-trace-parameter-search"&gt;
+              $escapetool.xml($services.localization.render('llm.rag.trace.keyword'))
+            &lt;/legend&gt;
+            &lt;label&gt;
+              $escapetool.xml($services.localization.render('llm.rag.trace.form.limit'))
+              &lt;input type="number" class="form-control input-sm" name="limitKeywordResults" min="0" step="1"
+                placeholder="$escapetool.xml("$!object.getValue('maxKeywordResults')")"/&gt;
+            &lt;/label&gt;
+          &lt;/fieldset&gt;
+        &lt;/div&gt;
+        &lt;div class="llm-rag-trace-actions"&gt;
+          &lt;span class="xHint"&gt;$escapetool.xml($services.localization.render('llm.rag.trace.form.parameterHint'))&lt;/span&gt;
+          &lt;span class="llm-rag-trace-status" role="status"&gt;&lt;/span&gt;
+          &lt;button type="submit" class="btn btn-primary"&gt;
+            $escapetool.xml($services.localization.render('llm.rag.trace.form.submit'))
+          &lt;/button&gt;
+        &lt;/div&gt;
+      &lt;/form&gt;
+      &lt;div class="llm-rag-trace-output"&gt;&lt;/div&gt;
+    &lt;/section&gt;
+    {{/html}}
+  #end
 #end
 {{/velocity}}</content>
+  <object>
+    <name>AI.Code.RAGChatRequestFilterSheet</name>
+    <number>0</number>
+    <className>XWiki.JavaScriptExtension</className>
+    <guid>169e4b3c-4f06-4a4f-ab5d-25b558e73b0e</guid>
+    <class>
+      <name>XWiki.JavaScriptExtension</name>
+      <customClass/>
+      <customMapping/>
+      <defaultViewSheet/>
+      <defaultEditSheet/>
+      <defaultWeb/>
+      <nameField/>
+      <validationScript/>
+      <cache>
+        <cache>0</cache>
+        <defaultValue>long</defaultValue>
+        <disabled>0</disabled>
+        <displayType>select</displayType>
+        <freeText>forbidden</freeText>
+        <largeStorage>0</largeStorage>
+        <multiSelect>0</multiSelect>
+        <name>cache</name>
+        <number>5</number>
+        <prettyName>Caching policy</prettyName>
+        <relationalStorage>0</relationalStorage>
+        <separator> </separator>
+        <separators>|, </separators>
+        <size>1</size>
+        <unmodifiable>0</unmodifiable>
+        <values>long|short|default|forbid</values>
+        <classType>com.xpn.xwiki.objects.classes.StaticListClass</classType>
+      </cache>
+      <code>
+        <contenttype>PureText</contenttype>
+        <disabled>0</disabled>
+        <editor>PureText</editor>
+        <name>code</name>
+        <number>2</number>
+        <prettyName>Code</prettyName>
+        <restricted>0</restricted>
+        <rows>20</rows>
+        <size>50</size>
+        <unmodifiable>0</unmodifiable>
+        <classType>com.xpn.xwiki.objects.classes.TextAreaClass</classType>
+      </code>
+      <name>
+        <disabled>0</disabled>
+        <name>name</name>
+        <number>1</number>
+        <prettyName>Name</prettyName>
+        <size>30</size>
+        <unmodifiable>0</unmodifiable>
+        <classType>com.xpn.xwiki.objects.classes.StringClass</classType>
+      </name>
+      <parse>
+        <disabled>0</disabled>
+        <displayFormType>select</displayFormType>
+        <displayType>yesno</displayType>
+        <name>parse</name>
+        <number>4</number>
+        <prettyName>Parse content</prettyName>
+        <unmodifiable>0</unmodifiable>
+        <classType>com.xpn.xwiki.objects.classes.BooleanClass</classType>
+      </parse>
+      <use>
+        <cache>0</cache>
+        <disabled>0</disabled>
+        <displayType>select</displayType>
+        <freeText>forbidden</freeText>
+        <largeStorage>0</largeStorage>
+        <multiSelect>0</multiSelect>
+        <name>use</name>
+        <number>3</number>
+        <prettyName>Use this extension</prettyName>
+        <relationalStorage>0</relationalStorage>
+        <separator> </separator>
+        <separators>|, </separators>
+        <size>1</size>
+        <unmodifiable>0</unmodifiable>
+        <values>currentPage|onDemand|always</values>
+        <classType>com.xpn.xwiki.objects.classes.StaticListClass</classType>
+      </use>
+    </class>
+    <property>
+      <cache>long</cache>
+    </property>
+    <property>
+      <code>define('xwiki-llm-rag-trace-form-messages', {
+  prefix: 'llm.rag.trace.form.status.',
+  keys: ['noQuestion', 'searching', 'done']
+});
+
+// Search form of the RAG filter on the page of a model: traces the filter for a question, with the search parameters
+// of the form replacing those of the filter.
+require(['xwiki-llm-rag-trace', 'xwiki-l10n!xwiki-llm-rag-trace-form-messages'], function(ragTrace, l10n) {
+  'use strict';
+
+  function optionalNumber(form, name) {
+    const value = form.elements[name].value.trim();
+    return value === '' ? null : Number(value);
+  }
+
+  document.addEventListener('submit', event =&gt; {
+    const form = event.target.closest('form.llm-rag-trace-form');
+    if (!form) {
+      return;
+    }
+    event.preventDefault();
+    const status = form.querySelector('.llm-rag-trace-status');
+    // Not a required field, so that the empty field is not marked as invalid before the user types anything.
+    if (form.elements.question.value.trim() === '') {
+      status.textContent = l10n.get('noQuestion');
+      form.elements.question.focus();
+      return;
+    }
+    if (form.dataset.searching) {
+      return;
+    }
+    form.dataset.searching = 'true';
+    status.textContent = l10n.get('searching');
+    ragTrace.showTrace(form.parentElement.querySelector('.llm-rag-trace-output'), {
+      model: form.dataset.model,
+      messages: [{ role: 'user', content: form.elements.question.value }],
+      limit_semantic_results: optionalNumber(form, 'limitSemanticResults'),
+      limit_keyword_results: optionalNumber(form, 'limitKeywordResults'),
+      min_semantic_score: optionalNumber(form, 'minSemanticScore')
+    }).then(() =&gt; {
+      status.textContent = l10n.get('done');
+    }, () =&gt; {
+      // The error is displayed in the output.
+      status.textContent = '';
+    }).finally(() =&gt; {
+      delete form.dataset.searching;
+    });
+  });
+});</code>
+    </property>
+    <property>
+      <name>Search test of the RAG filter</name>
+    </property>
+    <property>
+      <parse>0</parse>
+    </property>
+    <property>
+      <use>onDemand</use>
+    </property>
+  </object>
 </xwikidoc>

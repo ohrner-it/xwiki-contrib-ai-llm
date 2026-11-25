@@ -1,0 +1,1194 @@
+<?xml version="1.1" encoding="UTF-8"?>
+
+<!--
+ * See the NOTICE file distributed with this work for additional
+ * information regarding copyright ownership.
+ *
+ * This is free software; you can redistribute it and/or modify it
+ * under the terms of the GNU Lesser General Public License as
+ * published by the Free Software Foundation; either version 2.1 of
+ * the License, or (at your option) any later version.
+ *
+ * This software is distributed in the hope that it will be useful,
+ * but WITHOUT ANY WARRANTY; without even the implied warranty of
+ * MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE. See the GNU
+ * Lesser General Public License for more details.
+ *
+ * You should have received a copy of the GNU Lesser General Public
+ * License along with this software; if not, write to the Free
+ * Software Foundation, Inc., 51 Franklin St, Fifth Floor, Boston, MA
+ * 02110-1301 USA, or see the FSF site: http://www.fsf.org.
+-->
+
+<xwikidoc version="1.5" reference="AI.Code.RAGTrace" locale="">
+  <web>AI.Code</web>
+  <name>RAGTrace</name>
+  <language/>
+  <defaultLanguage/>
+  <translation>0</translation>
+  <creator>xwiki:XWiki.Admin</creator>
+  <parent>WebHome</parent>
+  <author>xwiki:XWiki.Admin</author>
+  <contentAuthor>xwiki:XWiki.Admin</contentAuthor>
+  <version>1.1</version>
+  <title>RAG trace</title>
+  <comment/>
+  <minorEdit>false</minorEdit>
+  <syntaxId>xwiki/2.1</syntaxId>
+  <hidden>true</hidden>
+  <content>Displays how the RAG filter of a model handles a chat request: the RequireJS module {{code}}xwiki-llm-rag-trace{{/code}}.</content>
+  <object>
+    <name>AI.Code.RAGTrace</name>
+    <number>0</number>
+    <className>XWiki.JavaScriptExtension</className>
+    <guid>5dfb7f6e-eafd-443d-af78-02b5195b1b11</guid>
+    <class>
+      <name>XWiki.JavaScriptExtension</name>
+      <customClass/>
+      <customMapping/>
+      <defaultViewSheet/>
+      <defaultEditSheet/>
+      <defaultWeb/>
+      <nameField/>
+      <validationScript/>
+      <cache>
+        <cache>0</cache>
+        <defaultValue>long</defaultValue>
+        <disabled>0</disabled>
+        <displayType>select</displayType>
+        <freeText>forbidden</freeText>
+        <largeStorage>0</largeStorage>
+        <multiSelect>0</multiSelect>
+        <name>cache</name>
+        <number>5</number>
+        <prettyName>Caching policy</prettyName>
+        <relationalStorage>0</relationalStorage>
+        <separator> </separator>
+        <separators>|, </separators>
+        <size>1</size>
+        <unmodifiable>0</unmodifiable>
+        <values>long|short|default|forbid</values>
+        <classType>com.xpn.xwiki.objects.classes.StaticListClass</classType>
+      </cache>
+      <code>
+        <contenttype>PureText</contenttype>
+        <disabled>0</disabled>
+        <editor>PureText</editor>
+        <name>code</name>
+        <number>2</number>
+        <prettyName>Code</prettyName>
+        <restricted>0</restricted>
+        <rows>20</rows>
+        <size>50</size>
+        <unmodifiable>0</unmodifiable>
+        <classType>com.xpn.xwiki.objects.classes.TextAreaClass</classType>
+      </code>
+      <name>
+        <disabled>0</disabled>
+        <name>name</name>
+        <number>1</number>
+        <prettyName>Name</prettyName>
+        <size>30</size>
+        <unmodifiable>0</unmodifiable>
+        <classType>com.xpn.xwiki.objects.classes.StringClass</classType>
+      </name>
+      <parse>
+        <disabled>0</disabled>
+        <displayFormType>select</displayFormType>
+        <displayType>yesno</displayType>
+        <name>parse</name>
+        <number>4</number>
+        <prettyName>Parse content</prettyName>
+        <unmodifiable>0</unmodifiable>
+        <classType>com.xpn.xwiki.objects.classes.BooleanClass</classType>
+      </parse>
+      <use>
+        <cache>0</cache>
+        <disabled>0</disabled>
+        <displayType>select</displayType>
+        <freeText>forbidden</freeText>
+        <largeStorage>0</largeStorage>
+        <multiSelect>0</multiSelect>
+        <name>use</name>
+        <number>3</number>
+        <prettyName>Use this extension</prettyName>
+        <relationalStorage>0</relationalStorage>
+        <separator> </separator>
+        <separators>|, </separators>
+        <size>1</size>
+        <unmodifiable>0</unmodifiable>
+        <values>currentPage|onDemand|always</values>
+        <classType>com.xpn.xwiki.objects.classes.StaticListClass</classType>
+      </use>
+    </class>
+    <property>
+      <cache>long</cache>
+    </property>
+    <property>
+      <code>define('xwiki-llm-rag-trace-messages', {
+  prefix: 'llm.rag.trace.',
+  keys: [
+    'semantic',
+    'keyword',
+    'ui.chatPanel.show',
+    'ui.chatPanel.hide',
+    'ui.loading',
+    'ui.failed',
+    'ui.networkError',
+    'ui.unexpectedError',
+    'ui.mismatch',
+    'ui.searchedText',
+    'ui.chatMessages',
+    'ui.noMessage',
+    'ui.collections',
+    'ui.skippedCollections',
+    'ui.noCollection',
+    'ui.step.queries',
+    'ui.step.merged',
+    'ui.step.messages',
+    'ui.summary.queries',
+    'ui.summary.off',
+    'ui.summary.keywordNoTerms',
+    'ui.summary.hits',
+    'ui.summary.belowMinimum',
+    'ui.summary.hidden',
+    'ui.summary.merged',
+    'ui.summary.messages',
+    'ui.queries.embedded',
+    'ui.queries.keywordQuery',
+    'ui.queries.noTerms',
+    'ui.queries.semanticLimits',
+    'ui.queries.keywordLimit',
+    'ui.disabled',
+    'ui.noResults',
+    'ui.belowMinimum',
+    'ui.similarityNote',
+    'ui.bm25Note',
+    'ui.mergedNote',
+    'ui.messagesNote',
+    'ui.contribution',
+    'ui.short.semantic',
+    'ui.short.keyword',
+    'ui.column.rank',
+    'ui.column.position',
+    'ui.column.similarity',
+    'ui.column.bm25',
+    'ui.column.rrf',
+    'ui.column.page',
+    'ui.column.chunk',
+    'ui.chunk.more',
+    'ui.chunk.less'
+  ]
+});
+
+/**
+ * Displays how the RAG filter of a model handles a chat request: the trace of the REST resource
+ * /wikis/{wiki}/aiLLM/v1/rag-trace, as the steps of the search. The page that uses it loads the style sheet extension
+ * of AI.Code.RAGTrace.
+ */
+define('xwiki-llm-rag-trace', ['xwiki-l10n!xwiki-llm-rag-trace-messages'], function(l10n) {
+  'use strict';
+
+  // A chunk with more lines or characters is shortened until the user expands it. The style sheet shows the same
+  // number of lines (@llm-rag-trace-chunk-lines).
+  const CHUNK_PREVIEW_LINES = 4;
+  const CHUNK_PREVIEW_CHARACTERS = 320;
+
+  /**
+   * Create an element, with the given text as its text content.
+   */
+  function element(tagName, className, text) {
+    const result = document.createElement(tagName);
+    if (className) {
+      result.className = className;
+    }
+    if (text !== undefined &amp;&amp; text !== null) {
+      result.textContent = String(text);
+    }
+    return result;
+  }
+
+  function paragraph(text, className) {
+    return element('p', className, text);
+  }
+
+  function preformatted(text) {
+    return element('pre', 'llm-rag-trace-text', text);
+  }
+
+  function formatNumber(value) {
+    return typeof value === 'number' ? value.toFixed(4) : '';
+  }
+
+  /**
+   * A step of the search: a panel whose header shows the number and the name of the step and a summary of its
+   * outcome, and opens the details.
+   */
+  function step(number, title, summary, open, ...children) {
+    const details = element('details', 'llm-rag-trace-step');
+    details.open = open;
+    const header = element('summary', 'llm-rag-trace-step-header');
+    header.appendChild(element('span', 'llm-rag-trace-step-number', number));
+    header.appendChild(element('span', 'llm-rag-trace-step-title', title));
+    header.appendChild(element('span', 'llm-rag-trace-step-summary', summary));
+    details.appendChild(header);
+    const body = element('div', 'llm-rag-trace-step-body');
+    children.forEach(child =&gt; body.appendChild(child));
+    details.appendChild(body);
+    return details;
+  }
+
+  /**
+   * The content of a chunk, in a block that is shortened to its first lines when it is long.
+   */
+  function chunkBlock(content) {
+    const text = content || '';
+    const block = element('div', 'llm-rag-trace-chunk');
+    block.appendChild(preformatted(text));
+    if (text.split('\n').length &gt; CHUNK_PREVIEW_LINES || text.length &gt; CHUNK_PREVIEW_CHARACTERS) {
+      block.classList.add('llm-rag-trace-chunk-collapsed');
+      const toggle = element('button', 'btn btn-link btn-xs llm-rag-trace-chunk-toggle', l10n.get('ui.chunk.more'));
+      toggle.type = 'button';
+      toggle.setAttribute('aria-expanded', 'false');
+      toggle.addEventListener('click', () =&gt; {
+        const collapsed = block.classList.toggle('llm-rag-trace-chunk-collapsed');
+        toggle.textContent = l10n.get(collapsed ? 'ui.chunk.more' : 'ui.chunk.less');
+        toggle.setAttribute('aria-expanded', String(!collapsed));
+      });
+      block.appendChild(toggle);
+    }
+    return block;
+  }
+
+  /**
+   * The page of a chunk: a link to it when its URL is a web address, with its collection and language.
+   */
+  function pageCell(context) {
+    const result = element('td', 'llm-rag-trace-page');
+    const name = /^https?:\/\//i.test(context.url || '') ? element('a') : element('span');
+    if (name.tagName === 'A') {
+      name.href = context.url;
+      // Opening the page must not leave the chat or the search result.
+      name.target = '_blank';
+      name.rel = 'noopener';
+    }
+    // Allow line breaks after the separators of the identifier rather than anywhere.
+    (context.document_id || '').split(/([.:/])/).forEach(part =&gt; {
+      name.appendChild(document.createTextNode(part));
+      if (/^[.:/]$/.test(part)) {
+        name.appendChild(element('wbr'));
+      }
+    });
+    result.appendChild(name);
+    const details = [context.collection_id, context.language].filter(Boolean).join(', ');
+    result.appendChild(element('div', 'xHint', details));
+    return result;
+  }
+
+  function cell(content, className) {
+    if (content instanceof Node) {
+      const result = element('td', className);
+      result.appendChild(content);
+      return result;
+    }
+    return element('td', className, content);
+  }
+
+  function table(headers, rows) {
+    const result = element('table', 'table table-condensed llm-rag-trace-table');
+    const headerRow = element('tr');
+    headers.forEach(header =&gt; headerRow.appendChild(element('th', null, header)));
+    result.appendChild(element('thead')).appendChild(headerRow);
+    const body = element('tbody');
+    rows.forEach(tableRow =&gt; body.appendChild(tableRow));
+    result.appendChild(body);
+    const wrapper = element('div', 'llm-rag-trace-table-wrapper');
+    wrapper.appendChild(result);
+    return wrapper;
+  }
+
+  function row(className, ...cells) {
+    const result = element('tr', className);
+    cells.forEach(content =&gt; result.appendChild(content));
+    return result;
+  }
+
+  function renderOverview(search, chatMessages) {
+    const overview = element('div', 'llm-rag-trace-overview');
+    if (!search) {
+      overview.appendChild(paragraph(l10n.get('ui.noMessage')));
+      return overview;
+    }
+    overview.appendChild(element('div', 'llm-rag-trace-label', l10n.get('ui.searchedText')));
+    overview.appendChild(element('blockquote', 'llm-rag-trace-question', search.text_query));
+    overview.appendChild(paragraph(l10n.get('ui.collections', search.searched_collections.join(', ') || '-')));
+    // Without any searched collection, renderTrace shows the skipped ones in its own warning.
+    if (search.skipped_collections.length &gt; 0 &amp;&amp; search.searched_collections.length &gt; 0) {
+      overview.appendChild(paragraph(l10n.get('ui.skippedCollections', search.skipped_collections.join(', ')),
+        'box warningmessage'));
+    }
+    if (chatMessages) {
+      overview.appendChild(paragraph(l10n.get('ui.chatMessages', chatMessages.length), 'xHint'));
+    }
+    return overview;
+  }
+
+  function renderQueries(search) {
+    const parameters = search.parameters;
+    const semanticSearch = search.semantic_search;
+    const keywordSearch = search.keyword_search;
+
+    const semantic = element('div', 'llm-rag-trace-query llm-rag-trace-semantic');
+    semantic.appendChild(element('h5', null, l10n.get('semantic')));
+    if (!semanticSearch) {
+      semantic.appendChild(paragraph(l10n.get('ui.disabled')));
+    } else {
+      semantic.appendChild(paragraph(l10n.get('ui.queries.semanticLimits', parameters.limit_semantic_similarity,
+        parameters.min_semantic_score), 'xHint'));
+      semanticSearch.queries.forEach(query =&gt; {
+        semantic.appendChild(paragraph(l10n.get('ui.queries.embedded', query.embedding_model,
+          query.collections.join(', '))));
+        semantic.appendChild(preformatted(query.text));
+      });
+    }
+
+    const keyword = element('div', 'llm-rag-trace-query llm-rag-trace-keyword');
+    keyword.appendChild(element('h5', null, l10n.get('keyword')));
+    if (!keywordSearch) {
+      keyword.appendChild(paragraph(l10n.get('ui.disabled')));
+    } else {
+      keyword.appendChild(paragraph(l10n.get('ui.queries.keywordLimit', parameters.limit_keyword_search), 'xHint'));
+      if (keywordSearch.query === '') {
+        keyword.appendChild(paragraph(l10n.get('ui.queries.noTerms')));
+      } else {
+        keyword.appendChild(paragraph(l10n.get('ui.queries.keywordQuery')));
+        keyword.appendChild(preformatted(keywordSearch.query));
+      }
+    }
+
+    const columns = element('div', 'llm-rag-trace-query-columns');
+    columns.appendChild(semantic);
+    columns.appendChild(keyword);
+
+    const semanticSummary = semanticSearch ? semanticSearch.queries.map(query =&gt; query.embedding_model).join(', ')
+      : l10n.get('ui.summary.off');
+    let keywordSummary = l10n.get('ui.summary.off');
+    if (keywordSearch) {
+      keywordSummary = keywordSearch.query === '' ? l10n.get('ui.summary.keywordNoTerms') : keywordSearch.query;
+    }
+    return step(1, l10n.get('ui.step.queries'), l10n.get('ui.summary.queries', semanticSummary, keywordSummary),
+      false, columns);
+  }
+
+  function searchSummary(search) {
+    if (!search) {
+      return l10n.get('ui.summary.off');
+    }
+    const parts = [l10n.get('ui.summary.hits', search.results.length)];
+    const belowMinimum = search.results.filter(hit =&gt; hit.below_minimum_score).length;
+    if (belowMinimum &gt; 0) {
+      parts.push(l10n.get('ui.summary.belowMinimum', belowMinimum));
+    }
+    if (search.hidden_results &gt; 0) {
+      parts.push(l10n.get('ui.summary.hidden', search.hidden_results));
+    }
+    return parts.join(', ');
+  }
+
+  /**
+   * The results of the semantic or the keyword search ('kind'), which is null when it was not performed.
+   */
+  function renderSearchResults(number, kind, search) {
+    const children = [];
+    if (!search) {
+      children.push(paragraph(l10n.get('ui.disabled')));
+    } else if (search.results.length === 0) {
+      children.push(paragraph(l10n.get('ui.noResults')));
+    } else {
+      const semantic = kind === 'semantic';
+      children.push(paragraph(l10n.get(semantic ? 'ui.similarityNote' : 'ui.bm25Note'), 'xHint'));
+      children.push(table([l10n.get('ui.column.position'),
+        l10n.get(semantic ? 'ui.column.similarity' : 'ui.column.bm25'),
+        l10n.get('ui.column.page'), l10n.get('ui.column.chunk')], search.results.map((hit, index) =&gt; {
+        const score = element('div', null, formatNumber(hit.context.similarity_score));
+        if (hit.below_minimum_score) {
+          score.appendChild(element('div', 'xHint', l10n.get('ui.belowMinimum')));
+        }
+        return row(hit.below_minimum_score ? 'llm-rag-trace-below-minimum' : null, cell(index + 1),
+          cell(score, 'llm-rag-trace-score'), pageCell(hit.context), cell(chunkBlock(hit.context.content)));
+      })));
+    }
+    const result = step(number, l10n.get(kind), searchSummary(search), false, ...children);
+    result.classList.add('llm-rag-trace-' + kind);
+    return result;
+  }
+
+  /**
+   * The score of a merged result as a bar, split into the contributions of the two searches, and in words.
+   */
+  function scoreBar(result, maximumScore) {
+    const container = element('div', 'llm-rag-trace-rrf');
+    const bar = element('div', 'llm-rag-trace-rrf-bar');
+    // The text below the bar says the same.
+    bar.setAttribute('aria-hidden', 'true');
+    bar.style.width = (100 * result.score / maximumScore) + '%';
+    [['semantic', result.semantic_contribution], ['keyword', result.keyword_contribution]]
+      .filter(([, contribution]) =&gt; contribution)
+      .forEach(([kind, contribution]) =&gt; {
+        const segment = element('span', 'llm-rag-trace-rrf-' + kind);
+        segment.style.width = (100 * contribution / result.score) + '%';
+        bar.appendChild(segment);
+      });
+    container.appendChild(bar);
+    container.appendChild(element('div', 'llm-rag-trace-rrf-value', formatNumber(result.score)));
+    const parts = [];
+    if (result.semantic_rank) {
+      parts.push(l10n.get('ui.contribution', l10n.get('ui.short.semantic'), result.semantic_rank,
+        formatNumber(result.semantic_contribution)));
+    }
+    if (result.keyword_rank) {
+      parts.push(l10n.get('ui.contribution', l10n.get('ui.short.keyword'), result.keyword_rank,
+        formatNumber(result.keyword_contribution)));
+    }
+    container.appendChild(element('div', 'xHint', parts.join(' + ')));
+    return container;
+  }
+
+  function renderMerged(search) {
+    const children = [paragraph(l10n.get('ui.mergedNote'), 'xHint')];
+    if (search.results.length === 0) {
+      children.push(paragraph(l10n.get('ui.noResults')));
+    } else {
+      const maximumScore = Math.max(...search.results.map(result =&gt; result.score));
+      children.push(table([l10n.get('ui.column.rank'), l10n.get('ui.column.rrf'), l10n.get('ui.column.page'),
+        l10n.get('ui.column.chunk')], search.results.map((result, index) =&gt; row(null, cell(index + 1),
+        cell(scoreBar(result, maximumScore), 'llm-rag-trace-score'), pageCell(result.context),
+        cell(chunkBlock(result.context.content))))));
+    }
+    return step(4, l10n.get('ui.step.merged'), l10n.get('ui.summary.merged', search.results.length), true,
+      ...children);
+  }
+
+  function renderMessages(number, messages) {
+    const children = [paragraph(l10n.get('ui.messagesNote'), 'xHint')];
+    messages.forEach(message =&gt; {
+      children.push(element('div', 'llm-rag-trace-role', message.role));
+      children.push(chunkBlock(message.content));
+    });
+    return step(number, l10n.get('ui.step.messages'), l10n.get('ui.summary.messages', messages.length), false,
+      ...children);
+  }
+
+  function contextKey(context) {
+    return JSON.stringify([context.collection_id, context.document_id, context.content]);
+  }
+
+  /**
+   * @param {object} trace the trace returned by the REST resource
+   * @param {object} [chat] for a trace of a chat request: the messages the chat sent ('messages') and the search
+   *     results it received ('context'), to warn when the trace found other results
+   * @return {HTMLElement} the display of the trace
+   */
+  function renderTrace(trace, chat) {
+    const container = element('div', 'llm-rag-trace');
+    const search = trace.search;
+    if (chat &amp;&amp; chat.context &amp;&amp; search) {
+      const received = chat.context.map(contextKey).join('\n');
+      const traced = search.results.map(result =&gt; contextKey(result.context)).join('\n');
+      if (received !== traced) {
+        container.appendChild(paragraph(l10n.get('ui.mismatch'), 'box warningmessage'));
+      }
+    }
+    container.appendChild(renderOverview(search, chat &amp;&amp; chat.messages));
+    const searched = Boolean(search &amp;&amp; search.searched_collections.length &gt; 0);
+    if (search &amp;&amp; !searched) {
+      container.appendChild(paragraph(l10n.get('ui.noCollection', search.skipped_collections.join(', ')),
+        'box warningmessage'));
+    } else if (searched) {
+      container.appendChild(renderQueries(search));
+      container.appendChild(renderSearchResults(2, 'semantic', search.semantic_search));
+      container.appendChild(renderSearchResults(3, 'keyword', search.keyword_search));
+      container.appendChild(renderMerged(search));
+    }
+    container.appendChild(renderMessages(searched ? 5 : 1, trace.messages));
+    return container;
+  }
+
+  /**
+   * Trace the RAG filter of a model for a chat request.
+   *
+   * @param {object} request the model ('model'), the messages of the chat request ('messages') and optionally other
+   *     search parameters ('limit_semantic_results', 'limit_keyword_results', 'min_semantic_score')
+   * @return {Promise&lt;object&gt;} the trace; rejected with an error whose message can be displayed
+   */
+  async function fetchTrace(request) {
+    const url = `${XWiki.contextPath}/rest/wikis/${encodeURIComponent(XWiki.currentWiki)}/aiLLM/v1/rag-trace`;
+    let response;
+    try {
+      response = await fetch(url, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', 'Accept': 'application/json' },
+        body: JSON.stringify(request)
+      });
+    } catch (error) {
+      throw new TraceError(l10n.get('ui.networkError'), error);
+    }
+    const body = await response.json().catch(() =&gt; null);
+    if (!response.ok) {
+      throw new TraceError(body &amp;&amp; body.message ? body.message : l10n.get('ui.failed', response.status));
+    }
+    if (!body) {
+      // For instance the login page, when the session has expired.
+      throw new TraceError(l10n.get('ui.failed', response.status));
+    }
+    return body;
+  }
+
+  /**
+   * A failed trace request, with a message that can be displayed.
+   */
+  class TraceError extends Error {
+    constructor(message, cause) {
+      super(message, { cause });
+    }
+  }
+
+  /**
+   * Fetch and display a trace in the given container, replacing its content.
+   */
+  function showTrace(container, request, chat) {
+    container.replaceChildren(paragraph(l10n.get('ui.loading'), 'llm-rag-trace-loading'));
+    return fetchTrace(request)
+      .then(trace =&gt; container.replaceChildren(renderTrace(trace, chat)))
+      .catch(error =&gt; {
+        console.error('Failed to trace the RAG search of the model [%s].', request.model, error);
+        const message = error instanceof TraceError ? error.message : l10n.get('ui.unexpectedError');
+        container.replaceChildren(paragraph(message, 'box errormessage'));
+        throw error;
+      });
+  }
+
+  /**
+   * @param {object} request the chat completion request of an answer
+   * @param {Array} context the search results the chat received with the answer
+   * @return {HTMLElement} a closed panel that traces the request when it is opened the first time
+   */
+  function createChatPanel(request, context) {
+    const panel = element('details', 'llm-rag-trace-chat');
+    const toggle = element('summary', 'btn btn-default btn-xs llm-rag-trace-chat-toggle', l10n.get('ui.chatPanel.show'));
+    panel.appendChild(toggle);
+    const content = element('div', 'llm-rag-trace-chat-content');
+    panel.appendChild(content);
+    let traced = false;
+    panel.addEventListener('toggle', () =&gt; {
+      toggle.textContent = l10n.get(panel.open ? 'ui.chatPanel.hide' : 'ui.chatPanel.show');
+      if (panel.open &amp;&amp; !traced) {
+        traced = true;
+        showTrace(content, { model: request.model, messages: request.messages },
+          { messages: request.messages, context: context }).catch(() =&gt; {
+          // Displayed and logged by showTrace.
+        });
+      }
+    });
+    return panel;
+  }
+
+  return { showTrace, createChatPanel };
+});</code>
+    </property>
+    <property>
+      <name>RAG trace display</name>
+    </property>
+    <property>
+      <parse>0</parse>
+    </property>
+    <property>
+      <use>onDemand</use>
+    </property>
+  </object>
+  <object>
+    <name>AI.Code.RAGTrace</name>
+    <number>0</number>
+    <className>XWiki.StyleSheetExtension</className>
+    <guid>21b5041a-4dd7-4b41-ba50-b4e1a9a95ab1</guid>
+    <class>
+      <name>XWiki.StyleSheetExtension</name>
+      <customClass/>
+      <customMapping/>
+      <defaultViewSheet/>
+      <defaultEditSheet/>
+      <defaultWeb/>
+      <nameField/>
+      <validationScript/>
+      <cache>
+        <cache>0</cache>
+        <defaultValue>long</defaultValue>
+        <disabled>0</disabled>
+        <displayType>select</displayType>
+        <freeText>forbidden</freeText>
+        <largeStorage>0</largeStorage>
+        <multiSelect>0</multiSelect>
+        <name>cache</name>
+        <number>5</number>
+        <prettyName>Caching policy</prettyName>
+        <relationalStorage>0</relationalStorage>
+        <separator> </separator>
+        <separators>|, </separators>
+        <size>1</size>
+        <unmodifiable>0</unmodifiable>
+        <values>long|short|default|forbid</values>
+        <classType>com.xpn.xwiki.objects.classes.StaticListClass</classType>
+      </cache>
+      <code>
+        <contenttype>PureText</contenttype>
+        <disabled>0</disabled>
+        <editor>PureText</editor>
+        <name>code</name>
+        <number>2</number>
+        <prettyName>Code</prettyName>
+        <restricted>0</restricted>
+        <rows>20</rows>
+        <size>50</size>
+        <unmodifiable>0</unmodifiable>
+        <classType>com.xpn.xwiki.objects.classes.TextAreaClass</classType>
+      </code>
+      <contentType>
+        <cache>0</cache>
+        <disabled>0</disabled>
+        <displayType>select</displayType>
+        <freeText>forbidden</freeText>
+        <largeStorage>0</largeStorage>
+        <multiSelect>0</multiSelect>
+        <name>contentType</name>
+        <number>6</number>
+        <prettyName>Content Type</prettyName>
+        <relationalStorage>0</relationalStorage>
+        <separator> </separator>
+        <separators>|, </separators>
+        <size>1</size>
+        <unmodifiable>0</unmodifiable>
+        <values>CSS|LESS</values>
+        <classType>com.xpn.xwiki.objects.classes.StaticListClass</classType>
+      </contentType>
+      <name>
+        <disabled>0</disabled>
+        <name>name</name>
+        <number>1</number>
+        <prettyName>Name</prettyName>
+        <size>30</size>
+        <unmodifiable>0</unmodifiable>
+        <classType>com.xpn.xwiki.objects.classes.StringClass</classType>
+      </name>
+      <parse>
+        <disabled>0</disabled>
+        <displayFormType>select</displayFormType>
+        <displayType>yesno</displayType>
+        <name>parse</name>
+        <number>4</number>
+        <prettyName>Parse content</prettyName>
+        <unmodifiable>0</unmodifiable>
+        <classType>com.xpn.xwiki.objects.classes.BooleanClass</classType>
+      </parse>
+      <use>
+        <cache>0</cache>
+        <disabled>0</disabled>
+        <displayType>select</displayType>
+        <freeText>forbidden</freeText>
+        <largeStorage>0</largeStorage>
+        <multiSelect>0</multiSelect>
+        <name>use</name>
+        <number>3</number>
+        <prettyName>Use this extension</prettyName>
+        <relationalStorage>0</relationalStorage>
+        <separator> </separator>
+        <separators>|, </separators>
+        <size>1</size>
+        <unmodifiable>0</unmodifiable>
+        <values>currentPage|onDemand|always</values>
+        <classType>com.xpn.xwiki.objects.classes.StaticListClass</classType>
+      </use>
+    </class>
+    <property>
+      <cache>long</cache>
+    </property>
+    <property>
+      <code>// The two searches have one color each throughout the display: in the search test form, in the headers of their
+// steps, in the query columns and in the score bars of the merged result.
+@llm-rag-trace-semantic: @brand-primary;
+@llm-rag-trace-keyword: @brand-success;
+// The number of lines a long chunk is shortened to, as CHUNK_PREVIEW_LINES in the script.
+@llm-rag-trace-chunk-lines: 4;
+
+.llm-rag-trace-search {
+  margin: @line-height-computed 0;
+  padding: @line-height-computed;
+  border: 1px solid @panel-default-border;
+  border-radius: @border-radius-base;
+
+  &gt; h4 {
+    margin-top: 0;
+  }
+}
+
+.llm-rag-trace-form {
+  label {
+    font-weight: bold;
+  }
+
+  textarea {
+    margin-bottom: @line-height-computed / 2;
+  }
+}
+
+.llm-rag-trace-parameters {
+  display: grid;
+  gap: @line-height-computed / 4;
+  margin-bottom: @line-height-computed / 2;
+}
+
+.llm-rag-trace-parameter-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: @line-height-computed / 4 @line-height-computed;
+  min-width: 0;
+  margin: 0;
+  padding: 0 0 0 @line-height-computed / 2;
+  border: 0;
+  border-left: 4px solid;
+
+  &amp;.llm-rag-trace-semantic {
+    border-left-color: @llm-rag-trace-semantic;
+  }
+
+  &amp;.llm-rag-trace-keyword {
+    border-left-color: @llm-rag-trace-keyword;
+  }
+
+  label {
+    display: inline-flex;
+    align-items: center;
+    gap: @line-height-computed / 4;
+    margin: 0;
+    font-weight: normal;
+  }
+
+  input.form-control {
+    width: 6em;
+  }
+}
+
+.llm-rag-trace-parameter-search {
+  // A legend, without the style Bootstrap gives to the legend of a form.
+  float: left;
+  width: auto;
+  min-width: 10em;
+  margin: 0;
+  padding: 0;
+  border: 0;
+  font-size: inherit;
+  font-weight: bold;
+  line-height: inherit;
+}
+
+.llm-rag-trace-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: @line-height-computed / 2;
+}
+
+.llm-rag-trace-output:not(:empty) {
+  margin-top: @line-height-computed;
+}
+
+.llm-rag-trace {
+  .llm-rag-trace-label {
+    color: @text-muted;
+  }
+
+  .llm-rag-trace-question {
+    margin: 0 0 @line-height-computed / 2;
+    font-size: inherit;
+  }
+
+  .llm-rag-trace-step {
+    margin-bottom: @line-height-computed / 2;
+    border: 1px solid @panel-default-border;
+    border-radius: @border-radius-base;
+
+    &amp;.llm-rag-trace-semantic {
+      border-left: 4px solid @llm-rag-trace-semantic;
+    }
+
+    &amp;.llm-rag-trace-keyword {
+      border-left: 4px solid @llm-rag-trace-keyword;
+    }
+
+    &amp;[open] &gt; .llm-rag-trace-step-header {
+      border-bottom: 1px solid @panel-default-border;
+
+      &amp;::before {
+        transform: rotate(90deg);
+      }
+    }
+  }
+
+  .llm-rag-trace-step-header {
+    display: flex;
+    align-items: baseline;
+    gap: @line-height-computed / 2;
+    padding: @line-height-computed / 3 @line-height-computed / 2;
+    background-color: @panel-default-heading-bg;
+    cursor: pointer;
+    list-style: none;
+
+    &amp;::-webkit-details-marker {
+      display: none;
+    }
+
+    // The arrow that shows that the step opens and closes.
+    &amp;::before {
+      content: '';
+      flex: none;
+      align-self: center;
+      border-style: solid;
+      border-width: 5px 0 5px 7px;
+      border-color: transparent transparent transparent currentColor;
+      transition: transform .15s ease-in-out;
+    }
+
+    &amp;:hover {
+      background-color: darken(@panel-default-heading-bg, 4%);
+    }
+
+    &amp;:focus-visible {
+      outline: 2px solid @brand-primary;
+      outline-offset: -2px;
+    }
+  }
+
+  .llm-rag-trace-step-number {
+    color: @gray;
+  }
+
+  .llm-rag-trace-step-title {
+    font-weight: bold;
+    white-space: nowrap;
+  }
+
+  .llm-rag-trace-step-summary {
+    // The summary takes the rest of the line instead of setting its width: on one line, it would otherwise widen the
+    // container, e.g. a chat answer beyond the chat.
+    flex: 1 1 0;
+    min-width: 0;
+    contain: inline-size;
+    overflow: hidden;
+    color: @gray;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+
+  .llm-rag-trace-step-body {
+    padding: @line-height-computed / 2;
+  }
+
+  .llm-rag-trace-query-columns {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(18em, 1fr));
+    gap: @line-height-computed;
+  }
+
+  .llm-rag-trace-query {
+    padding-left: @line-height-computed / 2;
+    border-left: 4px solid;
+
+    &amp;.llm-rag-trace-semantic {
+      border-left-color: @llm-rag-trace-semantic;
+    }
+
+    &amp;.llm-rag-trace-keyword {
+      border-left-color: @llm-rag-trace-keyword;
+    }
+
+    h5 {
+      margin-top: 0;
+      font-weight: bold;
+    }
+  }
+
+  .llm-rag-trace-table-wrapper {
+    overflow-x: auto;
+    // The table takes the available width instead of setting it: otherwise a long word in a chunk would widen the
+    // container, e.g. a chat answer beyond the chat.
+    contain: inline-size;
+  }
+
+  .llm-rag-trace-table {
+    margin-bottom: 0;
+
+    td {
+      vertical-align: top;
+    }
+  }
+
+  .llm-rag-trace-score {
+    width: 11em;
+  }
+
+  .llm-rag-trace-page {
+    width: 11em;
+  }
+
+  .llm-rag-trace-below-minimum {
+    color: @text-muted;
+  }
+
+  .llm-rag-trace-rrf-bar {
+    display: flex;
+    min-width: 2px;
+    height: .5em;
+    margin: .4em 0 .2em;
+    overflow: hidden;
+    border-radius: @border-radius-small;
+  }
+
+  .llm-rag-trace-rrf-semantic {
+    background-color: @llm-rag-trace-semantic;
+  }
+
+  .llm-rag-trace-rrf-keyword {
+    background-color: @llm-rag-trace-keyword;
+  }
+
+  .llm-rag-trace-role {
+    margin-top: @line-height-computed / 2;
+    font-weight: bold;
+  }
+}
+
+.llm-rag-trace-text {
+  margin: 0;
+  padding: @line-height-computed / 4 @line-height-computed / 3;
+  border: 0;
+  border-radius: @border-radius-small;
+  background-color: @pre-bg;
+  font-size: 90%;
+  white-space: pre-wrap;
+  // Break between words, unlike the default style of pre, which breaks anywhere.
+  word-break: normal;
+  overflow-wrap: break-word;
+}
+
+.llm-rag-trace-chunk-collapsed .llm-rag-trace-text {
+  // The first lines and the padding, fading out at the bottom to show that there is more.
+  max-height: (@llm-rag-trace-chunk-lines * @line-height-base + 1) * 1em;
+  overflow: hidden;
+  -webkit-mask-image: linear-gradient(to bottom, #000 60%, transparent);
+  mask-image: linear-gradient(to bottom, #000 60%, transparent);
+}
+
+.llm-rag-trace-chunk .llm-rag-trace-chunk-toggle {
+  padding-left: 0;
+}
+
+.llm-rag-trace-chat {
+  margin-top: @line-height-computed / 2;
+}
+
+.llm-rag-trace-chat-toggle {
+  // A Bootstrap button (classes btn btn-default btn-xs) with the arrow of a disclosure.
+  display: inline-flex;
+  align-items: center;
+  gap: @line-height-computed / 3;
+  list-style: none;
+
+  &amp;::-webkit-details-marker {
+    display: none;
+  }
+
+  &amp;::before {
+    content: '';
+    border-style: solid;
+    border-width: 4px 0 4px 6px;
+    border-color: transparent transparent transparent currentColor;
+    transition: transform .15s ease-in-out;
+  }
+}
+
+.llm-rag-trace-chat[open] &gt; .llm-rag-trace-chat-toggle::before {
+  transform: rotate(90deg);
+}
+
+.llm-rag-trace-chat-content {
+  margin-top: @line-height-computed / 2;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .llm-rag-trace-step-header::before,
+  .llm-rag-trace-chat-toggle::before {
+    transition: none;
+  }
+}
+
+.llm-rag-trace-status {
+  color: @gray;
+}</code>
+    </property>
+    <property>
+      <contentType>LESS</contentType>
+    </property>
+    <property>
+      <name>RAG trace display</name>
+    </property>
+    <property>
+      <parse>0</parse>
+    </property>
+    <property>
+      <use>onDemand</use>
+    </property>
+  </object>
+  <object>
+    <name>AI.Code.RAGTrace</name>
+    <number>0</number>
+    <className>XWiki.UIExtensionClass</className>
+    <guid>5485296b-4ac3-41e3-8b45-f892adcd4202</guid>
+    <class>
+      <name>XWiki.UIExtensionClass</name>
+      <customClass/>
+      <customMapping/>
+      <defaultViewSheet/>
+      <defaultEditSheet/>
+      <defaultWeb/>
+      <nameField/>
+      <validationScript/>
+      <async_cached>
+        <defaultValue>0</defaultValue>
+        <disabled>0</disabled>
+        <displayFormType>select</displayFormType>
+        <displayType/>
+        <name>async_cached</name>
+        <number>3</number>
+        <prettyName>Cached</prettyName>
+        <unmodifiable>0</unmodifiable>
+        <classType>com.xpn.xwiki.objects.classes.BooleanClass</classType>
+      </async_cached>
+      <async_context>
+        <cache>0</cache>
+        <disabled>0</disabled>
+        <displayType>select</displayType>
+        <freeText>forbidden</freeText>
+        <largeStorage>0</largeStorage>
+        <multiSelect>1</multiSelect>
+        <name>async_context</name>
+        <number>4</number>
+        <prettyName>Context elements</prettyName>
+        <relationalStorage>0</relationalStorage>
+        <separator>, </separator>
+        <separators>|, </separators>
+        <size>5</size>
+        <unmodifiable>0</unmodifiable>
+        <values>action=Action|doc.reference=Document|doc.revision|icon.theme=Icon theme|locale=Language|rendering.defaultsyntax=Default syntax|rendering.restricted=Restricted|rendering.targetsyntax=Target syntax|request.base=Request base URL|request.cookies|request.headers|request.parameters=Request parameters|request.remoteAddr|request.session|request.url=Request URL|request.wiki=Request wiki|sheet|user=User|wiki=Wiki</values>
+        <classType>com.xpn.xwiki.objects.classes.StaticListClass</classType>
+      </async_context>
+      <async_enabled>
+        <defaultValue>0</defaultValue>
+        <disabled>0</disabled>
+        <displayFormType>select</displayFormType>
+        <displayType/>
+        <name>async_enabled</name>
+        <number>2</number>
+        <prettyName>Asynchronous rendering</prettyName>
+        <unmodifiable>0</unmodifiable>
+        <classType>com.xpn.xwiki.objects.classes.BooleanClass</classType>
+      </async_enabled>
+      <content>
+        <disabled>0</disabled>
+        <editor>Text</editor>
+        <name>content</name>
+        <number>1</number>
+        <prettyName>Executed Content</prettyName>
+        <restricted>0</restricted>
+        <rows>25</rows>
+        <size>120</size>
+        <unmodifiable>0</unmodifiable>
+        <classType>com.xpn.xwiki.objects.classes.TextAreaClass</classType>
+      </content>
+      <extensionPointId>
+        <disabled>0</disabled>
+        <name>extensionPointId</name>
+        <number>5</number>
+        <prettyName>Extension Point ID</prettyName>
+        <size>30</size>
+        <unmodifiable>0</unmodifiable>
+        <classType>com.xpn.xwiki.objects.classes.StringClass</classType>
+      </extensionPointId>
+      <name>
+        <disabled>0</disabled>
+        <name>name</name>
+        <number>6</number>
+        <prettyName>Extension ID</prettyName>
+        <size>30</size>
+        <unmodifiable>0</unmodifiable>
+        <classType>com.xpn.xwiki.objects.classes.StringClass</classType>
+      </name>
+      <parameters>
+        <contenttype>PureText</contenttype>
+        <disabled>0</disabled>
+        <editor>PureText</editor>
+        <name>parameters</name>
+        <number>7</number>
+        <prettyName>Extension Parameters</prettyName>
+        <restricted>0</restricted>
+        <rows>10</rows>
+        <size>40</size>
+        <unmodifiable>0</unmodifiable>
+        <classType>com.xpn.xwiki.objects.classes.TextAreaClass</classType>
+      </parameters>
+      <scope>
+        <cache>0</cache>
+        <disabled>0</disabled>
+        <displayType>select</displayType>
+        <freeText>forbidden</freeText>
+        <largeStorage>0</largeStorage>
+        <multiSelect>0</multiSelect>
+        <name>scope</name>
+        <number>8</number>
+        <prettyName>Extension Scope</prettyName>
+        <relationalStorage>0</relationalStorage>
+        <separator> </separator>
+        <separators>|, </separators>
+        <size>1</size>
+        <unmodifiable>0</unmodifiable>
+        <values>wiki=Current Wiki|user=Current User|global=Global</values>
+        <classType>com.xpn.xwiki.objects.classes.StaticListClass</classType>
+      </scope>
+    </class>
+    <property>
+      <async_cached>0</async_cached>
+    </property>
+    <property>
+      <async_context/>
+    </property>
+    <property>
+      <async_enabled>0</async_enabled>
+    </property>
+    <property>
+      <content/>
+    </property>
+    <property>
+      <extensionPointId>org.xwiki.platform.requirejs.module</extensionPointId>
+    </property>
+    <property>
+      <name>org.xwiki.platform.requirejs.module.llm.ragTrace</name>
+    </property>
+    <property>
+      <parameters>id=xwiki-llm-rag-trace
+path=$xwiki.getURL('AI.Code.RAGTrace', 'jsx', $escapetool.url({'language': $xcontext.locale, 'docVersion': $xwiki.getDocument('AI.Code.RAGTrace').version}))</parameters>
+    </property>
+    <property>
+      <scope>wiki</scope>
+    </property>
+  </object>
+</xwikidoc>

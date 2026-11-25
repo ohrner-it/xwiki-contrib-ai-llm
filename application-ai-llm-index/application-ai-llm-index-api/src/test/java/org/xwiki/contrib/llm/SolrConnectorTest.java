@@ -44,6 +44,7 @@ import org.mockito.ArgumentCaptor;
 import org.mockito.ArgumentMatchers;
 import org.mockito.InOrder;
 import org.mockito.Mock;
+import org.xwiki.contrib.llm.HybridSearchTrace.SemanticQuery;
 import org.xwiki.contrib.llm.internal.AiLLMSolrCoreInitializer;
 import org.xwiki.contrib.llm.openai.Context;
 import org.xwiki.search.solr.Solr;
@@ -54,6 +55,7 @@ import org.xwiki.test.junit5.LogCaptureExtension;
 import org.xwiki.test.junit5.mockito.ComponentTest;
 import org.xwiki.test.junit5.mockito.InjectMockComponents;
 import org.xwiki.test.junit5.mockito.MockComponent;
+import org.xwiki.user.CurrentUserReference;
 
 import com.xpn.xwiki.XWikiContext;
 
@@ -340,6 +342,34 @@ class SolrConnectorTest
         this.solrConnector.keywordSearch("Comment installer le logiciel with zsh", List.of("col1"), 5);
 
         assertEquals("Comment installer logiciel zsh", capturedQuery().getQuery());
+    }
+
+    @Test
+    void getKeywordQueryIsTheQueryOfTheKeywordSearch()
+    {
+        when(this.xcontext.getLocale()).thenReturn(Locale.FRENCH);
+
+        assertEquals("Comment installer logiciel zsh",
+            this.solrConnector.getKeywordQuery("Comment installer le logiciel with zsh", null));
+        assertEquals("installiere Software le",
+            this.solrConnector.getKeywordQuery("Wie installiere ich the Software le", Locale.GERMAN));
+    }
+
+    @Test
+    void getSemanticQueriesDescribesTheTextEmbeddedForEachEmbeddingModel() throws Exception
+    {
+        when(this.embeddingsUtils.getTextToEmbed(QUERY, "modelB", CurrentUserReference.INSTANCE,
+            EmbeddingModel.EmbeddingPurpose.QUERY)).thenReturn("query: query");
+        when(this.embeddingsUtils.getTextToEmbed(QUERY, "modelA", CurrentUserReference.INSTANCE,
+            EmbeddingModel.EmbeddingPurpose.QUERY)).thenReturn(QUERY);
+        Map<String, String> embeddingModels = new LinkedHashMap<>();
+        embeddingModels.put("col3", "modelB");
+        embeddingModels.put("col2", "modelA");
+        embeddingModels.put("col1", "modelB");
+
+        assertEquals(List.of(new SemanticQuery("modelA", List.of("col2"), QUERY),
+            new SemanticQuery("modelB", List.of("col1", "col3"), "query: query")),
+            this.solrConnector.getSemanticQueries(QUERY, embeddingModels));
     }
 
     @Test

@@ -152,6 +152,8 @@
     let settingsTemp = 'default';
     let promptData;
     let userRef;
+    // The request of the answer being received, and the search results the server sent with it, if any.
+    let pendingAnswer = null;
 
     define('llm-translation', {
         prefix: 'llm.',
@@ -763,6 +765,10 @@
                 // Extract the generated reply from the response
                 if (!isErr &amp;&amp; message.choices.length &gt; 0) {
                     reply = message.choices[0].delta.content;
+                    // A model with a RAG filter sends its search results with the first chunk.
+                    if (message.choices[0].delta.context) {
+                        pendingAnswer.context = message.choices[0].delta.context;
+                    }
                 }
 
                 // Handle the generated reply as desired
@@ -808,6 +814,7 @@
                         copyBtn.style.display = "block";
                         includeBtn.style.display = "block";
                         updateChatOnStream(completedReply);
+                        notifyAnswer();
                     }
                     else {
                         throw new Error('The model finished without responding. Please make sure the model can be loaded correctly on the server side. The server may have run out of capacity while running the model.');
@@ -940,6 +947,8 @@
                     console.debug("LLM memory before response:");
                     console.debug(data.choices[0].message.memory)
                     updateChat(chatContent, content, model, elapsedTime, userText);
+                    pendingAnswer.context = data.choices[0].message.context;
+                    notifyAnswer();
 
                 }
                 scrollToBottom();
@@ -1334,6 +1343,7 @@
         messages.push({"role": "user", "content": userText});
 
         const params = getRequestParams(messages, model, temp);
+        pendingAnswer = { request: params, context: undefined };
         const options = {
             method: 'POST',
             body: JSON.stringify(params),
@@ -1347,6 +1357,19 @@
         // Make the POST request with query parameters
         postRequest(options, chatContent, model, userText, isStreaming);
         document.querySelector('#txt-input').style.height = '100px';
+    }
+
+    /**
+     * Tell extensions of the chat that an answer is complete, with the event 'xwiki:llm:chat:answered' on the document.
+     * Its data has the element of the answer ('answer'), the chat completion request that was sent ('request') and,
+     * for a model with a RAG filter, the search results the server answered with ('context').
+     */
+    function notifyAnswer() {
+        $(document).trigger('xwiki:llm:chat:answered', [{
+            answer: document.querySelector('#assist-msg-' + nbAssistMsg),
+            request: pendingAnswer.request,
+            context: pendingAnswer.context
+        }]);
     }
 
     /**

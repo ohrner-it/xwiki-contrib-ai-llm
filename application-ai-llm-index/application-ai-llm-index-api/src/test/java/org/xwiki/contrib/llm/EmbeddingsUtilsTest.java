@@ -90,4 +90,35 @@ class EmbeddingsUtilsTest
         assertFalse(exception.getMessage().contains(SECRET_TEXT));
         assertSame(failure, exception.getCause());
     }
+
+    @Test
+    void getTextToEmbedIsTheTextOfTheModel() throws Exception
+    {
+        WikiReference wikiReference = new WikiReference("xwiki");
+        when(this.contextProvider.get()).thenReturn(this.context);
+        when(this.context.getWikiReference()).thenReturn(wikiReference);
+        when(this.embeddingModelManager.getModel(wikiReference, MODEL, this.userReference))
+            .thenReturn(this.embeddingModel);
+        when(this.embeddingModel.getTextToEmbed("question", EmbeddingModel.EmbeddingPurpose.QUERY))
+            .thenReturn("query: question");
+
+        assertEquals("query: question", this.embeddingsUtils.getTextToEmbed("question", MODEL, this.userReference,
+            EmbeddingModel.EmbeddingPurpose.QUERY));
+    }
+
+    @Test
+    void getTextToEmbedFailsWhenTheModelCannotBeLoaded() throws Exception
+    {
+        WikiReference wikiReference = new WikiReference("xwiki");
+        when(this.contextProvider.get()).thenReturn(this.context);
+        when(this.context.getWikiReference()).thenReturn(wikiReference);
+        GPTAPIException failure = new GPTAPIException("no access");
+        when(this.embeddingModelManager.getModel(wikiReference, MODEL, this.userReference)).thenThrow(failure);
+
+        IndexException exception = assertThrows(IndexException.class, () -> this.embeddingsUtils
+            .getTextToEmbed("question", MODEL, this.userReference, EmbeddingModel.EmbeddingPurpose.QUERY));
+
+        assertEquals("Failed to get the model [embedding-model]", exception.getMessage());
+        assertSame(failure, exception.getCause());
+    }
 }

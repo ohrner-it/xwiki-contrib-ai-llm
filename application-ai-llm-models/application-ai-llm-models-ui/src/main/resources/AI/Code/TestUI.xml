@@ -94,6 +94,11 @@
     &lt;input type="hidden" id="form_token" value="${services.csrf.token}" /&gt;
     &lt;/form&gt;
 &lt;/div&gt;
+## Extensions of the chat, e.g. to load a skin extension that extends its answers through the event
+## 'xwiki:llm:chat:answered' of the chat script.
+#foreach ($uix in $services.uix.getExtensions('org.xwiki.contrib.llm.chat'))
+    $services.rendering.render($uix.execute(), 'html/5.0')
+#end
 &lt;script type="text/javascript"&gt;
     require(['xwiki-llm'], function (llm) {
         llm.init();
