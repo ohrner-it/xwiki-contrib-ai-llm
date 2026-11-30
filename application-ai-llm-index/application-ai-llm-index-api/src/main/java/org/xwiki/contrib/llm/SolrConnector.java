@@ -26,6 +26,7 @@ import java.util.Comparator;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
+import java.util.TreeMap;
 import java.util.stream.Collectors;
 
 import javax.inject.Inject;
@@ -44,6 +45,7 @@ import org.apache.solr.common.SolrDocumentList;
 import org.apache.solr.common.SolrInputDocument;
 import org.slf4j.Logger;
 import org.xwiki.component.annotation.Component;
+import org.xwiki.contrib.llm.HybridSearchTrace.SemanticQuery;
 import org.xwiki.contrib.llm.internal.AiLLMSolrCoreInitializer;
 import org.xwiki.contrib.llm.internal.InternalDocumentStore;
 import org.xwiki.contrib.llm.internal.KeywordQuery;
@@ -51,6 +53,7 @@ import org.xwiki.contrib.llm.openai.Context;
 import org.xwiki.search.solr.Solr;
 import org.xwiki.search.solr.SolrException;
 import org.xwiki.search.solr.SolrUtils;
+import org.xwiki.stability.Unstable;
 import org.xwiki.user.CurrentUserReference;
 
 import com.xpn.xwiki.XWikiContext;
@@ -631,14 +634,9 @@ public class SolrConnector
         
         try {
             SolrClient client = solr.getCore(AiLLMSolrCoreInitializer.DEFAULT_AILLM_SOLR_CORE).getClient();
-            // split embeddingModelMap into sets of collections with the same embedding model
-            Map<String, List<String>> embeddingModelCollectionsMap = collectionEmbeddingModelMap.entrySet().stream()
-                // Group by value (embedding model) and collect keys (collections) into a list
-                .collect(Collectors.groupingBy(Map.Entry::getValue,
-                    Collectors.mapping(Map.Entry::getKey, Collectors.toList())));
-
             // perform similarity search for each set of collections with the same embedding model
-            for (Map.Entry<String, List<String>> entry : embeddingModelCollectionsMap.entrySet()) {
+            for (Map.Entry<String, List<String>> entry : groupByEmbeddingModel(collectionEmbeddingModelMap)
+                .entrySet()) {
                 String embeddingsModelID = entry.getKey();
                 List<String> collectionsWithSameEmbeddingModel = entry.getValue();
                 double[] queryEmbeddings = embeddingsUtils.computeEmbeddings(textQuery,
@@ -665,6 +663,52 @@ public class SolrConnector
             this.logger.error("Similarity search failed", e);
         }
         return resultsList;
+    }
+
+    /**
+     * Describe the texts that {@link #similaritySearch(String, Map, Map, int, Locale)} embeds to search the given text:
+     * one for the collections of each embedding model, e.g. with the query prefix of the model.
+     *
+     * @param textQuery the text to search for
+     * @param collectionEmbeddingModelMap a map of collections and their corresponding embedding models
+     * @return the text embedded for each embedding model, ordered by embedding model, with its collections in
+     *     alphabetical order
+     * @throws IndexException when an embedding model cannot be loaded for the current user
+     * @since 1.0.2
+     */
+    @Unstable
+    public List<SemanticQuery> getSemanticQueries(String textQuery, Map<String, String> collectionEmbeddingModelMap)
+        throws IndexException
+    {
+        List<SemanticQuery> queries = new ArrayList<>();
+        for (Map.Entry<String, List<String>> entry : new TreeMap<>(groupByEmbeddingModel(collectionEmbeddingModelMap))
+            .entrySet()) {
+            String text = this.embeddingsUtils.getTextToEmbed(textQuery, entry.getKey(),
+                CurrentUserReference.INSTANCE, EmbeddingModel.EmbeddingPurpose.QUERY);
+            queries.add(new SemanticQuery(entry.getKey(), entry.getValue().stream().sorted().toList(), text));
+        }
+        return queries;
+    }
+
+    private static Map<String, List<String>> groupByEmbeddingModel(Map<String, String> collectionEmbeddingModelMap)
+    {
+        return collectionEmbeddingModelMap.entrySet().stream()
+            .collect(Collectors.groupingBy(Map.Entry::getValue,
+                Collectors.mapping(Map.Entry::getKey, Collectors.toList())));
+    }
+
+    /**
+     * @param textQuery the text to search for, e.g. a question
+     * @param locale the content language of the search, or {@code null} for the locale of the context
+     * @return the query that the keyword search sends to Solr's extended DisMax parser for the text: its terms without
+     *     the stop words of the locale and of English; empty when no term is left, nothing is searched then
+     * @since 1.0.2
+     */
+    @Unstable
+    public String getKeywordQuery(String textQuery, Locale locale)
+    {
+        // The language of the question is unknown: without a search locale, the context locale is the best guess.
+        return KeywordQuery.toQuery(textQuery, locale != null ? locale : this.contextProvider.get().getLocale());
     }
 
     /**
@@ -744,10 +788,7 @@ public class SolrConnector
 
         if (limit > 0 && !nothingToSearch) {
             try {
-                // The language of the question is unknown: without a search locale, the context locale is the best
-                // guess.
-                String keywordQuery = KeywordQuery.toQuery(textQuery,
-                    locale != null ? locale : this.contextProvider.get().getLocale());
+                String keywordQuery = getKeywordQuery(textQuery, locale);
                 if (keywordQuery.isEmpty()) {
                     return resultsList;
                 }

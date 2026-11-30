@@ -41,6 +41,12 @@ import org.xwiki.contrib.llm.Collection;
 import org.xwiki.contrib.llm.Document;
 import org.xwiki.contrib.llm.DocumentStore;
 import org.xwiki.contrib.llm.HybridSearchParameters;
+import org.xwiki.contrib.llm.HybridSearchTrace;
+import org.xwiki.contrib.llm.HybridSearchTrace.Hit;
+import org.xwiki.contrib.llm.HybridSearchTrace.KeywordSearch;
+import org.xwiki.contrib.llm.HybridSearchTrace.Result;
+import org.xwiki.contrib.llm.HybridSearchTrace.SemanticQuery;
+import org.xwiki.contrib.llm.HybridSearchTrace.SemanticSearch;
 import org.xwiki.contrib.llm.IndexException;
 import org.xwiki.contrib.llm.SolrConnector;
 import org.xwiki.contrib.llm.authorization.AuthorizationManager;
@@ -75,6 +81,7 @@ import com.xpn.xwiki.test.reference.ReferenceComponentList;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
+import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
@@ -115,6 +122,8 @@ class DefaultCollectionManagerTest
         new DocumentReference(WIKI_NAME, List.of("AI", "Collections", COLLECTION_ID), "WebHome");
 
     private static final String QUERY = "query";
+
+    private static final String UNKNOWN_COLLECTION = "unknown";
 
     private static final String CUSTOM_RIGHTS = "customRights";
 
@@ -786,6 +795,98 @@ class DefaultCollectionManagerTest
 
         // The mocked scores are 1.0, 0.9 and 0.8: the minimum is inclusive.
         assertEquals(List.of("document1", "document2"), result.stream().map(Context::documentId).toList());
+    }
+
+    @Test
+    void traceDescribesTheQueriesTheViewableResultsAndTheFusion() throws Exception
+    {
+        createAndSaveXWikiStoreCollection("public");
+        mockViewRight(VIEWABLE_REFERENCE, true);
+        mockViewRight(OTHER_VIEWABLE_REFERENCE, true);
+        mockViewRight(DENIED_REFERENCE, false);
+        Context a = new Context(COLLECTION_ID, VIEWABLE_ID, null, "url1", "a", 0.9, List.of());
+        Context deniedSemantic = new Context(COLLECTION_ID, DENIED_TRANSLATION_ID, null, "url0", "d", 0.8, List.of());
+        Context bSemantic = new Context(COLLECTION_ID, OTHER_VIEWABLE_ID, null, "url2", "b", 0.6, List.of());
+        Context bKeyword = new Context(COLLECTION_ID, OTHER_VIEWABLE_ID, null, "url2", "b", 7.0, List.of());
+        Context deniedKeyword = new Context(COLLECTION_ID, DENIED_TRANSLATION_ID, null, "url0", "d", 5.0, List.of());
+        when(this.solrConnector.similaritySearch(any(), any(), anyMap(), anyInt(), any()))
+            .thenReturn(List.of(a, deniedSemantic, bSemantic));
+        when(this.solrConnector.keywordSearch(any(), anyMap(), anyInt(), any()))
+            .thenReturn(List.of(bKeyword, deniedKeyword));
+        List<SemanticQuery> semanticQueries =
+            List.of(new SemanticQuery(EMBEDDING_MODEL, List.of(COLLECTION_ID), "query: query"));
+        when(this.solrConnector.getSemanticQueries(QUERY, Map.of(COLLECTION_ID, EMBEDDING_MODEL)))
+            .thenReturn(semanticQueries);
+        when(this.solrConnector.getKeywordQuery(QUERY, null)).thenReturn(QUERY);
+        HybridSearchParameters parameters = new HybridSearchParameters(4, 3, null, 0.7);
+
+        HybridSearchTrace trace =
+            this.collectionManager.traceHybridSearch(QUERY, List.of(COLLECTION_ID, UNKNOWN_COLLECTION), parameters);
+
+        // b is below the minimum semantic score: it only counts for the keyword search, where it ties with a, both
+        // first in their list, and a is met first.
+        assertEquals(new HybridSearchTrace(QUERY, parameters, List.of(COLLECTION_ID), List.of(UNKNOWN_COLLECTION),
+            new SemanticSearch(semanticQueries, List.of(new Hit(a, false), new Hit(bSemantic, true)), 1),
+            new KeywordSearch(QUERY, List.of(new Hit(bKeyword, false)), 1),
+            List.of(new Result(a, 1.0 / 61, 1, 1.0 / 61, null, null),
+                new Result(bKeyword, 1.0 / 61, null, null, 1, 1.0 / 61))), trace);
+        assertEquals(trace.getContexts(), this.collectionManager.hybridSearch(QUERY,
+            List.of(COLLECTION_ID, UNKNOWN_COLLECTION), parameters));
+        // Only the trace describes the queries.
+        verify(this.solrConnector).getSemanticQueries(any(), anyMap());
+        verify(this.solrConnector).getKeywordQuery(any(), any());
+    }
+
+    @Test
+    void traceOfASemanticSearchRanksItsResultsAboveTheMinimum() throws Exception
+    {
+        createAndSavePublicCollection(COLLECTION_ID);
+        mockSearchResults("document1", "document2");
+        when(this.solrConnector.getSemanticQueries(any(), anyMap())).thenReturn(List.of());
+        HybridSearchParameters parameters = new HybridSearchParameters(4, 0, null, 0.95);
+
+        HybridSearchTrace trace = this.collectionManager.traceHybridSearch(QUERY, List.of(COLLECTION_ID), parameters);
+
+        Context first = new Context(COLLECTION_ID, "document1", null, "url0", "content0", 1.0, List.of(0.1f));
+        Context second = new Context(COLLECTION_ID, "document2", null, "url1", "content1", 0.9, List.of(0.1f));
+        assertEquals(new SemanticSearch(List.of(), List.of(new Hit(first, false), new Hit(second, true)), 0),
+            trace.semanticSearch());
+        assertNull(trace.keywordSearch());
+        assertEquals(List.of(new Result(first, 1.0 / 61, 1, 1.0 / 61, null, null)), trace.results());
+    }
+
+    @Test
+    void traceOfAKeywordSearchRanksEachContentOnce() throws Exception
+    {
+        createAndSavePublicCollection(COLLECTION_ID);
+        Context first = new Context(COLLECTION_ID, "document1", null, "url1", "same", 12.5, List.of());
+        Context duplicate = new Context(COLLECTION_ID, "document2", null, "url2", "same", 8.0, List.of());
+        Context third = new Context(COLLECTION_ID, "document3", null, "url3", "other", 3.25, List.of());
+        when(this.solrConnector.similaritySearch(any(), any(), anyMap(), anyInt(), any())).thenReturn(List.of());
+        when(this.solrConnector.keywordSearch(any(), anyMap(), anyInt(), any()))
+            .thenReturn(List.of(first, duplicate, third));
+        when(this.solrConnector.getKeywordQuery(QUERY, null)).thenReturn(QUERY);
+
+        HybridSearchTrace trace = this.collectionManager.traceHybridSearch(QUERY, List.of(COLLECTION_ID),
+            new HybridSearchParameters(0, 3, null, 0));
+
+        assertNull(trace.semanticSearch());
+        assertEquals(new KeywordSearch(QUERY,
+            List.of(new Hit(first, false), new Hit(duplicate, false), new Hit(third, false)), 0), trace.keywordSearch());
+        // The repeated content does not take a rank.
+        assertEquals(List.of(new Result(first, 1.0 / 61, null, null, 1, 1.0 / 61),
+            new Result(third, 1.0 / 62, null, null, 2, 1.0 / 62)), trace.results());
+    }
+
+    @Test
+    void traceWithoutAccessibleCollectionSearchesNothing() throws Exception
+    {
+        this.oldcore.getXWikiContext().setWikiId(WIKI_NAME);
+        HybridSearchParameters parameters = new HybridSearchParameters(4, 3, null, 0);
+
+        assertEquals(new HybridSearchTrace(QUERY, parameters, List.of(), List.of(UNKNOWN_COLLECTION), null, null,
+            List.of()), this.collectionManager.traceHybridSearch(QUERY, List.of(UNKNOWN_COLLECTION), parameters));
+        verifyNoInteractions(this.solrConnector);
     }
 
     private void createAndSavePublicCollection(String collectionId) throws Exception

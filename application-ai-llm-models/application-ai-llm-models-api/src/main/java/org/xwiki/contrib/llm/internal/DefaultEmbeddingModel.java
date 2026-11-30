@@ -71,7 +71,7 @@ public class DefaultEmbeddingModel extends AbstractModel implements EmbeddingMod
                 .getInstance(GPTAPIServer.class, this.modelConfiguration.getServerName());
             
             List<String> prefixedTexts = texts.stream()
-                .map(text -> addPrefix(text, purpose))
+                .map(text -> getTextToEmbed(text, purpose))
                 .collect(Collectors.toList());
             
             return server.embed(this.modelConfiguration.getModel(), prefixedTexts);
@@ -99,7 +99,8 @@ public class DefaultEmbeddingModel extends AbstractModel implements EmbeddingMod
         return this.modelConfiguration.getMaximumParallelism();
     }
 
-    private String addPrefix(String text, EmbeddingPurpose purpose)
+    @Override
+    public String getTextToEmbed(String text, EmbeddingPurpose purpose)
     {
         switch (purpose) {
             case INDEX:

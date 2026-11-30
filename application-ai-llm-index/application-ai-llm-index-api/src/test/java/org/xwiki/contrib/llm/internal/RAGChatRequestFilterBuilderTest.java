@@ -43,9 +43,11 @@ import org.xwiki.test.junit5.mockito.InjectMockComponents;
 import org.xwiki.test.junit5.mockito.MockComponent;
 
 import com.xpn.xwiki.XWikiContext;
+import com.xpn.xwiki.doc.XWikiDocument;
 import com.xpn.xwiki.objects.BaseObject;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.verify;
@@ -70,7 +72,7 @@ class RAGChatRequestFilterBuilderTest
     @RegisterExtension
     private LogCaptureExtension logCapture = new LogCaptureExtension(LogLevel.ERROR);
 
-    @InjectMockComponents
+    @InjectMockComponents(role = RAGChatRequestFilterBuilder.class)
     private RAGChatRequestFilterBuilder builder;
 
     @MockComponent
@@ -177,5 +179,23 @@ class RAGChatRequestFilterBuilderTest
         processQuestion(this.builder.build(this.object).get(0));
 
         verify(this.collectionManager).hybridSearch(QUESTION, COLLECTIONS, new HybridSearchParameters(3, 7, null, 0.5));
+    }
+
+    @Test
+    void buildFilterBuildsTheFilterOfTheModelPage()
+    {
+        XWikiDocument document = mock();
+        when(document.getXObject(this.builder.getClassReference())).thenReturn(this.object);
+
+        RAGChatRequestFilter filter = this.builder.buildFilter(document);
+
+        assertEquals(COLLECTIONS, filter.getCollections());
+        assertEquals(new HybridSearchParameters(3, 7, null, 0), filter.getSearchParameters());
+    }
+
+    @Test
+    void buildFilterWithoutFilterObjectBuildsNoFilter()
+    {
+        assertNull(this.builder.buildFilter(mock()));
     }
 }

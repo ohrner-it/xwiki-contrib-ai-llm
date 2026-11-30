@@ -188,6 +188,27 @@ public interface CollectionManager
     }
 
     /**
+     * Perform the same search as {@link #hybridSearch(String, List, HybridSearchParameters)} and describe how it went:
+     * the queries of the semantic and the keyword search, their results with their scores, and how the results were
+     * merged. Meant for checking the configuration of a search.
+     *
+     * @param textQuery the text query
+     * @param collections the collections to search in
+     * @param parameters the limits, the content language and the minimum semantic score of the search
+     * @return the description of the search, with its results
+     * @throws IndexException if the search fails, or the text embedded for the semantic search cannot be determined
+     * @throws UnsupportedOperationException in the default implementation, for a collection manager that cannot trace
+     *     a search
+     * @since 1.0.2
+     */
+    @Unstable
+    default HybridSearchTrace traceHybridSearch(String textQuery, List<String> collections,
+        HybridSearchParameters parameters) throws IndexException
+    {
+        throw new UnsupportedOperationException("This collection manager cannot trace a search.");
+    }
+
+    /**
      * @param collections the collections to filter
      * @return a list of collections that the user has access to
      */

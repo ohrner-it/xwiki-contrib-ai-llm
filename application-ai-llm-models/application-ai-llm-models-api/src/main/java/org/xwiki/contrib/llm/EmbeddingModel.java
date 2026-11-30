@@ -61,6 +61,20 @@ public interface EmbeddingModel
     /**
      * @param text the text to embed
      * @param purpose the purpose of the embedding
+     * @return the text that the model actually embeds for the given text and purpose, e.g. with a prefix configured
+     *     for the purpose; the default implementation returns the text unchanged, so an implementation whose
+     *     {@code embed} methods change the text must override this method
+     * @since 1.0.2
+     */
+    @Unstable
+    default String getTextToEmbed(String text, EmbeddingPurpose purpose)
+    {
+        return text;
+    }
+
+    /**
+     * @param text the text to embed
+     * @param purpose the purpose of the embedding
      * @return the embedding
      */
     double[] embed(String text, EmbeddingPurpose purpose) throws RequestError;

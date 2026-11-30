@@ -38,6 +38,7 @@ import org.xwiki.contrib.llm.HybridSearchParameters;
 import org.xwiki.model.reference.EntityReference;
 import org.xwiki.model.reference.LocalDocumentReference;
 
+import com.xpn.xwiki.doc.XWikiDocument;
 import com.xpn.xwiki.objects.BaseObject;
 
 /**
@@ -46,7 +47,7 @@ import com.xpn.xwiki.objects.BaseObject;
  * @version $Id$
  * @since 0.3
  */
-@Component
+@Component(roles = { ChatRequestFilterBuilder.class, RAGChatRequestFilterBuilder.class })
 @Singleton
 // The RAG filter should be applied towards the end of the filter chain, so give it a high priority (low values are
 // first).
@@ -74,15 +75,30 @@ public class RAGChatRequestFilterBuilder implements ChatRequestFilterBuilder
     @Override
     public List<ChatRequestFilter> build(BaseObject object)
     {
+        RAGChatRequestFilter filter = createFilter(object);
+        return filter == null ? List.of() : List.of(filter);
+    }
+
+    /**
+     * @param document the page of a model
+     * @return the RAG filter configured on the page, as it is used for the model, or {@code null} when the page has
+     *     none, or one without collections or with an invalid configuration
+     */
+    public RAGChatRequestFilter buildFilter(XWikiDocument document)
+    {
+        BaseObject object = document.getXObject(CLASS_REFERENCE);
+        return object == null ? null : createFilter(object);
+    }
+
+    private RAGChatRequestFilter createFilter(BaseObject object)
+    {
         List<?> rawCollections = object.getListValue(COLLECTIONS_FIELD);
         // Safe cast since the field is defined as a list of strings.
         List<String> collections = rawCollections.stream()
             .map(o -> (String) o)
             .collect(Collectors.toList());
-
         String contextPrompt = object.getLargeStringValue("contextPrompt");
         String chunkTemplate = object.getLargeStringValue("chunkTemplate");
-
         HybridSearchParameters searchParameters;
         try {
             searchParameters = new HybridSearchParameters(object.getIntValue("maxResults"),
@@ -90,19 +106,17 @@ public class RAGChatRequestFilterBuilder implements ChatRequestFilterBuilder
         } catch (IllegalArgumentException e) {
             this.logger.error("Invalid configuration of the RAG chat request filter [{}]: [{}]", object.getReference(),
                 e.getMessage());
-            return List.of();
+            return null;
         }
-
         // Only return a filter if there are collections to filter on.
         try {
-            return collections.isEmpty() ? List.of()
-                : List.of(new RAGChatRequestFilter(collections, searchParameters, contextPrompt,
-                chunkTemplate, object.getDocumentReference().getWikiReference(), this.componentManagerProvider.get()));
+            return collections.isEmpty() ? null
+                : new RAGChatRequestFilter(collections, searchParameters, contextPrompt, chunkTemplate,
+                    object.getDocumentReference().getWikiReference(), this.componentManagerProvider.get());
         } catch (ComponentLookupException e) {
             this.logger.error("Error building RAG chat request filter for [{}]", object.getReference(), e);
         }
-
-        return List.of();
+        return null;
     }
 
     @Override

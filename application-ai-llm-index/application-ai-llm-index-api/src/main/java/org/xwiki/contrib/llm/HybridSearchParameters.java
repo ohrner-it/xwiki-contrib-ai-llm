@@ -23,6 +23,9 @@ import java.util.Locale;
 
 import org.xwiki.stability.Unstable;
 
+import com.fasterxml.jackson.databind.PropertyNamingStrategies;
+import com.fasterxml.jackson.databind.annotation.JsonNaming;
+
 /**
  * The parameters of a hybrid search in collections, see
  * {@link CollectionManager#hybridSearch(String, java.util.List, HybridSearchParameters)}.
@@ -39,6 +42,7 @@ import org.xwiki.stability.Unstable;
  * @since 1.0.2
  */
 @Unstable
+@JsonNaming(PropertyNamingStrategies.SnakeCaseStrategy.class)
 public record HybridSearchParameters(int limitSemanticSimilarity, int limitKeywordSearch, Locale locale,
     double minSemanticScore)
 {
