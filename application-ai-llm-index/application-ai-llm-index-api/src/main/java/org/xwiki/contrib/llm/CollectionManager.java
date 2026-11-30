@@ -195,16 +195,15 @@ public interface CollectionManager
      * @param collections the collections to search in
      * @param parameters the limits, the content language and the minimum semantic score of the search
      * @return the description of the search, with its results
-     * @throws IndexException if the search fails, or the text embedded for the semantic search cannot be determined
-     * @throws UnsupportedOperationException in the default implementation, for a collection manager that cannot trace
-     *     a search
+     * @throws IndexException if the search fails or the text embedded for the semantic search cannot be determined;
+     *     the default implementation, which cannot trace a search, always throws it
      * @since 1.0.2
      */
     @Unstable
     default HybridSearchTrace traceHybridSearch(String textQuery, List<String> collections,
         HybridSearchParameters parameters) throws IndexException
     {
-        throw new UnsupportedOperationException("This collection manager cannot trace a search.");
+        throw new IndexException("This collection manager cannot trace a search.");
     }
 
     /**
