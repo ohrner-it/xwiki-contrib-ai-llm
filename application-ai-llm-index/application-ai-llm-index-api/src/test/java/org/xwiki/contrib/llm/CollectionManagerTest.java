@@ -69,12 +69,13 @@ class CollectionManagerTest
     }
 
     @Test
-    void hybridSearchWithMinimumIsNotSupported() throws Exception
+    void hybridSearchWithMinimumFailsAsAnIndexError() throws Exception
     {
         HybridSearchParameters parameters = new HybridSearchParameters(4, 3, null, 0.5);
 
-        assertThrows(UnsupportedOperationException.class,
+        IndexException exception = assertThrows(IndexException.class,
             () -> this.collectionManager.hybridSearch(QUERY, COLLECTIONS, parameters));
+        assertEquals("This collection manager supports no minimum semantic score.", exception.getMessage());
         verify(this.collectionManager, never()).hybridSearch(anyString(), anyList(), anyInt(), anyInt(), any());
     }
 }

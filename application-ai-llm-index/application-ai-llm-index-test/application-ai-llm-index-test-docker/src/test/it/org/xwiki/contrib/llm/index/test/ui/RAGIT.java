@@ -51,6 +51,7 @@ import com.fasterxml.jackson.databind.ObjectMapper;
 import static org.hamcrest.MatcherAssert.assertThat;
 import static org.hamcrest.Matchers.containsString;
 import static org.hamcrest.Matchers.hasItem;
+import static org.hamcrest.Matchers.not;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 
 /**
@@ -133,6 +134,47 @@ class RAGIT
         assertThat(chat.getLastAnswerSources(), hasItem(containsString("/Content/Lighthouse")));
         assertEquals(OpenAIStubServer.ANSWER_PREFIX + "Who keeps the Blauberg lighthouse?", chat.getLastAnswer());
         // ... and its content was sent to the model as the context of the question.
+        assertThat(lastSystemMessages(), hasItem(containsString(FACT)));
+    }
+
+    @Test
+    @Order(2)
+    void similaritySearchDropsResultsBelowTheMinimumScore(TestUtils setup, TestReference testReference)
+        throws Exception
+    {
+        // Two models searching the collection of the first scenario by similarity only, with different minimum
+        // scores: the score of the page for the question is between them.
+        setup.login(ADMIN, PASSWORD);
+        SpaceReference testSpace = testReference.getLastSpaceReference();
+        addSimilarityOnlyModel(setup, new DocumentReference("StrictModel", testSpace), "Strict model", "0.99");
+        addSimilarityOnlyModel(setup, new DocumentReference("LenientModel", testSpace), "Lenient model", "0.5");
+
+        setup.login("RAGUser", PASSWORD);
+        setup.gotoPage(testReference);
+        ChatWidgetElement chat = new ChatWidgetElement().open();
+        chat.selectModel("Strict model").setStream(true).send("Who keeps the Blauberg lighthouse?");
+        // The model answers without the page as context.
+        assertEquals(OpenAIStubServer.ANSWER_PREFIX + "Who keeps the Blauberg lighthouse?", chat.getLastAnswer());
+        assertEquals(List.of(), chat.getErrors());
+        assertThat(lastSystemMessages(), not(hasItem(containsString(FACT))));
+
+        chat.selectModel("Lenient model").send("Who keeps the Blauberg lighthouse?");
+        assertThat(lastSystemMessages(), hasItem(containsString(FACT)));
+    }
+
+    private static void addSimilarityOnlyModel(TestUtils setup, DocumentReference page, String title,
+        String minimumScore)
+    {
+        AIFixtures.addChatModel(setup, page, title, SERVER, "stub-chat", ALL_USERS);
+        setup.addObject(page, "AI.Code.RAGChatRequestFilterClass", "collections", COLLECTION, "maxResults", "3",
+            "maxKeywordResults", "0", "minSemanticScore", minimumScore);
+    }
+
+    /**
+     * @return the system messages of the last chat request the AI server received, which carry the context
+     */
+    private static List<String> lastSystemMessages()
+    {
         List<JsonNode> requests = aiServer.getChatRequests();
         List<String> systemMessages = new ArrayList<>();
         for (JsonNode message : requests.get(requests.size() - 1).path("messages")) {
@@ -140,7 +182,7 @@ class RAGIT
                 systemMessages.add(message.path("content").asText());
             }
         }
-        assertThat(systemMessages, hasItem(containsString(FACT)));
+        return systemMessages;
     }
 
     /**
