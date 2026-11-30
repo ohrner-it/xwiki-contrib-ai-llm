@@ -21,7 +21,6 @@ package org.xwiki.contrib.llm.internal;
 
 import java.util.AbstractMap;
 import java.util.ArrayList;
-import java.util.Arrays;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Locale;
@@ -42,6 +41,7 @@ import org.slf4j.Logger;
 import org.xwiki.component.annotation.Component;
 import org.xwiki.contrib.llm.Collection;
 import org.xwiki.contrib.llm.CollectionManager;
+import org.xwiki.contrib.llm.HybridSearchParameters;
 import org.xwiki.contrib.llm.IndexException;
 import org.xwiki.contrib.llm.SolrConnector;
 import org.xwiki.contrib.llm.authorization.AuthorizationManager;
@@ -54,9 +54,6 @@ import org.xwiki.query.Query;
 import org.xwiki.query.QueryException;
 import org.xwiki.query.QueryManager;
 import org.xwiki.rendering.syntax.Syntax;
-import org.xwiki.user.group.GroupException;
-import org.xwiki.user.group.GroupManager;
-import org.xwiki.user.group.WikiTarget;
 
 import com.xpn.xwiki.XWikiContext;
 import com.xpn.xwiki.XWikiException;
@@ -93,7 +90,7 @@ public class DefaultCollectionManager implements CollectionManager
     private Logger logger;
 
     @Inject
-    private GroupManager groupManager;
+    private CollectionAccessChecker accessChecker;
 
     @Inject
     private DocumentReferenceResolver<String> documentReferenceResolver;
@@ -248,14 +245,15 @@ public class DefaultCollectionManager implements CollectionManager
 
     @Override
     public List<Context> hybridSearch(String textQuery, List<String> collections, int limitSemanticSimilarity,
-        int limitKeywordSearch) throws IndexException
+        int limitKeywordSearch, Locale locale) throws IndexException
     {
-        return hybridSearch(textQuery, collections, limitSemanticSimilarity, limitKeywordSearch, null);
+        return hybridSearch(textQuery, collections,
+            new HybridSearchParameters(limitSemanticSimilarity, limitKeywordSearch, locale, 0));
     }
 
     @Override
-    public List<Context> hybridSearch(String textQuery, List<String> collections, int limitSemanticSimilarity,
-        int limitKeywordSearch, Locale locale) throws IndexException
+    public List<Context> hybridSearch(String textQuery, List<String> collections, HybridSearchParameters parameters)
+        throws IndexException
     {
         // A blank query has nothing to match: the semantic search would embed an empty text and the keyword search
         // would look for a literal empty or "null" term.
@@ -284,16 +282,20 @@ public class DefaultCollectionManager implements CollectionManager
 
         try {
             List<Context> semanticResults = this.solrConnector.similaritySearch(textQuery, collectionEmbeddingModelMap,
-                collectionStoreHintMap, limitSemanticSimilarity, locale);
+                collectionStoreHintMap, parameters.limitSemanticSimilarity(), parameters.locale());
             List<Context> keywordResults = this.solrConnector.keywordSearch(textQuery,
-                collectionStoreHintMap, limitKeywordSearch, locale);
+                collectionStoreHintMap, parameters.limitKeywordSearch(), parameters.locale());
 
             // The access decisions are computed once for both searches, then each list is filtered in its own order:
             // the position of a result in its list is what the fusion ranks on.
             Map<String, Map<String, Boolean>> viewableDocuments = getViewableDocuments(
                 Stream.concat(semanticResults.stream(), keywordResults.stream()), authorizationManagerMap);
+            // The minimum applies before the fusion: a chunk below it can still come from the keyword search.
+            List<Context> semanticResultsAboveMinimum = filterSearchResults(semanticResults, viewableDocuments).stream()
+                .filter(context -> context.similarityScore() >= parameters.minSemanticScore())
+                .toList();
 
-            return ReciprocalRankFusion.fuse(filterSearchResults(semanticResults, viewableDocuments),
+            return ReciprocalRankFusion.fuse(semanticResultsAboveMinimum,
                 filterSearchResults(keywordResults, viewableDocuments));
         } catch (SolrServerException e) {
             throw new IndexException("Failed to perform similarity search", e);
@@ -388,40 +390,7 @@ public class DefaultCollectionManager implements CollectionManager
     @Override
     public boolean hasAccess(Collection collection)
     {
-        if (collection.getAllowGuests()) {
-            return true;
-        }
-        java.util.Collection<DocumentReference> userGroups = fetchCrtUserGroups();
-        if (userGroups.isEmpty()) {
-            return false;
-        }
-    
-        java.util.Collection<DocumentReference> allowedGroupReferences = 
-                convertAllowedGroupsToReferences(collection.getQueryGroups());
-    
-        return allowedGroupReferences.stream().anyMatch(userGroups::contains);
-    }
-    
-
-    private java.util.Collection<DocumentReference> fetchCrtUserGroups()
-    {
-        DocumentReference documentUserReference = contextProvider.get().getUserReference();
-        java.util.Collection<DocumentReference> userGroups = new ArrayList<>();
-        try {
-            userGroups = groupManager.getGroups(documentUserReference, WikiTarget.ENTITY_AND_CURRENT, true);
-        } catch (GroupException e) {
-            this.logger.warn("Failed to get groups for user [{}]: [{}]", documentUserReference,
-                ExceptionUtils.getRootCauseMessage(e));
-        }
-        return userGroups;
-    }
-    
-    private java.util.Collection<DocumentReference> convertAllowedGroupsToReferences(String stringGroups)
-    {
-        return Arrays.stream(StringUtils.split(stringGroups, ','))
-            .map(String::trim)
-            .map(this.documentReferenceResolver::resolve)
-            .collect(Collectors.toList());
+        return this.accessChecker.hasAccess(collection);
     }
 
     @Override
