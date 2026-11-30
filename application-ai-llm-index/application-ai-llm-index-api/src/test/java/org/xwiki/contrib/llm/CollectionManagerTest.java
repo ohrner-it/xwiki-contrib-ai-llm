@@ -80,12 +80,13 @@ class CollectionManagerTest
     }
 
     @Test
-    void traceHybridSearchIsNotSupported() throws Exception
+    void traceHybridSearchFailsAsAnIndexError() throws Exception
     {
         HybridSearchParameters parameters = new HybridSearchParameters(4, 3, null, 0);
         when(this.collectionManager.traceHybridSearch(QUERY, COLLECTIONS, parameters)).thenCallRealMethod();
 
-        assertThrows(UnsupportedOperationException.class,
+        IndexException exception = assertThrows(IndexException.class,
             () -> this.collectionManager.traceHybridSearch(QUERY, COLLECTIONS, parameters));
+        assertEquals("This collection manager cannot trace a search.", exception.getMessage());
     }
 }
