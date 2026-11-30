@@ -171,9 +171,8 @@ public interface CollectionManager
      * @param parameters the limits, the content language and the minimum semantic score of the search
      * @return the context chunks matching the query, best first, in the order of the fusion of the two searches and
      *     not in the order of their {@code similarityScore}
-     * @throws IndexException if the search fails
-     * @throws UnsupportedOperationException in the default implementation, when the parameters have a minimum
-     *     semantic score
+     * @throws IndexException if the search fails, or, in the default implementation, if the parameters have a
+     *     minimum semantic score
      * @since 1.0.2
      */
     @Unstable
@@ -181,7 +180,7 @@ public interface CollectionManager
         throws IndexException
     {
         if (parameters.minSemanticScore() > 0) {
-            throw new UnsupportedOperationException("This collection manager supports no minimum semantic score.");
+            throw new IndexException("This collection manager supports no minimum semantic score.");
         }
         return hybridSearch(textQuery, collections, parameters.limitSemanticSimilarity(),
             parameters.limitKeywordSearch(), parameters.locale());
