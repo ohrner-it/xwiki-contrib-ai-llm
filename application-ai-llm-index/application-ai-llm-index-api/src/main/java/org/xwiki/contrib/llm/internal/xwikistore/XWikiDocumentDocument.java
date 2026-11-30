@@ -221,6 +221,18 @@ public class XWikiDocumentDocument implements Document
     }
 
     @Override
+    public boolean isTranslation()
+    {
+        return XWikiDocumentStoreHelper.isTranslation(this.xWikiDocument);
+    }
+
+    @Override
+    public List<Locale> getTranslationLocales() throws IndexException
+    {
+        return this.storeHelper.getVisibleTranslationLocales(this.xWikiDocument);
+    }
+
+    @Override
     public String getLanguage()
     {
         return getRealLocale().toString();
