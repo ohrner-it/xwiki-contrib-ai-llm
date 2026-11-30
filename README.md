@@ -21,6 +21,7 @@ This branch combines the following feature branches (`features/LLMAI-<number>-..
 | [LLMAI-230](https://jira.xwiki.org/browse/LLMAI-230) | New Feature | Chunking method *Sections*: chunks follow the page structure and start with the page hierarchy and headings |
 | [LLMAI-232](https://jira.xwiki.org/browse/LLMAI-232) | Improvement | Code and configuration objects (skin extensions, UI extensions, ...) are no longer indexed |
 | [LLMAI-233](https://jira.xwiki.org/browse/LLMAI-233) | Improvement | Search results and RAG context contain each page once, in the language of the request |
+| [LLMAI-242](https://jira.xwiki.org/browse/LLMAI-242) | New Feature | Trace of the context search: a *Test the search* form on the model page and a search trace under each chat answer |
 
 The LLM project aims to integrate artificial intelligence in the form of Large Language Models (LLMs)
 into the XWiki platform.
