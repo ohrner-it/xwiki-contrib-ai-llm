@@ -37,4 +37,12 @@
     <module>application-ai-llm-index-api</module>
     <module>application-ai-llm-index-ui</module>
   </modules>
+  <profiles>
+    <profile>
+      <id>integration-tests</id>
+      <modules>
+        <module>application-ai-llm-index-test</module>
+      </modules>
+    </profile>
+  </profiles>
 </project>

@@ -125,4 +125,12 @@
             </dependency>
         </dependencies>
     </dependencyManagement>
+    <profiles>
+        <profile>
+            <id>integration-tests</id>
+            <modules>
+                <module>application-ai-llm-test-tools</module>
+            </modules>
+        </profile>
+    </profiles>
 </project>

@@ -51,6 +51,12 @@
             <artifactId>application-ai-llm-chat-webjar</artifactId>
             <version>${project.parent.version}</version>
         </dependency>
+        <dependency>
+            <groupId>org.xwiki.platform</groupId>
+            <artifactId>xwiki-platform-test-page</artifactId>
+            <version>${platform.version}</version>
+            <scope>test</scope>
+        </dependency>
     </dependencies>
       <build>
     <plugins>

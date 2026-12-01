@@ -43,3 +43,5 @@ nbproject
 .clover
 *~
 *.pem
+# Node.js
+node_modules
