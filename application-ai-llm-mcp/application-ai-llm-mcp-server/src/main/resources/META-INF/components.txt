@@ -32,3 +32,4 @@ org.xwiki.contrib.llm.mcp.internal.tool.MCPDeleteAttachmentTool
 org.xwiki.contrib.llm.mcp.internal.tool.MCPDeleteObjectTool
 org.xwiki.contrib.llm.mcp.internal.tool.MCPWriteSchemaTool
 org.xwiki.contrib.llm.mcp.script.MCPFarmScriptService
+org.xwiki.contrib.llm.mcp.internal.access.MCPCallerAccess

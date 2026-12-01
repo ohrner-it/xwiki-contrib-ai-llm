@@ -19,6 +19,8 @@
  */
 package org.xwiki.contrib.llm.mcp.internal.server;
 
+import java.util.Optional;
+
 import javax.inject.Inject;
 import javax.inject.Named;
 import javax.ws.rs.WebApplicationException;
@@ -34,6 +36,8 @@ import org.xwiki.container.Request;
 import org.xwiki.container.servlet.ServletRequest;
 import org.xwiki.container.servlet.ServletResponse;
 import org.xwiki.contrib.llm.mcp.MCPResource;
+import org.xwiki.contrib.llm.mcp.internal.access.MCPCallerAccess;
+import org.xwiki.contrib.llm.mcp.internal.access.MCPCallerAccess.Refusal;
 import org.xwiki.rest.XWikiResource;
 import org.xwiki.rest.XWikiRestException;
 
@@ -56,6 +60,8 @@ import com.xpn.xwiki.XWikiContext;
  *       credentials it presented did not authenticate. The rule is the same whether or not the OIDC Provider is
  *       advertised; only the shape of the {@code 401} differs. Credential validation itself is performed
  *       upstream by XWiki's authentication filter; this resource only needs to inspect the result.</li>
+ *   <li>Refusing with {@code 403} an authenticated caller the wiki's caller rules refuse (see
+ *       {@link MCPCallerAccess}).</li>
  *   <li>Setting the current wiki in the {@link XWikiContext} so that the
  *       {@link org.xwiki.contrib.llm.CollectionManager} resolves collections from the right wiki.</li>
  *   <li>Delegating to {@link io.modelcontextprotocol.server.transport.HttpServletStatelessServerTransport}
@@ -117,6 +123,9 @@ public class DefaultMCPResource extends XWikiResource implements MCPResource
     @Inject
     private OIDCProviderStatus oidcProviderStatus;
 
+    @Inject
+    private MCPCallerAccess callerAccess;
+
     @Override
     public Response handleGetOAuthMetadata(String wikiName) throws XWikiRestException
     {
@@ -168,27 +177,9 @@ public class DefaultMCPResource extends XWikiResource implements MCPResource
     }
 
     /**
-     * Sets the wiki in the {@link XWikiContext}, applies the guest gate, delegates to the MCP
-     * transport, then restores the original wiki. A {@code try-finally} guarantees restoration
-     * even if the transport throws.
-     *
-     * <p>XWiki's authentication filter has already tried to authenticate the caller from the
-     * request's credentials before this method is reached. If the user is still the guest user
-     * ({@code getUserReference() == null}), the request is refused with {@code 401 Unauthorized}
-     * in two cases:</p>
-     * <ul>
-     *   <li>the wiki does not allow guest access
-     *       ({@link MCPServerConfiguration#isGuestAccessAllowed(String)}), which is the default;</li>
-     *   <li>the request carries a non-blank {@code Authorization} header: credentials were presented
-     *       but did not authenticate (expired or invalid bearer token, wrong Basic credentials).
-     *       Serving the call as guest would silently downgrade the caller, and a client only
-     *       refreshes its token or starts the OAuth flow on a {@code 401}.</li>
-     * </ul>
-     *
-     * <p>Otherwise the guest request is forwarded to the transport, and the space filter together
-     * with XWiki's view rights limit the result to what a guest may see anyway. The rule does not
-     * depend on the OIDC Provider; whether it is advertised for the wiki only decides whether the
-     * {@code 401} carries the {@code WWW-Authenticate} challenge (see {@link #unauthorizedException(String)}).</p>
+     * Sets the wiki in the {@link XWikiContext}, applies the caller checks ({@link #checkCaller}), delegates to the
+     * MCP transport, then restores the original wiki. A {@code try-finally} guarantees restoration even if the
+     * transport throws.
      *
      * <p>Before any of that, a {@code {wiki}} path value that is not the canonical id of an existing wiki
      * ({@link MCPServerConfiguration#isCanonicalWikiId(String)}) is answered with {@code 404}, like a
@@ -215,19 +206,7 @@ public class DefaultMCPResource extends XWikiResource implements MCPResource
             HttpServletRequest jakartaRequest = servletRequest.getRequest();
             HttpServletResponse jakartaResponse = servletResponse.getResponse();
 
-            // XWiki's auth filter has already run. A caller that is still guest is refused unless the
-            // wiki opted into serving guests, in which case the request goes through and the space
-            // filter and view rights decide what the guest actually gets. A guest request that carries
-            // an Authorization header is refused even then: the credentials it presented did not
-            // authenticate, so serving it as guest would silently downgrade the caller, and a client
-            // only refreshes its token or starts the OAuth flow on a 401. The user check comes first
-            // so the guest flag (a document read) is never read for an authenticated caller.
-            if (xcontext.getUserReference() == null
-                && (StringUtils.isNotBlank(jakartaRequest.getHeader(AUTHORIZATION))
-                    || !this.mcpConfig.isGuestAccessAllowed(wikiName)))
-            {
-                throw unauthorizedException(wikiName);
-            }
+            checkCaller(wikiName, xcontext, jakartaRequest);
 
             // --- Delegate to MCP transport ---
             try {
@@ -270,6 +249,48 @@ public class DefaultMCPResource extends XWikiResource implements MCPResource
                     "Bearer realm=\"XWiki MCP\", resource_metadata=\"" + metadataUrl + "\"")
                 .build()
         );
+    }
+
+    /**
+     * Applies the caller checks. XWiki's authentication filter has already tried to authenticate the caller from the
+     * request's credentials. If the user is still the guest user ({@code getUserReference() == null}), the request is
+     * refused with {@code 401 Unauthorized} in two cases:
+     * <ul>
+     *   <li>the wiki does not allow guest access ({@link MCPServerConfiguration#isGuestAccessAllowed(String)}), which
+     *       is the default;</li>
+     *   <li>the request carries a non-blank {@code Authorization} header: credentials were presented but did not
+     *       authenticate (expired or invalid bearer token, wrong Basic credentials). Serving the call as guest would
+     *       silently downgrade the caller, and a client only refreshes its token or starts the OAuth flow on a
+     *       {@code 401}.</li>
+     * </ul>
+     * <p>Otherwise the guest request goes through, and the space filter together with XWiki's view rights limit the
+     * result to what a guest may see anyway. The rule does not depend on the OIDC Provider; whether it is advertised
+     * for the wiki only decides whether the {@code 401} carries the {@code WWW-Authenticate} challenge (see
+     * {@link #unauthorizedException(String)}).</p>
+     * <p>An authenticated caller goes through only when the wiki's caller rules admit them ({@link MCPCallerAccess});
+     * otherwise the request is refused with {@code 403 Forbidden}, whose plain-text entity tells the user what to do.
+     * The caller rules are about authenticated users: guests are admitted by the guest flag alone.</p>
+     *
+     * @param wikiName the wiki whose endpoint is called
+     * @param xcontext the context, carrying the user XWiki's authentication filter resolved
+     * @param request the request, whose {@code Authorization} header tells whether a guest presented credentials
+     */
+    private void checkCaller(String wikiName, XWikiContext xcontext, HttpServletRequest request)
+    {
+        // The user check comes first so the guest flag (a document read) is never read for an authenticated caller.
+        if (xcontext.getUserReference() == null) {
+            if (StringUtils.isNotBlank(request.getHeader(AUTHORIZATION))
+                || !this.mcpConfig.isGuestAccessAllowed(wikiName))
+            {
+                throw unauthorizedException(wikiName);
+            }
+        } else {
+            Optional<Refusal> refusal = this.callerAccess.check(wikiName, xcontext.getUserReference());
+            if (refusal.isPresent()) {
+                throw new WebApplicationException(Response.status(Response.Status.FORBIDDEN).type("text/plain")
+                    .entity(refusal.get().getCallerMessage()).build());
+            }
+        }
     }
 
     /**

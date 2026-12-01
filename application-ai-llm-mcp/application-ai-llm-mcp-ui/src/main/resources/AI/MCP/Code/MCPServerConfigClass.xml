@@ -101,6 +101,67 @@
       <validationRegExp/>
       <classType>com.xpn.xwiki.objects.classes.BooleanClass</classType>
     </allowGuest>
+    <allowedGroups>
+      <cache>0</cache>
+      <customDisplay/>
+      <defaultValue/>
+      <disabled>0</disabled>
+      <displayType>input</displayType>
+      <hint/>
+      <multiSelect>1</multiSelect>
+      <name>allowedGroups</name>
+      <number>12</number>
+      <picker>1</picker>
+      <prettyName>Allowed Groups</prettyName>
+      <relationalStorage>0</relationalStorage>
+      <separator> </separator>
+      <separators>,</separators>
+      <size>30</size>
+      <sort>none</sort>
+      <unmodifiable>0</unmodifiable>
+      <usesList>0</usesList>
+      <validationMessage/>
+      <validationRegExp/>
+      <classType>com.xpn.xwiki.objects.classes.GroupsClass</classType>
+    </allowedGroups>
+    <refusedGroups>
+      <cache>0</cache>
+      <customDisplay/>
+      <defaultValue/>
+      <disabled>0</disabled>
+      <displayType>input</displayType>
+      <hint/>
+      <multiSelect>1</multiSelect>
+      <name>refusedGroups</name>
+      <number>13</number>
+      <picker>1</picker>
+      <prettyName>Refused Groups</prettyName>
+      <relationalStorage>0</relationalStorage>
+      <separator> </separator>
+      <separators>,</separators>
+      <size>30</size>
+      <sort>none</sort>
+      <unmodifiable>0</unmodifiable>
+      <usesList>0</usesList>
+      <validationMessage/>
+      <validationRegExp/>
+      <classType>com.xpn.xwiki.objects.classes.GroupsClass</classType>
+    </refusedGroups>
+    <refuseAdmins>
+      <customDisplay/>
+      <defaultValue>0</defaultValue>
+      <disabled>0</disabled>
+      <displayFormType>checkbox</displayFormType>
+      <displayType/>
+      <hint/>
+      <name>refuseAdmins</name>
+      <number>14</number>
+      <prettyName>Refuse Administrators</prettyName>
+      <unmodifiable>0</unmodifiable>
+      <validationMessage/>
+      <validationRegExp/>
+      <classType>com.xpn.xwiki.objects.classes.BooleanClass</classType>
+    </refuseAdmins>
     <allowRenderedContent>
       <customDisplay/>
       <defaultValue/>

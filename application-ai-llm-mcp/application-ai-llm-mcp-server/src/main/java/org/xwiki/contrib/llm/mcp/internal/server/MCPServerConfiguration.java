@@ -51,6 +51,7 @@ import com.xpn.xwiki.doc.XWikiDocument;
 import com.xpn.xwiki.objects.BaseObject;
 import com.xpn.xwiki.objects.BaseProperty;
 import com.xpn.xwiki.objects.PropertyInterface;
+import com.xpn.xwiki.objects.classes.GroupsClass;
 
 /**
  * Provides MCP server configuration values by reading the admin XObject stored at
@@ -115,6 +116,12 @@ public class MCPServerConfiguration
 
     static final String FIELD_REACH_INITIALIZED = "reachInitialized";
 
+    static final String FIELD_ALLOWED_GROUPS = "allowedGroups";
+
+    static final String FIELD_REFUSED_GROUPS = "refusedGroups";
+
+    static final String FIELD_REFUSE_ADMINS = "refuseAdmins";
+
     /**
      * Tool ids that are always part of the effective enabled set, regardless of the stored or default
      * policy. The {@code man} catalog is mandatory: an agent must always be able to discover the tools.
@@ -127,6 +134,8 @@ public class MCPServerConfiguration
      * sense only when the endpoint can actually reach other wikis.
      */
     static final Set<String> REACH_GATED_TOOL_IDS = Set.of(MCPListWikisTool.TOOL_ID);
+
+    private static final String SPACE_FILTER_SETTING = "space filter";
 
     @Inject
     private ComponentManager componentManager;
@@ -157,6 +166,22 @@ public class MCPServerConfiguration
      *     no author
      */
     private record Configuration(boolean trusted, BaseObject object, DocumentReference author)
+    {
+    }
+
+    /**
+     * The rules deciding which authenticated users may use the MCP endpoint of a wiki, on top of being able to
+     * authenticate.
+     *
+     * @param allowedGroups the groups whose members alone may use the endpoint, as stored: references relative to
+     *     the wiki; empty when every user may
+     * @param refusedGroups the groups whose members may not use the endpoint, as stored: references relative to the
+     *     wiki
+     * @param refuseAdmins whether the users with administration right on the wiki may not use the endpoint
+     * @version $Id$
+     * @since 1.0.2
+     */
+    public record CallerRules(List<String> allowedGroups, List<String> refusedGroups, boolean refuseAdmins)
     {
     }
 
@@ -726,7 +751,7 @@ public class MCPServerConfiguration
      */
     public String getSpaceFilterMode(String wikiId)
     {
-        BaseObject configObject = loadSpaceFilterObject(wikiId);
+        BaseObject configObject = loadObjectFailingClosed(wikiId, SPACE_FILTER_SETTING);
         if (configObject == null) {
             return SPACE_FILTER_MODE_NONE;
         }
@@ -766,7 +791,7 @@ public class MCPServerConfiguration
 
     private List<String> getSpaceFilterList(String wikiId, String fieldName)
     {
-        BaseObject configObject = loadSpaceFilterObject(wikiId);
+        BaseObject configObject = loadObjectFailingClosed(wikiId, SPACE_FILTER_SETTING);
         if (configObject == null) {
             return List.of();
         }
@@ -777,20 +802,54 @@ public class MCPServerConfiguration
     }
 
     /**
-     * Loads the configuration XObject for a space-filter read, translating a read failure into an unchecked
-     * exception so the three space-filter getters can propagate it and the space filter can fail closed.
+     * Returns the rules deciding which authenticated users may use the MCP endpoint of the given wiki. A missing
+     * configuration object and unset fields impose no restriction. A genuine read failure is propagated so the
+     * caller can fail closed: a configuration glitch must not let a refused user in.
+     *
+     * @param wikiId the wiki whose rules to read
+     * @return the rules of the wiki
+     * @throws RuntimeException if the configuration document cannot be read
+     * @since 1.0.2
+     */
+    public CallerRules getCallerRules(String wikiId)
+    {
+        BaseObject configObject = loadObjectFailingClosed(wikiId, "caller rules");
+        if (configObject == null) {
+            return new CallerRules(List.of(), List.of(), false);
+        }
+        return new CallerRules(getGroupList(configObject, FIELD_ALLOWED_GROUPS),
+            getGroupList(configObject, FIELD_REFUSED_GROUPS), configObject.getIntValue(FIELD_REFUSE_ADMINS) == 1);
+    }
+
+    /**
+     * @param configObject the configuration object
+     * @param fieldName a field holding a list of groups
+     * @return the groups of the field: stored comma separated, as the group picker of a GroupsClass property submits
+     *     them, and trimmed, as a list typed by hand in the object editor may have spaces after the commas
+     */
+    private static List<String> getGroupList(BaseObject configObject, String fieldName)
+    {
+        // getLargeStringValue returns an empty string, never null, for an absent field.
+        return GroupsClass.getListFromString(configObject.getLargeStringValue(fieldName)).stream().map(String::trim)
+            .filter(StringUtils::isNotEmpty).toList();
+    }
+
+    /**
+     * Loads the configuration XObject for a read that fails closed, translating a read failure into an unchecked
+     * exception so the getters of the space filter and of the caller rules can propagate it.
      *
      * @param wikiId the wiki whose configuration object to load
+     * @param setting the setting being read, named in the exception message
      * @return the configuration XObject, or {@code null} when the document has no such object
      * @throws RuntimeException if the configuration document cannot be read
      */
-    private BaseObject loadSpaceFilterObject(String wikiId)
+    private BaseObject loadObjectFailingClosed(String wikiId, String setting)
     {
         try {
             return loadConfiguration(wikiId).object();
         } catch (XWikiException e) {
             throw new IllegalStateException(
-                "Could not read the MCP space filter configuration for wiki [" + wikiId + "]", e);
+                "Could not read the MCP " + setting + " configuration for wiki [" + wikiId + "]", e);
         }
     }
 

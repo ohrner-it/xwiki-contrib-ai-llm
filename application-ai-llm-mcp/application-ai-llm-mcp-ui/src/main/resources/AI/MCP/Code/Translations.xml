@@ -38,7 +38,7 @@
   <hidden>true</hidden>
   <content># Security guidance
 AI.MCP.Code.security.notice=For the strongest access control, run the agent as a dedicated XWiki user whose rights are scoped to what it should access. The tool and space settings here narrow what the agent sees on top of that user's rights - they do not replace them.
-AI.MCP.Code.security.notice.reach=Disabling a wiki's MCP endpoint does not hide that wiki from other endpoints: any endpoint with cross-wiki reach can still read and search it. Use the space and document filters (and rights) to control what is visible.
+AI.MCP.Code.security.notice.reach=Disabling a wiki's MCP endpoint, or refusing users on it, does not hide that wiki from other endpoints: any endpoint with cross-wiki reach can still read and search it. Use the space and document filters (and rights) to control what is visible.
 AI.MCP.Code.security.notice.filters=Filters are scoping, not secrecy: a request for a filtered document is refused with a distinct message, so the filter's entries are observable by the agent.
 # OIDC
 AI.MCP.Code.oidc.bridgeInactive=The XWiki OIDC Provider is installed, but the authentication service of this wiki is not its token bridge (listed as "Token based authenticator" in the Authentication section), so bearer tokens issued by the provider are not accepted here. The MCP endpoint of this wiki therefore does not advertise the provider: unauthenticated clients get a plain 401 and cannot sign in with OAuth. To enable OAuth sign-in, select it in the [[Authentication administration section>>path:{0}]] of this wiki.
@@ -64,7 +64,7 @@ AI.MCP.Code.serverUrl.copied=MCP server URL copied.
 AI.MCP.Code.serverUrl.copyFailed=Could not copy automatically - select the URL and copy it manually.
 # Farm dashboard
 AI.MCP.Code.dashboard.heading=MCP across all wikis
-AI.MCP.Code.dashboard.intro=Enable or disable the MCP endpoint for each wiki of this farm, and grant cross-wiki reach. An endpoint with reach can search and act (read and write) across every wiki of the farm using its own tool set and space filter - the other wikis' own MCP settings (whether their endpoint is enabled, their tool toggles, their space filter) do not restrict it. Only the acting user's document rights always apply, so reach never grants access a user would not otherwise have. You can only change wikis on which you have admin rights. Guest access lets unauthenticated callers use a wiki's endpoint with the guest user's rights; authoring tools are never offered to them. A guest served on a wiki with cross-wiki reach can also read what the guest user may view on the other wikis, whatever their own guest setting.
+AI.MCP.Code.dashboard.intro=Enable or disable the MCP endpoint for each wiki of this farm, and grant cross-wiki reach. An endpoint with reach can search and act (read and write) across every wiki of the farm using its own tool set and space filter - the other wikis' own MCP settings (whether their endpoint is enabled, the users they refuse, their tool toggles, their space filter) do not restrict it. Only the acting user's document rights always apply, so reach never grants access a user would not otherwise have. You can only change wikis on which you have admin rights. Guest access lets unauthenticated callers use a wiki's endpoint with the guest user's rights; authoring tools are never offered to them. A guest served on a wiki with cross-wiki reach can also read what the guest user may view on the other wikis, whatever their own guest setting.
 AI.MCP.Code.dashboard.column.url=Server URL
 AI.MCP.Code.dashboard.column.enabled=MCP enabled
 AI.MCP.Code.dashboard.column.guest=Guest access
@@ -80,6 +80,15 @@ AI.MCP.Code.dashboard.button.apply=Save
 AI.MCP.Code.dashboard.error.csrf=The form token is invalid. No change was applied. Please try again.
 AI.MCP.Code.dashboard.status.applied={0} change(s) applied.
 AI.MCP.Code.dashboard.status.applied.skipped={0} change(s) applied, {1} skipped (insufficient rights, untrusted configuration or failed write).
+# Caller rules
+AI.MCP.Code.callers.heading=Who may use the MCP server
+AI.MCP.Code.callers.intro=Choose which users may use the MCP server of this wiki. A refused user's MCP client gets an error (HTTP 403), and the refusal is logged with its reason. Guests are admitted by the guest access setting alone. These rules decide who may use the MCP server; they do not limit which content an admitted user's agent can read.
+AI.MCP.Code.MCPServerConfigClass_refuseAdmins=Refuse administrators
+AI.MCP.Code.MCPServerConfigClass_refuseAdmins.hint=Refuse the users with administration right on this wiki or, when this endpoint has cross-wiki reach, on any wiki of the farm, so that no agent acts with that right. This includes the users with programming right. Administration right granted on single spaces or pages is not checked: such users are admitted, and their agents act there with that right. Refused users can connect with a separate account without administration right.
+AI.MCP.Code.MCPServerConfigClass_allowedGroups=Allowed groups
+AI.MCP.Code.MCPServerConfigClass_allowedGroups.hint=When set, only the members of these groups, directly or through another group, may use the MCP server. Leave empty to allow every user.
+AI.MCP.Code.MCPServerConfigClass_refusedGroups=Refused groups
+AI.MCP.Code.MCPServerConfigClass_refusedGroups.hint=The members of these groups, directly or through another group, may not use the MCP server, even when they are also members of an allowed group.
 # Tools
 AI.MCP.Code.tools.heading=Tools
 AI.MCP.Code.tools.intro=Choose which tools this wiki's MCP endpoint exposes. Authoring (write) tools are off by default.

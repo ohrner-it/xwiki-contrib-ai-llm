@@ -22,6 +22,7 @@ package org.xwiki.contrib.llm.mcp.internal.server;
 import java.io.IOException;
 import java.lang.reflect.Field;
 import java.net.URI;
+import java.util.Optional;
 
 import javax.ws.rs.WebApplicationException;
 import javax.ws.rs.core.MediaType;
@@ -34,10 +35,14 @@ import jakarta.servlet.http.HttpServletResponse;
 
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.EnumSource;
 import org.mockito.Mock;
 import org.xwiki.container.Container;
 import org.xwiki.container.servlet.ServletRequest;
 import org.xwiki.container.servlet.ServletResponse;
+import org.xwiki.contrib.llm.mcp.internal.access.MCPCallerAccess;
+import org.xwiki.contrib.llm.mcp.internal.access.MCPCallerAccess.Refusal;
 import org.xwiki.model.reference.DocumentReference;
 import org.xwiki.rest.XWikiResource;
 import org.xwiki.rest.XWikiRestException;
@@ -98,6 +103,11 @@ class DefaultMCPResourceTest
 
     @MockComponent
     private Container container;
+
+    // Decides whether an authenticated user may use the endpoint. It answers that every user may unless a test
+    // says otherwise.
+    @MockComponent
+    private MCPCallerAccess callerAccess;
 
     // Decides whether the endpoint advertises the OIDC Provider (challenge header and metadata document). It answers
     // false unless a test says otherwise.
@@ -315,6 +325,35 @@ class DefaultMCPResourceTest
         verify(this.mcpServerManager).handleRequest(WIKI_NAME, this.mockRequest, this.mockResponse);
         // No 401 is built, so whether the provider is advertisable is never consulted.
         verify(this.oidcProviderStatus, never()).isAdvertisable(any());
+    }
+
+    @ParameterizedTest
+    @EnumSource(Refusal.class)
+    void delegateToMcpRefusesAUserTheCallerRulesRefuse(Refusal refusal) throws Exception
+    {
+        this.oldcore.getXWikiContext().setUserReference(TEST_USER);
+        when(this.callerAccess.check(WIKI_NAME, TEST_USER)).thenReturn(Optional.of(refusal));
+
+        Response response = assertThrows(WebApplicationException.class,
+            () -> this.mcpResource.delegateToMcp(WIKI_NAME)).getResponse();
+
+        assertEquals(HttpServletResponse.SC_FORBIDDEN, response.getStatus());
+        assertEquals(MediaType.TEXT_PLAIN_TYPE, response.getMediaType());
+        assertEquals(refusal.getCallerMessage(), response.getEntity());
+        verify(this.mcpServerManager, never()).handleRequest(any(), any(), any());
+    }
+
+    @Test
+    void delegateToMcpServesAGuestWithoutCheckingTheCallerRules() throws Exception
+    {
+        // The caller rules are about authenticated users; guests are admitted by the guest access flag alone.
+        when(this.mcpConfig.isGuestAccessAllowed(WIKI_NAME)).thenReturn(true);
+        when(this.callerAccess.check(any(), any())).thenReturn(Optional.of(Refusal.GROUP));
+        this.oldcore.getXWikiContext().setUserReference(null);
+
+        this.mcpResource.delegateToMcp(WIKI_NAME);
+
+        verify(this.mcpServerManager).handleRequest(WIKI_NAME, this.mockRequest, this.mockResponse);
     }
 
     @Test

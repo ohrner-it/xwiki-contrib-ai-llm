@@ -165,6 +165,28 @@ $services.localization.render('AI.MCP.Code.security.notice.filters')
         &lt;dd&gt;{{/html}}$configObject.display('serverDescription', 'edit'){{html clean="false"}}&lt;/dd&gt;
       &lt;/dl&gt;
     &lt;/fieldset&gt;
+## Caller rules: which authenticated users the endpoint serves. Guests are governed by the guest access flag alone.
+    &lt;h2&gt;$escapetool.xml($services.localization.render('AI.MCP.Code.callers.heading'))&lt;/h2&gt;
+    &lt;p&gt;$escapetool.xml($services.localization.render('AI.MCP.Code.callers.intro'))&lt;/p&gt;
+    &lt;fieldset&gt;
+      &lt;dl&gt;
+        &lt;dt&gt;
+          &lt;label for="${configClassName}_${configObject.number}_refuseAdmins"&gt;$escapetool.xml($configClass.get('refuseAdmins').getTranslatedPrettyName())&lt;/label&gt;
+          &lt;span class="xHint"&gt;$escapetool.xml($services.localization.render('AI.MCP.Code.MCPServerConfigClass_refuseAdmins.hint'))&lt;/span&gt;
+        &lt;/dt&gt;
+        &lt;dd&gt;{{/html}}$configObject.display('refuseAdmins', 'edit'){{html clean="false"}}&lt;/dd&gt;
+        &lt;dt&gt;
+          &lt;label for="${configClassName}_${configObject.number}_allowedGroups"&gt;$escapetool.xml($configClass.get('allowedGroups').getTranslatedPrettyName())&lt;/label&gt;
+          &lt;span class="xHint"&gt;$escapetool.xml($services.localization.render('AI.MCP.Code.MCPServerConfigClass_allowedGroups.hint'))&lt;/span&gt;
+        &lt;/dt&gt;
+        &lt;dd&gt;{{/html}}$configObject.display('allowedGroups', 'edit'){{html clean="false"}}&lt;/dd&gt;
+        &lt;dt&gt;
+          &lt;label for="${configClassName}_${configObject.number}_refusedGroups"&gt;$escapetool.xml($configClass.get('refusedGroups').getTranslatedPrettyName())&lt;/label&gt;
+          &lt;span class="xHint"&gt;$escapetool.xml($services.localization.render('AI.MCP.Code.MCPServerConfigClass_refusedGroups.hint'))&lt;/span&gt;
+        &lt;/dt&gt;
+        &lt;dd&gt;{{/html}}$configObject.display('refusedGroups', 'edit'){{html clean="false"}}&lt;/dd&gt;
+      &lt;/dl&gt;
+    &lt;/fieldset&gt;
 ## Per-wiki tool toggles: a category-grouped checkbox tree submitted by the identity form's Save. The tools
 ## map to the object's enabledTools list property via the platform field name below. Category checkboxes have
 ## no name (UI only); each non-mandatory tool posts under that field; mandatory tools post via a hidden input

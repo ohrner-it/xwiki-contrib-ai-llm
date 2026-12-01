@@ -52,6 +52,14 @@
       <type>xar</type>
       <scope>runtime</scope>
     </dependency>
+    <!-- The group pickers of the MCP configuration get their suggestions from the wiki user module, which XWiki
+         Standard has, unlike the minimal wiki of the tests. -->
+    <dependency>
+      <groupId>org.xwiki.platform</groupId>
+      <artifactId>xwiki-platform-wiki-user-default</artifactId>
+      <version>${platform.version}</version>
+      <scope>runtime</scope>
+    </dependency>
     <!-- Test dependencies. The test tools come first: they shadow a class of the Docker test framework. -->
     <dependency>
       <groupId>org.xwiki.contrib.llm</groupId>
