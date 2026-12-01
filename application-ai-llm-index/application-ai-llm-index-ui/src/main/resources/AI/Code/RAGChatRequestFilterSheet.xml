@@ -98,7 +98,7 @@
         data-property="$escapetool.xml($services.model.serialize($object.getPropertyReference('chunkTemplate')))"
         data-object-policy="updateOrCreate"
         data-property-type="object"#end&gt;
-      &lt;label#if ($editing) for="AI.Code.RAGChatRequestFilterClass_0_chunkTemplatet"#end&gt;
+      &lt;label#if ($editing) for="AI.Code.RAGChatRequestFilterClass_0_chunkTemplate"#end&gt;
         $escapetool.xml($doc.displayPrettyName('chunkTemplate', false, false))
       &lt;/label&gt;
       &lt;span class="xHint"&gt;
