@@ -64,7 +64,9 @@ import io.modelcontextprotocol.spec.McpSchema;
  * <p>Resolution and authorization go through {@link MCPDocumentAccess#resolveAndAuthorize(String,
  * Right, WikiReference)} for {@link Right#VIEW} before anything is loaded, so the per-wiki space
  * filter is applied and the existence of a protected document is never leaked. {@link Right#VIEW} on
- * the document governs all of its history, matching the platform's own history viewer.</p>
+ * the document governs all of its history, matching the platform's own history viewer. A delegated request reads
+ * the content of earlier revisions (version and diff modes) only when the delegation configuration allows it
+ * (see {@link MCPHistorySupport#loadRevision}).</p>
  *
  * @version $Id$
  * @since 0.10

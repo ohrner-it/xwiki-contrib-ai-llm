@@ -1,0 +1,204 @@
+/*
+ * See the NOTICE file distributed with this work for additional
+ * information regarding copyright ownership.
+ *
+ * This is free software; you can redistribute it and/or modify it
+ * under the terms of the GNU Lesser General Public License as
+ * published by the Free Software Foundation; either version 2.1 of
+ * the License, or (at your option) any later version.
+ *
+ * This software is distributed in the hope that it will be useful,
+ * but WITHOUT ANY WARRANTY; without even the implied warranty of
+ * MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE. See the GNU
+ * Lesser General Public License for more details.
+ *
+ * You should have received a copy of the GNU Lesser General Public
+ * License along with this software; if not, write to the Free
+ * Software Foundation, Inc., 51 Franklin St, Fifth Floor, Boston, MA
+ * 02110-1301 USA, or see the FSF site: http://www.fsf.org.
+ */
+package org.xwiki.contrib.llm.mcp.internal.delegation.wrapper;
+
+import java.util.List;
+
+import javax.inject.Provider;
+
+import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.extension.RegisterExtension;
+import org.xwiki.contrib.llm.mcp.internal.delegation.DelegationAccessPolicy;
+import org.xwiki.contrib.llm.mcp.internal.delegation.DelegationAccessPolicy.Decision;
+import org.xwiki.contrib.llm.mcp.internal.delegation.DelegationAccessPolicy.Verdict;
+import org.xwiki.contrib.llm.mcp.internal.delegation.DelegationAuthorization;
+import org.xwiki.contrib.llm.mcp.internal.delegation.DelegationPrincipal;
+import org.xwiki.contrib.llm.mcp.internal.delegation.DelegationSelfTest;
+import org.xwiki.model.reference.DocumentReference;
+import org.xwiki.rendering.async.AsyncContext;
+import org.xwiki.security.authorization.AccessDeniedException;
+import org.xwiki.security.authorization.AuthorizationManager;
+import org.xwiki.security.authorization.Right;
+import org.xwiki.test.LogLevel;
+import org.xwiki.test.junit5.LogCaptureExtension;
+import org.xwiki.test.junit5.mockito.ComponentTest;
+import org.xwiki.test.junit5.mockito.InjectMockComponents;
+import org.xwiki.test.junit5.mockito.MockComponent;
+
+import static org.junit.jupiter.api.Assertions.assertDoesNotThrow;
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertInstanceOf;
+import static org.junit.jupiter.api.Assertions.assertThrows;
+import static org.junit.jupiter.api.Assertions.assertTrue;
+import static org.mockito.Mockito.times;
+import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.when;
+
+/**
+ * Tests for {@link DelegationAuthorizationManager}. XWiki's own evaluation, which the wrapper calls for the checks
+ * the policy passes on, is exercised on its two paths that need no rights data: the superadmin user, who has every
+ * right, and the illegal right, which nobody has.
+ *
+ * @version $Id$
+ */
+@ComponentTest
+class DelegationAuthorizationManagerTest
+{
+    private static final DocumentReference SUPERADMIN = new DocumentReference("xwiki", "XWiki", "superadmin");
+
+    private static final DocumentReference ALICE = new DocumentReference("xwiki", "XWiki", "Alice");
+
+    private static final DocumentReference PAGE = new DocumentReference("xwiki", "Main", "WebHome");
+
+    @RegisterExtension
+    private LogCaptureExtension logCapture = new LogCaptureExtension(LogLevel.INFO);
+
+    @InjectMockComponents
+    private DelegationAuthorizationManager authorization;
+
+    @MockComponent
+    private Provider<DelegationAccessPolicy> policyProvider;
+
+    @MockComponent
+    private DelegationAccessPolicy policy;
+
+    @MockComponent
+    private AsyncContext asyncContext;
+
+    @BeforeEach
+    void setUp()
+    {
+        when(this.policyProvider.get()).thenReturn(this.policy);
+    }
+
+    private void decide(Right right, DocumentReference user, Verdict verdict, DelegationPrincipal principal)
+    {
+        when(this.policy.decide(right, user)).thenReturn(new Decision(verdict, principal));
+    }
+
+    @Test
+    void passedChecksAreAnsweredByXWikiAndReportedToAsyncRendering()
+    {
+        decide(Right.VIEW, SUPERADMIN, Verdict.PASS, null);
+        decide(Right.ILLEGAL, ALICE, Verdict.PASS, null);
+
+        assertTrue(this.authorization.hasAccess(Right.VIEW, SUPERADMIN, PAGE));
+        assertFalse(this.authorization.hasAccess(Right.ILLEGAL, ALICE, PAGE));
+        verify(this.asyncContext).useRight(Right.VIEW, SUPERADMIN, PAGE, true);
+        verify(this.asyncContext).useRight(Right.ILLEGAL, ALICE, PAGE, false);
+    }
+
+    @Test
+    void passedSecurityCheckpointsAreAnsweredByXWiki()
+    {
+        decide(Right.VIEW, SUPERADMIN, Verdict.PASS, null);
+        decide(Right.ILLEGAL, ALICE, Verdict.PASS, null);
+
+        assertDoesNotThrow(() -> this.authorization.checkAccess(Right.VIEW, SUPERADMIN, PAGE));
+        assertThrows(AccessDeniedException.class, () -> this.authorization.checkAccess(Right.ILLEGAL, ALICE, PAGE));
+        // XWiki logs a denied checkpoint; the references are serialized by a mock here.
+        assertEquals("[illegal] access has been denied for user [null] on [null]: no such right",
+            this.logCapture.getMessage(0));
+        verify(this.asyncContext).useRight(Right.VIEW, SUPERADMIN, PAGE, true);
+        verify(this.asyncContext).useRight(Right.ILLEGAL, ALICE, PAGE, false);
+    }
+
+    @Test
+    void deniedChecksAreRefusedWithoutAskingXWiki()
+    {
+        decide(Right.VIEW, SUPERADMIN, Verdict.DENY, null);
+
+        assertFalse(this.authorization.hasAccess(Right.VIEW, SUPERADMIN, PAGE));
+        AccessDeniedException exception = assertThrows(AccessDeniedException.class,
+            () -> this.authorization.checkAccess(Right.VIEW, SUPERADMIN, PAGE));
+        assertEquals("Access denied when checking [view] access to [xwiki:Main.WebHome] for user "
+            + "[xwiki:XWiki.superadmin]", exception.getMessage());
+        verify(this.asyncContext, times(2)).useRight(Right.VIEW, SUPERADMIN, PAGE, false);
+    }
+
+    @Test
+    void intersectedChecksNeedTheRightForTheUserAndThePrincipal()
+    {
+        decide(Right.VIEW, SUPERADMIN, Verdict.INTERSECT, new DelegationPrincipal(SUPERADMIN));
+        decide(Right.ILLEGAL, SUPERADMIN, Verdict.INTERSECT, new DelegationPrincipal(ALICE));
+
+        assertTrue(this.authorization.hasAccess(Right.VIEW, SUPERADMIN, PAGE));
+        assertDoesNotThrow(() -> this.authorization.checkAccess(Right.VIEW, SUPERADMIN, PAGE));
+        // The superadmin user has every right, even the illegal one; the principal has not.
+        assertFalse(this.authorization.hasAccess(Right.ILLEGAL, SUPERADMIN, PAGE));
+        verify(this.asyncContext).useRight(Right.ILLEGAL, SUPERADMIN, PAGE, false);
+    }
+
+    @Test
+    void anIntersectedCheckIsRefusedWhenTheCheckedUserLacksTheRight()
+    {
+        // The principal has every right; the checked user has not the illegal right.
+        decide(Right.ILLEGAL, ALICE, Verdict.INTERSECT, new DelegationPrincipal(SUPERADMIN));
+
+        assertFalse(this.authorization.hasAccess(Right.ILLEGAL, ALICE, PAGE));
+        assertThrows(AccessDeniedException.class, () -> this.authorization.checkAccess(Right.ILLEGAL, ALICE, PAGE));
+        assertEquals("[illegal] access has been denied for user [null] on [null]: no such right",
+            this.logCapture.getMessage(0));
+    }
+
+    @Test
+    void anIntersectedCheckpointIsRefusedWhenThePrincipalLacksTheRight()
+    {
+        decide(Right.ILLEGAL, SUPERADMIN, Verdict.INTERSECT, new DelegationPrincipal(ALICE));
+
+        assertThrows(AccessDeniedException.class,
+            () -> this.authorization.checkAccess(Right.ILLEGAL, SUPERADMIN, PAGE));
+        assertEquals("[illegal] access has been denied for user [null] on [null]: no such right",
+            this.logCapture.getMessage(0));
+        verify(this.asyncContext).useRight(Right.ILLEGAL, SUPERADMIN, PAGE, false);
+    }
+
+    @Test
+    void theAnswerWithoutDelegationIgnoresThePolicyAndThePolicyIsLookedUpOnce()
+    {
+        decide(Right.VIEW, SUPERADMIN, Verdict.DENY, null);
+
+        assertTrue(this.authorization.hasAccessWithoutDelegation(Right.VIEW, SUPERADMIN, PAGE));
+        assertFalse(this.authorization.hasAccessWithoutDelegation(Right.ILLEGAL, ALICE, PAGE));
+        assertFalse(this.authorization.hasAccess(Right.VIEW, SUPERADMIN, PAGE));
+        assertFalse(this.authorization.hasAccess(Right.VIEW, SUPERADMIN, PAGE));
+        verify(this.policyProvider, times(1)).get();
+    }
+
+    @Test
+    void aFailingPolicyFailsTheCheckAndIsStillReported()
+    {
+        when(this.policy.decide(Right.VIEW, ALICE)).thenThrow(new IllegalStateException("broken"));
+
+        assertThrows(IllegalStateException.class, () -> this.authorization.hasAccess(Right.VIEW, ALICE, PAGE));
+        verify(this.asyncContext).useRight(Right.VIEW, ALICE, PAGE, false);
+    }
+
+    @Test
+    void itIsRecognizedAsDelegationWrapperAndOverridesEveryMethodOfTheAuthorizationManager()
+    {
+        assertInstanceOf(DelegationAuthorization.class, this.authorization);
+        assertEquals(List.of(), DelegationSelfTest.findMethodsNotOverridden(AuthorizationManager.class, DelegationAuthorizationManager.class));
+        assertTrue(this.authorization.isSuperAdmin(SUPERADMIN));
+        assertFalse(this.authorization.isSuperAdmin(ALICE));
+    }
+}

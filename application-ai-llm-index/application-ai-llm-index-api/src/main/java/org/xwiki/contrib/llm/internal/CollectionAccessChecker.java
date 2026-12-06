@@ -41,8 +41,8 @@ import org.xwiki.user.group.WikiTarget;
 import com.xpn.xwiki.XWikiContext;
 
 /**
- * Checks whether the current user may query a collection: when it allows guests, or when the user is a member of
- * one of its query groups.
+ * Checks whether a user may query a collection: when it allows guests, or when the user is a member of one of its
+ * query groups.
  *
  * @version $Id$
  * @since 1.0.2
@@ -69,10 +69,20 @@ public class CollectionAccessChecker
      */
     public boolean hasAccess(Collection collection)
     {
+        return hasAccess(collection, this.contextProvider.get().getUserReference());
+    }
+
+    /**
+     * @param collection the collection
+     * @param user the user, {@code null} for the guest user
+     * @return whether the given user may query the collection
+     */
+    public boolean hasAccess(Collection collection, DocumentReference user)
+    {
         if (collection.getAllowGuests()) {
             return true;
         }
-        java.util.Collection<DocumentReference> userGroups = fetchCrtUserGroups();
+        java.util.Collection<DocumentReference> userGroups = fetchUserGroups(user);
         if (userGroups.isEmpty()) {
             return false;
         }
@@ -83,15 +93,13 @@ public class CollectionAccessChecker
         return allowedGroupReferences.stream().anyMatch(userGroups::contains);
     }
 
-    private java.util.Collection<DocumentReference> fetchCrtUserGroups()
+    private java.util.Collection<DocumentReference> fetchUserGroups(DocumentReference user)
     {
-        DocumentReference documentUserReference = this.contextProvider.get().getUserReference();
         java.util.Collection<DocumentReference> userGroups = new ArrayList<>();
         try {
-            userGroups = this.groupManager.getGroups(documentUserReference, WikiTarget.ENTITY_AND_CURRENT, true);
+            userGroups = this.groupManager.getGroups(user, WikiTarget.ENTITY_AND_CURRENT, true);
         } catch (GroupException e) {
-            this.logger.warn("Failed to get groups for user [{}]: [{}]", documentUserReference,
-                ExceptionUtils.getRootCauseMessage(e));
+            this.logger.warn("Failed to get groups for user [{}]: [{}]", user, ExceptionUtils.getRootCauseMessage(e));
         }
         return userGroups;
     }

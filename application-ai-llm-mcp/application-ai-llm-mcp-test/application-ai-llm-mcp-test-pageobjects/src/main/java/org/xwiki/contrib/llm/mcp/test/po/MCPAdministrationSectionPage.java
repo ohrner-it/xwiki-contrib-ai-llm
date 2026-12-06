@@ -20,8 +20,10 @@
 package org.xwiki.contrib.llm.mcp.test.po;
 
 import org.openqa.selenium.By;
+import org.openqa.selenium.StaleElementReferenceException;
 import org.openqa.selenium.WebElement;
 import org.xwiki.administration.test.po.AdministrationSectionPage;
+import org.xwiki.test.ui.po.SuggestInputElement;
 
 /**
  * The "MCP Server" section of the wiki administration, where the MCP endpoint of the wiki is configured.
@@ -32,6 +34,8 @@ import org.xwiki.administration.test.po.AdministrationSectionPage;
 public class MCPAdministrationSectionPage extends AdministrationSectionPage
 {
     private static final String SECTION_ID = "MCP Server";
+
+    private static final String FIELD_PREFIX = "AI.MCP.Code.MCPServerConfigClass_0_";
 
     /**
      * Creates the page object of the section shown in the browser.
@@ -75,6 +79,66 @@ public class MCPAdministrationSectionPage extends AdministrationSectionPage
             checkbox.click();
         }
         return this;
+    }
+
+    /**
+     * Ticks or unticks "Refuse administrators"; {@link #clickSave()} saves the choice.
+     *
+     * @param refuse whether the users with administration right may not use the MCP server
+     * @return this page
+     */
+    public MCPAdministrationSectionPage setRefuseAdministrators(boolean refuse)
+    {
+        WebElement checkbox = getDriver().findElement(By.id(FIELD_PREFIX + "refuseAdmins"));
+        if (checkbox.isSelected() != refuse) {
+            checkbox.click();
+        }
+        return this;
+    }
+
+    /**
+     * Adds a group to "Allowed groups" through its picker; {@link #clickSave()} saves the choice.
+     *
+     * @param groupReference the local reference of the group, e.g. {@code XWiki.PilotGroup}
+     * @return this page
+     */
+    public MCPAdministrationSectionPage addAllowedGroup(String groupReference)
+    {
+        addGroup("allowedGroups", groupReference);
+        return this;
+    }
+
+    /**
+     * Adds a group to "Refused groups" through its picker; {@link #clickSave()} saves the choice.
+     *
+     * @param groupReference the local reference of the group, e.g. {@code XWiki.ProjectGroup}
+     * @return this page
+     */
+    public MCPAdministrationSectionPage addRefusedGroup(String groupReference)
+    {
+        addGroup("refusedGroups", groupReference);
+        return this;
+    }
+
+    /**
+     * Types the name of the group into the picker and selects the group once it is suggested: the picker shows the
+     * typed text as a choice of its own before the matching groups arrive.
+     */
+    private void addGroup(String property, String groupReference)
+    {
+        SuggestInputElement picker =
+            new SuggestInputElement(getDriver().findElement(By.id(FIELD_PREFIX + property)));
+        picker.sendKeys(groupReference.substring(groupReference.lastIndexOf('.') + 1));
+        getDriver().waitUntilCondition(driver -> {
+            try {
+                return picker.getSuggestions().stream()
+                    .anyMatch(suggestion -> groupReference.equals(suggestion.getValue()));
+            } catch (StaleElementReferenceException e) {
+                // The suggestions were replaced while being read.
+                return false;
+            }
+        });
+        picker.selectByValue(groupReference);
     }
 
     private WebElement getToolCheckbox(String toolId)

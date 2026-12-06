@@ -25,6 +25,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
+import java.util.stream.Collectors;
 
 import javax.inject.Inject;
 import javax.inject.Singleton;
@@ -43,6 +44,10 @@ import org.xwiki.component.manager.ComponentManager;
 import org.xwiki.component.phase.Disposable;
 import org.xwiki.contrib.llm.mcp.MCPTool;
 import org.xwiki.contrib.llm.mcp.MCPToolSupport;
+import org.xwiki.contrib.llm.mcp.internal.delegation.DelegationAuditLog;
+import org.xwiki.contrib.llm.mcp.internal.delegation.DelegationConfiguration;
+import org.xwiki.contrib.llm.mcp.internal.delegation.DelegationContext;
+import org.xwiki.contrib.llm.mcp.internal.delegation.DelegationPrincipal;
 import org.xwiki.contrib.llm.mcp.internal.tool.MCPManTool;
 import org.xwiki.model.reference.EntityReferenceSerializer;
 
@@ -62,7 +67,10 @@ import io.modelcontextprotocol.spec.McpSchema;
  * builds it lazily: it queries the component manager for all registered {@link MCPTool} implementations,
  * filters by {@link MCPTool#isEnabled()} and the wiki's configured tool set, and registers the enabled tools
  * with the MCP SDK. The guest variant additionally leaves out every authoring tool
- * ({@link MCPTool#isWrite()}), so a guest caller's tool list contains only the tools it can use.</p>
+ * ({@link MCPTool#isWrite()}), so a guest caller's tool list contains only the tools it can use. A delegated
+ * request (see {@link DelegationContext}) is served by variants of their own, which offer only the tools enabled
+ * both for the wiki and in the delegation configuration; a delegated request on behalf of the guest user is served
+ * by the delegated guest variant.</p>
  *
  * <p>The servers are cached in a {@link ConcurrentHashMap} keyed by {@link ServerKey} (wiki and variant).
  * {@code computeIfAbsent} builds a variant once on its first request; {@link #invalidate(String)} removes and
@@ -95,13 +103,15 @@ public class XWikiMCPServerManager implements Disposable
 
     /**
      * Identifies one cached server: the wiki it serves and the variant, either the one for authenticated
-     * callers or the one for unauthenticated (guest) callers, which registers no authoring tool.
+     * callers or the one for unauthenticated (guest) callers, which registers no authoring tool, each with and
+     * without delegation.
      *
      * @param wikiId the wiki the server serves
      * @param guest whether this is the variant serving guest callers
+     * @param delegated whether this is a variant serving delegated requests
      * @version $Id$
      */
-    private record ServerKey(String wikiId, boolean guest)
+    private record ServerKey(String wikiId, boolean guest, boolean delegated)
     {
     }
 
@@ -146,6 +156,15 @@ public class XWikiMCPServerManager implements Disposable
 
     @Inject
     private EntityReferenceSerializer<String> userSerializer;
+
+    @Inject
+    private DelegationContext delegationContext;
+
+    @Inject
+    private DelegationConfiguration delegationConfiguration;
+
+    @Inject
+    private DelegationAuditLog delegationAuditLog;
 
     /**
      * The MCP servers, one per wiki and caller variant, built lazily on first request and invalidated when
@@ -204,6 +223,10 @@ public class XWikiMCPServerManager implements Disposable
             .capabilities(McpSchema.ServerCapabilities.builder().tools(true).build());
 
         Set<String> enabledToolIds = this.mcpConfig.getEnabledToolIds(wikiId);
+        if (key.delegated()) {
+            Set<String> delegatedToolIds = this.delegationConfiguration.getEnabledTools();
+            enabledToolIds = enabledToolIds.stream().filter(delegatedToolIds::contains).collect(Collectors.toSet());
+        }
         List<String> registeredNames = new ArrayList<>();
         for (MCPTool tool : currentTools) {
             registerTool(builder, tool, registeredNames, enabledToolIds, key.guest());
@@ -228,9 +251,11 @@ public class XWikiMCPServerManager implements Disposable
     public void invalidate(String wikiId)
     {
         for (boolean guest : new boolean[] {false, true}) {
-            ServerHolder removed = this.servers.remove(new ServerKey(wikiId, guest));
-            if (removed != null) {
-                closeQuietly(removed.server());
+            for (boolean delegated : new boolean[] {false, true}) {
+                ServerHolder removed = this.servers.remove(new ServerKey(wikiId, guest, delegated));
+                if (removed != null) {
+                    closeQuietly(removed.server());
+                }
             }
         }
     }
@@ -268,7 +293,7 @@ public class XWikiMCPServerManager implements Disposable
      * this single seam, so per-call cross-cutting concerns are implemented once here rather than in each
      * tool.
      *
-     * <p>It currently does three things. It normalizes a misbehaving tool — an escaping
+     * <p>It currently does four things. It normalizes a misbehaving tool — an escaping
      * {@link RuntimeException}, a {@link LinkageError} (realistic for a tool whose extension was
      * reloaded), or a {@code null} result — into a regular MCP error result with a generic message;
      * without this, the failure would surface as a transport-level HTTP 500 carrying the raw exception
@@ -283,7 +308,9 @@ public class XWikiMCPServerManager implements Disposable
      * The check stays here because this seam covers every write tool, including the ones contributed by
      * other extensions, and answers before the tool parses its parameters or checks rights. Both the
      * audit's and the guest rule's user resolution read the request thread's XWiki context, so they rely
-     * on tool handlers running inline on that thread ({@code immediateExecution(true)} below).</p>
+     * on tool handlers running inline on that thread ({@code immediateExecution(true)} below). And when a save of a
+     * delegated request was refused during the call (see {@link DelegationContext#recordSaveRefusal}), the error
+     * result carries the reason of the refusal instead of the tool's generic save failure.</p>
      *
      * @param toolName the registered tool name, captured at registration time
      * @param tool the tool implementation
@@ -297,37 +324,44 @@ public class XWikiMCPServerManager implements Disposable
         long startNanos = System.nanoTime();
         try {
             if (tool.isWrite() && isGuestCaller()) {
-                audit(toolName, OUTCOME_REFUSED, startNanos);
+                audit(toolName, request, OUTCOME_REFUSED, startNanos);
                 return MCPToolSupport.errorResult("Authoring tools are not available to unauthenticated "
                     + "(guest) callers. '" + toolName + "' was not run. Authenticate as a wiki user to change "
                     + "content; the read tools remain available.");
             }
+            // A refusal recorded during the call replaces the generic save failure the tool reports for it.
+            this.delegationContext.takeSaveRefusal();
             McpSchema.CallToolResult result = tool.execute(request);
+            if (result != null && Boolean.TRUE.equals(result.isError())) {
+                result = this.delegationContext.takeSaveRefusal().map(MCPToolSupport::errorResult).orElse(result);
+            }
             if (result == null) {
                 this.logger.error("MCP tool [{}] returned a null result", toolName);
-                audit(toolName, OUTCOME_FAILED, startNanos);
+                audit(toolName, request, OUTCOME_FAILED, startNanos);
                 return internalError(toolName);
             }
-            audit(toolName, Boolean.TRUE.equals(result.isError()) ? "error" : "ok", startNanos);
+            audit(toolName, request, Boolean.TRUE.equals(result.isError()) ? "error" : "ok", startNanos);
             return result;
         } catch (RuntimeException | LinkageError e) {
             this.logger.error("MCP tool [{}] failed with an unexpected error", toolName, e);
-            audit(toolName, OUTCOME_FAILED, startNanos);
+            audit(toolName, request, OUTCOME_FAILED, startNanos);
             return internalError(toolName);
         }
     }
 
     /**
-     * Tells whether the current call comes from an unauthenticated (guest) caller. Fails closed: when the
-     * user cannot be resolved at all the caller is treated as guest, so the request is routed to the guest
-     * server variant and an authoring tool is refused rather than run for an unknown user.
+     * Tells whether the current call comes from an unauthenticated (guest) caller: the current user is the guest
+     * user, or a delegated request acts on behalf of the guest user. Fails closed: when the user cannot be resolved
+     * at all the caller is treated as guest, so the request is routed to the guest server variant and an authoring
+     * tool is refused rather than run for an unknown user.
      *
      * @return {@code true} if the caller is the guest user or cannot be resolved
      */
     private boolean isGuestCaller()
     {
         try {
-            return this.documentAccessBridge.getCurrentUserReference() == null;
+            return this.documentAccessBridge.getCurrentUserReference() == null
+                || this.delegationContext.getPrincipal().map(DelegationPrincipal::isGuest).orElse(false);
         } catch (Exception e) {
             this.logger.warn("Could not resolve the current user; treating the MCP caller as guest: [{}]",
                 ExceptionUtils.getRootCauseMessage(e));
@@ -349,17 +383,25 @@ public class XWikiMCPServerManager implements Disposable
      * Emits the per-call audit line at INFO: the tool, the acting user, the outcome ({@code ok} for a
      * normal result, {@code error} for a result the tool itself flagged as an error, {@code refused} when
      * the middleware refused an authoring tool to a guest caller without running it, {@code failed} for
-     * an unexpected exception or a {@code null} result) and the call duration.
+     * an unexpected exception or a {@code null} result) and the call duration. A delegated request names its
+     * principal too, and is also recorded in the audit log of delegated access ({@link DelegationAuditLog}).
      *
      * @param toolName the tool name
+     * @param request the tool call request, whose reference arguments the audit log of delegated access records
      * @param outcome the call outcome
      * @param startNanos the {@link System#nanoTime()} timestamp taken before the call
      */
-    private void audit(String toolName, String outcome, long startNanos)
+    private void audit(String toolName, McpSchema.CallToolRequest request, String outcome, long startNanos)
     {
         long durationMs = (System.nanoTime() - startNanos) / 1_000_000L;
-        this.logger.info("MCP tool call: tool=[{}] user=[{}] outcome=[{}] duration=[{}ms]",
-            toolName, currentUser(), outcome, durationMs);
+        if (this.delegationContext.isDelegatedRequest()) {
+            this.logger.info("MCP tool call: tool=[{}] user=[{}] onBehalfOf=[{}] outcome=[{}] duration=[{}ms]",
+                toolName, currentUser(), this.delegationAuditLog.getPrincipalName(), outcome, durationMs);
+            this.delegationAuditLog.record(toolName, request.arguments(), outcome, durationMs);
+        } else {
+            this.logger.info("MCP tool call: tool=[{}] user=[{}] outcome=[{}] duration=[{}ms]",
+                toolName, currentUser(), outcome, durationMs);
+        }
     }
 
     /**
@@ -471,8 +513,8 @@ public class XWikiMCPServerManager implements Disposable
     public void handleRequest(String wikiId, HttpServletRequest request, HttpServletResponse response)
         throws ServletException, IOException
     {
-        ServerHolder holder =
-            this.servers.computeIfAbsent(new ServerKey(wikiId, isGuestCaller()), this::buildServer);
+        ServerKey key = new ServerKey(wikiId, isGuestCaller(), this.delegationContext.isDelegatedRequest());
+        ServerHolder holder = this.servers.computeIfAbsent(key, this::buildServer);
         holder.transport().service(request, response);
     }
 

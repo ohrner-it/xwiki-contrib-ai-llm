@@ -81,8 +81,24 @@
 #set ($mcpCopyLabel = $services.localization.render('AI.MCP.Code.serverUrl.copy'))
 #set ($mcpCopiedLabel = $services.localization.render('AI.MCP.Code.serverUrl.copied'))
 #set ($mcpCopyFailedLabel = $services.localization.render('AI.MCP.Code.serverUrl.copyFailed'))
+#set ($mcpDelegationAgent = $services.mcp.getDelegationAgentUser())
+#set ($mcpDelegationProblems = $services.mcp.getDelegationProblems())
+#if (!$mcpDelegationProblems.isEmpty())
+{{error}}
+$services.localization.render('AI.MCP.Code.delegation.problems')
+
+#foreach ($mcpDelegationProblem in $mcpDelegationProblems)
+* $services.rendering.escape($mcpDelegationProblem, 'xwiki/2.1')
+#end
+{{/error}}
+
+#end
 {{info}}
+#if ($mcpDelegationAgent)
+$services.localization.render('AI.MCP.Code.security.notice.delegated', [$services.rendering.escape("$mcpDelegationAgent", 'xwiki/2.1')])
+#else
 $services.localization.render('AI.MCP.Code.security.notice')
+#end
 
 $services.localization.render('AI.MCP.Code.security.notice.reach')
 
@@ -163,6 +179,28 @@ $services.localization.render('AI.MCP.Code.security.notice.filters')
           &lt;span class="xHint"&gt;$configClass.get('serverDescription').getHint()&lt;/span&gt;
         &lt;/dt&gt;
         &lt;dd&gt;{{/html}}$configObject.display('serverDescription', 'edit'){{html clean="false"}}&lt;/dd&gt;
+      &lt;/dl&gt;
+    &lt;/fieldset&gt;
+## Caller rules: which authenticated users the endpoint serves. Guests are governed by the guest access flag alone.
+    &lt;h2&gt;$escapetool.xml($services.localization.render('AI.MCP.Code.callers.heading'))&lt;/h2&gt;
+    &lt;p&gt;$escapetool.xml($services.localization.render('AI.MCP.Code.callers.intro'))&lt;/p&gt;
+    &lt;fieldset&gt;
+      &lt;dl&gt;
+        &lt;dt&gt;
+          &lt;label for="${configClassName}_${configObject.number}_refuseAdmins"&gt;$escapetool.xml($configClass.get('refuseAdmins').getTranslatedPrettyName())&lt;/label&gt;
+          &lt;span class="xHint"&gt;$escapetool.xml($services.localization.render('AI.MCP.Code.MCPServerConfigClass_refuseAdmins.hint'))&lt;/span&gt;
+        &lt;/dt&gt;
+        &lt;dd&gt;{{/html}}$configObject.display('refuseAdmins', 'edit'){{html clean="false"}}&lt;/dd&gt;
+        &lt;dt&gt;
+          &lt;label for="${configClassName}_${configObject.number}_allowedGroups"&gt;$escapetool.xml($configClass.get('allowedGroups').getTranslatedPrettyName())&lt;/label&gt;
+          &lt;span class="xHint"&gt;$escapetool.xml($services.localization.render('AI.MCP.Code.MCPServerConfigClass_allowedGroups.hint'))&lt;/span&gt;
+        &lt;/dt&gt;
+        &lt;dd&gt;{{/html}}$configObject.display('allowedGroups', 'edit'){{html clean="false"}}&lt;/dd&gt;
+        &lt;dt&gt;
+          &lt;label for="${configClassName}_${configObject.number}_refusedGroups"&gt;$escapetool.xml($configClass.get('refusedGroups').getTranslatedPrettyName())&lt;/label&gt;
+          &lt;span class="xHint"&gt;$escapetool.xml($services.localization.render('AI.MCP.Code.MCPServerConfigClass_refusedGroups.hint'))&lt;/span&gt;
+        &lt;/dt&gt;
+        &lt;dd&gt;{{/html}}$configObject.display('refusedGroups', 'edit'){{html clean="false"}}&lt;/dd&gt;
       &lt;/dl&gt;
     &lt;/fieldset&gt;
 ## Per-wiki tool toggles: a category-grouped checkbox tree submitted by the identity form's Save. The tools

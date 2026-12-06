@@ -25,6 +25,7 @@ import java.util.Date;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 
 import javax.inject.Named;
 
@@ -40,6 +41,9 @@ import org.xwiki.contrib.llm.mcp.MCPTool;
 import org.xwiki.contrib.llm.mcp.MCPWikiReach;
 import org.xwiki.contrib.llm.mcp.internal.access.DefaultMCPRowQuery;
 import org.xwiki.contrib.llm.mcp.internal.access.MCPSpaceFilter;
+import org.xwiki.contrib.llm.mcp.internal.delegation.DelegationConfiguration;
+import org.xwiki.contrib.llm.mcp.internal.delegation.DelegationContext;
+import org.xwiki.contrib.llm.mcp.internal.delegation.DelegationToolRules;
 import org.xwiki.model.reference.DocumentReference;
 import org.xwiki.model.reference.DocumentReferenceResolver;
 import org.xwiki.model.reference.EntityReference;
@@ -96,7 +100,7 @@ import static org.mockito.Mockito.when;
  * @version $Id$
  */
 @ComponentTest
-@ComponentList(DefaultMCPRowQuery.class)
+@ComponentList({ DefaultMCPRowQuery.class, DelegationToolRules.class })
 class MCPQueryObjectsToolTest extends AbstractMCPToolTest
 {
     private static final String WIKI = "xwiki";
@@ -120,6 +124,12 @@ class MCPQueryObjectsToolTest extends AbstractMCPToolTest
 
     @InjectMockComponents
     private MCPQueryObjectsTool tool;
+
+    @MockComponent
+    private DelegationContext delegationContext;
+
+    @MockComponent
+    private DelegationConfiguration delegationConfiguration;
 
     @MockComponent
     private QueryManager queryManager;
@@ -559,6 +569,29 @@ class MCPQueryObjectsToolTest extends AbstractMCPToolTest
               object 0
 
             Found 3 matching objects. Showing 3 from offset 0.""", output);
+    }
+
+    @Test
+    void aDelegatedRequestReachesOnlyTheReadableClasses() throws Exception
+    {
+        when(this.delegationContext.isDelegatedRequest()).thenReturn(true);
+        when(this.delegationConfiguration.getReadableClasses())
+            .thenReturn(Set.of("XWiki.XWikiComments", "XWiki.XWikiUsers"));
+        stubInventoryDocument(POST_ONE, "3.2");
+        this.resultRows.add(new Object[] {POST_ONE, 0, BLOG_CLASS});
+        this.resultRows.add(new Object[] {POST_ONE, 0, "XWiki.XWikiComments"});
+        this.resultRows.add(new Object[] {POST_ONE, 0, "XWiki.XWikiUsers"});
+
+        assertEquals("""
+            OBJECTS on document "Blog.Post1" (v3.2) in wiki "xwiki":
+
+            XWiki.XWikiComments
+              object 0
+
+            Found 1 matching object. Showing 1 from offset 0.""", callText(Map.of("document", POST_ONE)));
+        stubClassDocument(WIKI, blogClass());
+        assertEquals("Class 'Blog.BlogPostClass' is not available through this endpoint.",
+            callText(Map.of("class", BLOG_CLASS)));
     }
 
     @Test

@@ -380,6 +380,12 @@ public class DefaultCollectionManager implements CollectionManager
     }
 
     @Override
+    public boolean hasAccess(Collection collection, DocumentReference user)
+    {
+        return this.accessChecker.hasAccess(collection, user);
+    }
+
+    @Override
     public List<String> filterCollectionbasedOnUserAccess(List<String> collections)
     {
         List<String> collectionsUserHasAccessTo = new ArrayList<>();
