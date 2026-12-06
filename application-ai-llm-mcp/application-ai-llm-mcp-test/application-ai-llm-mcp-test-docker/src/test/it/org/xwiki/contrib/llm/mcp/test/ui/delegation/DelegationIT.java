@@ -1,0 +1,338 @@
+/*
+ * See the NOTICE file distributed with this work for additional
+ * information regarding copyright ownership.
+ *
+ * This is free software; you can redistribute it and/or modify it
+ * under the terms of the GNU Lesser General Public License as
+ * published by the Free Software Foundation; either version 2.1 of
+ * the License, or (at your option) any later version.
+ *
+ * This software is distributed in the hope that it will be useful,
+ * but WITHOUT ANY WARRANTY; without even the implied warranty of
+ * MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE. See the GNU
+ * Lesser General Public License for more details.
+ *
+ * You should have received a copy of the GNU Lesser General Public
+ * License along with this software; if not, write to the Free
+ * Software Foundation, Inc., 51 Franklin St, Fifth Floor, Boston, MA
+ * 02110-1301 USA, or see the FSF site: http://www.fsf.org.
+ */
+package org.xwiki.contrib.llm.mcp.test.ui.delegation;
+
+import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.time.Duration;
+import java.time.Instant;
+import java.util.List;
+import java.util.Map;
+
+import org.junit.jupiter.api.BeforeAll;
+import org.junit.jupiter.api.Order;
+import org.junit.jupiter.api.Test;
+import org.xwiki.contrib.llm.mcp.test.po.MCPAdministrationSectionPage;
+import org.xwiki.contrib.llm.mcp.test.ui.MCPClient;
+import org.xwiki.model.reference.DocumentReference;
+import org.xwiki.model.reference.LocalDocumentReference;
+import org.xwiki.model.reference.SpaceReference;
+import org.xwiki.model.reference.WikiReference;
+import org.xwiki.rendering.syntax.Syntax;
+import org.xwiki.test.docker.junit5.UITest;
+import org.xwiki.test.ui.TestUtils;
+
+import static org.hamcrest.MatcherAssert.assertThat;
+import static org.hamcrest.Matchers.containsString;
+import static org.hamcrest.Matchers.hasItem;
+import static org.hamcrest.Matchers.not;
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertTrue;
+
+/**
+ * Calls the delegated MCP endpoint as users with different rights, and checks that each answer holds only what both
+ * the AI user and the calling user may see. Each protected page carries a keyword of its own, which no answer for a
+ * user lacking the right on it may contain.
+ *
+ * <p>The rights: the wiki grants view, edit and comment to {@code XWikiAllGroup}, of which the AI user is no member.
+ * The space {@code Shared} is viewable and editable by the AI user's group and by Alice, {@code AliceOnly} viewable by
+ * Alice, {@code AgentOnly} by the AI user's group; {@code NoRules} has no rights of its own. Bob is a plain user.</p>
+ *
+ * @version $Id$
+ */
+@UITest
+class DelegationIT
+{
+    static final String AGENT = "MCPAgent";
+
+    // Read by the test as well: works with the servlet engine running on the host (the default of the tests).
+    static final String AUDIT_LOG = "/tmp/xwiki-mcp-delegation-it-audit.log";
+
+    private static final String ALICE = "Alice";
+
+    private static final String BOB = "Bob";
+
+    private static final String CAROL = "Carol";
+
+    private static final String PASSWORD = "pass";
+
+    private static final String WIKI = "xwiki";
+
+    private static final String GET_DOCUMENT = "get_document";
+
+    private static final String WRITE_DOCUMENT = "write_document";
+
+    private static final String WRITE_SCRIPT = "write_script";
+
+    private static final String REFERENCE = "reference";
+
+    private static final String SHARED_PAGE = "Shared.Page";
+
+    private static final String ALICE_PAGE = "AliceOnly.Page";
+
+    private static final String AGENT_PAGE = "AgentOnly.Page";
+
+    private static final String NO_RULES_PAGE = "NoRules.Page";
+
+    private static final String SHARED_KEYWORD = "zebrashared";
+
+    private static final String ALICE_KEYWORD = "zebraalice";
+
+    private static final String AGENT_KEYWORD = "zebraagent";
+
+    private static final String NO_RULES_KEYWORD = "zebranorules";
+
+    private static final String SCRIPT_KEYWORD = "zebrascriptran";
+
+    private static MCPClient delegated;
+
+    @BeforeAll
+    static void setUpRightsAndPages(TestUtils setup) throws Exception
+    {
+        Files.deleteIfExists(Path.of(AUDIT_LOG));
+        setup.loginAsSuperAdmin();
+        setup.createUser(AGENT, PASSWORD, null);
+        setup.createUser(ALICE, PASSWORD, null);
+        setup.createUser(BOB, PASSWORD, null);
+        // New users join XWikiAllGroup; the AI user must not, so that a page without rights of its own stays closed
+        // to it.
+        setup.executeWikiPlain("{{velocity}}#set ($group = $xwiki.getDocument('XWiki.XWikiAllGroup'))"
+            + "#set ($member = $group.getObject('XWiki.XWikiGroups', 'member', 'XWiki." + AGENT + "'))"
+            + "#set ($discard = $group.removeObject($member))$group.save(){{/velocity}}", Syntax.XWIKI_2_1);
+        LocalDocumentReference agentGroup = new LocalDocumentReference("XWiki", "MCPAgentGroup");
+        setup.createPage(agentGroup, "", "MCP agent group");
+        setup.addObject(agentGroup, "XWiki.XWikiGroups", "member", "XWiki." + AGENT);
+        // XWiki grants view, edit and comment to everyone as long as no rule of the wiki mentions them.
+        setup.setGlobalRights("XWiki.XWikiAllGroup", "", "view,edit,comment", true);
+
+        WikiReference wiki = new WikiReference(WIKI);
+        setup.setRightsOnSpace(new SpaceReference("Shared", wiki), "XWiki.MCPAgentGroup", "XWiki." + ALICE,
+            "view,edit", true);
+        setup.setRightsOnSpace(new SpaceReference("AliceOnly", wiki), "", "XWiki." + ALICE, "view", true);
+        setup.setRightsOnSpace(new SpaceReference("AgentOnly", wiki), "XWiki.MCPAgentGroup", "", "view", true);
+
+        setup.rest().savePage(page(SHARED_PAGE), "Shared content " + SHARED_KEYWORD, "Shared");
+        setup.rest().savePage(page(ALICE_PAGE), "Alice content " + ALICE_KEYWORD, "Alice");
+        setup.rest().savePage(page(AGENT_PAGE), "Agent content " + AGENT_KEYWORD, "Agent");
+        setup.rest().savePage(page(NO_RULES_PAGE), "Open content " + NO_RULES_KEYWORD, "Open");
+        setup.rest().savePage(page("Shared.Includer"),
+            "Before the include.\n\n{{include reference=\"AliceOnly.Page\"/}}\n\nAfter the include.", "Includer");
+        setup.rest().savePage(page("Shared.AgentIncluder"),
+            "Before the include.\n\n{{include reference=\"AgentOnly.Page\"/}}\n\nAfter the include.", "Includer");
+        // Saved by superadmin, who has script right: the script would run in a normal view.
+        setup.rest().savePage(page("Shared.Script"),
+            "Before the script.\n\n{{velocity}}" + SCRIPT_KEYWORD + "$foo{{/velocity}}", "Script");
+
+        delegated = new MCPClient(setup.rest().getBaseURL(), WIKI, "aiLLM/delegated/mcp");
+    }
+
+    private static DocumentReference page(String fullName)
+    {
+        String[] parts = fullName.split("\\.");
+        return new DocumentReference(WIKI, parts[0], parts[1]);
+    }
+
+    private static MCPClient.Answer read(String user, String reference) throws Exception
+    {
+        return delegated.callTool(user, PASSWORD, GET_DOCUMENT, Map.of(REFERENCE, reference));
+    }
+
+    private static void assertRefused(String user, String reference, String keyword) throws Exception
+    {
+        MCPClient.Answer answer = read(user, reference);
+        assertEquals(200, answer.status(), answer.body());
+        assertTrue(answer.isToolError(), answer.body());
+        assertThat(answer.body(), not(containsString(keyword)));
+    }
+
+    @Test
+    @Order(1)
+    void onlyTheDelegatedEndpointIsServed(TestUtils setup) throws Exception
+    {
+        assertEquals(404, new MCPClient(setup.rest().getBaseURL(), WIKI).listTools(ALICE, PASSWORD).status());
+
+        MCPClient.Answer tools = delegated.listTools(ALICE, PASSWORD);
+        assertEquals(200, tools.status(), tools.body());
+        assertThat(tools.toolNames(), hasItem(GET_DOCUMENT));
+        // Only the read tools are enabled by default.
+        assertThat(tools.toolNames(), not(hasItem("write_document")));
+    }
+
+    @Test
+    @Order(2)
+    void contentNeedsTheRightOfTheAIUserAndOfTheCaller() throws Exception
+    {
+        MCPClient.Answer shared = read(ALICE, SHARED_PAGE);
+        assertFalse(shared.isToolError(), shared.body());
+        assertThat(shared.toolText(), containsString(SHARED_KEYWORD));
+
+        // Alice may view it, the AI user may not.
+        assertRefused(ALICE, ALICE_PAGE, ALICE_KEYWORD);
+        // The AI user may view it, Alice may not.
+        assertRefused(ALICE, AGENT_PAGE, AGENT_KEYWORD);
+        // No rights of its own: open to XWikiAllGroup, closed to the AI user.
+        assertRefused(ALICE, NO_RULES_PAGE, NO_RULES_KEYWORD);
+        // Bob is refused what the AI user may view, as he may not.
+        assertRefused(BOB, SHARED_PAGE, SHARED_KEYWORD);
+        assertRefused(BOB, AGENT_PAGE, AGENT_KEYWORD);
+    }
+
+    @Test
+    @Order(3)
+    void renderedContentIncludesNothingTheAIUserMayNotView() throws Exception
+    {
+        MCPClient.Answer answer = delegated.callTool(ALICE, PASSWORD, GET_DOCUMENT,
+            Map.of(REFERENCE, "Shared.Includer", "rendered", true));
+
+        assertFalse(answer.isToolError(), answer.body());
+        assertThat(answer.toolText(), containsString("After the include."));
+        assertThat(answer.body(), not(containsString(ALICE_KEYWORD)));
+
+        // The other way around: the AI user may view the included page, Alice may not.
+        answer = delegated.callTool(ALICE, PASSWORD, GET_DOCUMENT,
+            Map.of(REFERENCE, "Shared.AgentIncluder", "rendered", true));
+        assertFalse(answer.isToolError(), answer.body());
+        assertThat(answer.toolText(), containsString("After the include."));
+        assertThat(answer.body(), not(containsString(AGENT_KEYWORD)));
+    }
+
+    @Test
+    @Order(4)
+    void noScriptRunsInTheStrictMode(TestUtils setup) throws Exception
+    {
+        // Outside delegated access the script runs: it is saved by superadmin, who has script right.
+        setup.loginAsSuperAdmin();
+        assertThat(setup.executeWikiPlain("{{include reference=\"Shared.Script\"/}}", Syntax.XWIKI_2_1),
+            containsString(SCRIPT_KEYWORD));
+
+        MCPClient.Answer answer = delegated.callTool(ALICE, PASSWORD, GET_DOCUMENT,
+            Map.of(REFERENCE, "Shared.Script", "rendered", true));
+
+        assertFalse(answer.isToolError(), answer.body());
+        assertThat(answer.toolText(), containsString("Before the script."));
+        assertThat(answer.body(), not(containsString(SCRIPT_KEYWORD)));
+    }
+
+    @Test
+    @Order(5)
+    void searchFindsOnlyWhatBothMayView() throws Exception
+    {
+        // The search index is updated asynchronously: wait until the shared page is found.
+        Instant deadline = Instant.now().plus(Duration.ofMinutes(2));
+        MCPClient.Answer shared;
+        do {
+            shared = delegated.callTool(ALICE, PASSWORD, "query_documents", Map.of("query", SHARED_KEYWORD));
+            if (shared.toolText().contains(SHARED_PAGE)) {
+                break;
+            }
+            Thread.sleep(2000);
+        } while (Instant.now().isBefore(deadline));
+        assertThat(shared.toolText(), containsString(SHARED_PAGE));
+        // No count taken before the rights check.
+        assertThat(shared.toolText(), not(containsString("Found")));
+
+        for (String keyword : List.of(ALICE_KEYWORD, AGENT_KEYWORD, NO_RULES_KEYWORD)) {
+            MCPClient.Answer answer =
+                delegated.callTool(ALICE, PASSWORD, "query_documents", Map.of("query", keyword));
+            assertEquals("No documents found matching \"" + keyword + "\".", answer.toolText());
+        }
+    }
+
+    @Test
+    @Order(6)
+    void guestsAreRefusedWithoutGuestAccess() throws Exception
+    {
+        assertEquals(401, delegated.listTools(null, null).status());
+    }
+
+    @Test
+    @Order(7)
+    void everyToolCallIsAuditedWithoutContent() throws Exception
+    {
+        List<String> lines = Files.readAllLines(Path.of(AUDIT_LOG), StandardCharsets.UTF_8);
+
+        assertTrue(lines.stream().anyMatch(line -> line.contains("\"principal\":\"xwiki:XWiki.Alice\"")
+            && line.contains("\"agent\":\"xwiki:XWiki.MCPAgent\"") && line.contains("\"tool\":\"get_document\"")
+            && line.contains("\"reference=" + ALICE_PAGE + "\"")), String.join("\n", lines));
+        assertTrue(lines.stream().anyMatch(line -> line.contains("\"principal\":\"xwiki:XWiki.Bob\"")),
+            String.join("\n", lines));
+        assertTrue(lines.stream().noneMatch(line -> line.contains("zebra")), String.join("\n", lines));
+    }
+
+    @Test
+    @Order(8)
+    void writesAreMadeByTheAIUserOnBehalfOfTheCallerAndMarked(TestUtils setup) throws Exception
+    {
+        setup.loginAsSuperAdmin();
+        MCPAdministrationSectionPage.gotoPage().setToolEnabled(WRITE_DOCUMENT, true)
+            .setToolEnabled(WRITE_SCRIPT, true).clickSave();
+
+        MCPClient.Answer written = delegated.callTool(ALICE, PASSWORD, WRITE_DOCUMENT,
+            Map.of(REFERENCE, "Shared.Written", "content", "Written on behalf of Alice.", "comment", "First draft"));
+        assertFalse(written.isToolError(), written.body());
+        // The history shows Alice; the AI user is the author whose rights the scripts of the page run with.
+        assertEquals("xwiki:XWiki.Alice|XWiki.MCPAgent|XWiki.MCPAgent|[AI] First draft", setup.executeWikiPlain(
+            "{{velocity}}#set ($written = $xwiki.getDocument('Shared.Written'))"
+            + "$written.getRevisionInfo($written.version).author|$written.author|$written.contentAuthor"
+            + "|$written.comment{{/velocity}}", Syntax.XWIKI_2_1).trim());
+
+        // A script needs the script tool, and script right of both, which neither Alice nor the AI user has.
+        Map<String, Object> script = Map.of(REFERENCE, "Shared.Scripted", "content", "{{velocity}}1{{/velocity}}");
+        assertThat(delegated.callTool(ALICE, PASSWORD, WRITE_DOCUMENT, script).toolText(),
+            containsString("change it with the write_script tool"));
+        assertThat(delegated.callTool(ALICE, PASSWORD, WRITE_SCRIPT, script).toolText(),
+            containsString("which the AI user or you do not have"));
+
+        // Alice may edit there, the AI user may not.
+        MCPClient.Answer refused = delegated.callTool(ALICE, PASSWORD, WRITE_DOCUMENT,
+            Map.of(REFERENCE, "AliceOnly.New", "content", "Must not be saved."));
+        assertTrue(refused.isToolError(), refused.body());
+        assertFalse(setup.rest().exists(page("AliceOnly.New")));
+
+        // The AI user may edit there, Bob may not.
+        refused = delegated.callTool(BOB, PASSWORD, WRITE_DOCUMENT,
+            Map.of(REFERENCE, "Shared.ByBob", "content", "Must not be saved."));
+        assertTrue(refused.isToolError(), refused.body());
+        assertFalse(setup.rest().exists(page("Shared.ByBob")));
+    }
+
+    @Test
+    @Order(9)
+    void theCallerRulesSeeTheRightsOfTheCaller(TestUtils setup) throws Exception
+    {
+        // An administrator who saves the MCP configuration: the caller checks run before the switch to the AI user.
+        setup.loginAsSuperAdmin();
+        setup.createUser(CAROL, PASSWORD, null);
+        setup.setGlobalRights(null, "XWiki." + CAROL, "admin", true);
+        setup.login(CAROL, PASSWORD);
+        MCPAdministrationSectionPage.gotoPage().setRefuseAdministrators(true).clickSave();
+
+        MCPClient.Answer administrator = delegated.listTools(CAROL, PASSWORD);
+        assertEquals(403, administrator.status(), administrator.body());
+        assertEquals("The MCP server of this wiki refuses users with administration right on the wiki. Connect "
+            + "with an account without administration right.", administrator.body());
+
+        MCPAdministrationSectionPage.gotoPage().setRefuseAdministrators(false).clickSave();
+        assertEquals(200, delegated.listTools(CAROL, PASSWORD).status());
+        setup.loginAsSuperAdmin();
+    }
+}

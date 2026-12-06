@@ -22,6 +22,7 @@ package org.xwiki.contrib.llm.mcp.internal.tool;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.List;
+import java.util.Optional;
 
 import javax.inject.Inject;
 import javax.inject.Named;
@@ -30,6 +31,7 @@ import javax.inject.Singleton;
 
 import org.apache.commons.lang3.StringUtils;
 import org.xwiki.component.annotation.Component;
+import org.xwiki.contrib.llm.mcp.internal.delegation.DelegationToolRules;
 import org.xwiki.diff.DiffException;
 import org.xwiki.diff.DiffManager;
 import org.xwiki.diff.DiffResult;
@@ -67,6 +69,9 @@ public class MCPHistorySupport
      * Separates the metadata fields of a revision row.
      */
     private static final String FIELD_SEPARATOR = "  ";
+
+    @Inject
+    private DelegationToolRules toolRules;
 
     @Inject
     private Provider<XWikiContext> contextProvider;
@@ -135,15 +140,21 @@ public class MCPHistorySupport
 
     /**
      * Loads one historical revision of a document. The reference may carry a locale: translations have
-     * their own histories, and the provider loads the addressed row's revision.
+     * their own histories, and the provider loads the addressed row's revision. A delegated request loads
+     * revisions only when the delegation configuration allows it ({@link DelegationToolRules#getOldRevisionsRefusal}).
      *
      * @param reference the (possibly locale-carrying) document reference
      * @param version the revision to load, already validated as a {@code major.minor} version string
      * @return the revision, or {@code null} when the document has no such revision
      * @throws XWikiException when loading the revision fails
+     * @throws IllegalArgumentException with the agent-facing refusal when the request may not read revisions
      */
     public XWikiDocument loadRevision(DocumentReference reference, String version) throws XWikiException
     {
+        Optional<String> refusal = this.toolRules.getOldRevisionsRefusal();
+        if (refusal.isPresent()) {
+            throw new IllegalArgumentException(refusal.get());
+        }
         return this.revisionProvider.getRevision(reference, version);
     }
 

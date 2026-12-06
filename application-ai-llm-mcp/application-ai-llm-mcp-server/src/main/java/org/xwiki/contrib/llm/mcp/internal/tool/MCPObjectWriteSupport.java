@@ -30,6 +30,7 @@ import org.apache.commons.lang3.StringUtils;
 import org.xwiki.contrib.llm.mcp.MCPAccessDeniedException;
 import org.xwiki.contrib.llm.mcp.MCPDocumentAccess;
 import org.xwiki.contrib.llm.mcp.MCPToolSupport;
+import org.xwiki.contrib.llm.mcp.internal.delegation.DelegationToolRules;
 import org.xwiki.model.reference.DocumentReference;
 import org.xwiki.model.reference.EntityReferenceSerializer;
 import org.xwiki.security.authorization.Right;
@@ -143,7 +144,8 @@ final class MCPObjectWriteSupport
      * Builds the refusal shared by the object-writing tools, or returns {@code null} when the write may
      * proceed: first the sensitive-document denylist ({@link MCPWriteSupport#isSensitiveDocument} - the
      * decision is made from the reference alone, never from content), then the sensitive-class denylist
-     * ({@link #SENSITIVE_CLASSES}, compared on the wiki-local serialized class name). The document's
+     * ({@link #SENSITIVE_CLASSES}, compared on the wiki-local serialized class name), then, for a delegated
+     * request, the classes it may write ({@link DelegationToolRules#isClassWritable}). The document's
      * manual-change URL is built only when the document check fires, never on the common allowed path.
      *
      * @param xcontext the XWiki context, switched to the target wiki
@@ -151,13 +153,15 @@ final class MCPObjectWriteSupport
      * @param classRef the resolved class reference
      * @param serializer the calling tool's canonical reference serializer
      * @param localSerializer the calling tool's wiki-local reference serializer
+     * @param toolRules the limits of delegated requests
      * @param documentUrl supplies the target document's view URL for the manual-change pointer, called
      *     only when the document is denylisted; may yield {@code null} when no URL could be built
      * @return the refusal result, or {@code null} when the write may proceed
      */
     static McpSchema.CallToolResult sensitiveRefusal(XWikiContext xcontext, DocumentReference ref,
         DocumentReference classRef, EntityReferenceSerializer<String> serializer,
-        EntityReferenceSerializer<String> localSerializer, Supplier<String> documentUrl)
+        EntityReferenceSerializer<String> localSerializer, DelegationToolRules toolRules,
+        Supplier<String> documentUrl)
     {
         if (MCPWriteSupport.isSensitiveDocument(xcontext, ref, localSerializer)) {
             String url = documentUrl.get();
@@ -172,6 +176,9 @@ final class MCPObjectWriteSupport
                 + MCPTextGuards.fragment(localClassName) + QUOTE
                 + ": objects of this class define access rights, group membership, user accounts or wiki "
                 + "configuration. Manage them in the wiki UI.");
+        }
+        if (!toolRules.isClassWritable(localClassName)) {
+            return MCPToolSupport.errorResult(toolRules.getClassRefusal(localClassName));
         }
         return null;
     }
