@@ -22,9 +22,11 @@ package org.xwiki.contrib.llm.mcp.internal.server;
 import java.lang.reflect.Field;
 import java.util.List;
 import java.util.Map;
+import java.util.Optional;
 import java.util.Set;
 import java.util.function.BiFunction;
 import java.util.function.Consumer;
+import java.util.function.Supplier;
 
 import jakarta.servlet.http.HttpServletRequest;
 import jakarta.servlet.http.HttpServletResponse;
@@ -38,6 +40,10 @@ import org.xwiki.bridge.DocumentAccessBridge;
 import org.xwiki.component.manager.ComponentLookupException;
 import org.xwiki.component.manager.ComponentManager;
 import org.xwiki.contrib.llm.mcp.MCPTool;
+import org.xwiki.contrib.llm.mcp.MCPToolSupport;
+import org.xwiki.contrib.llm.mcp.internal.delegation.DelegationAuditLog;
+import org.xwiki.contrib.llm.mcp.internal.delegation.DelegationContext;
+import org.xwiki.contrib.llm.mcp.internal.delegation.DelegationPrincipal;
 import org.xwiki.model.reference.DocumentReference;
 import org.xwiki.model.reference.EntityReferenceSerializer;
 import org.xwiki.test.LogLevel;
@@ -60,6 +66,7 @@ import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyBoolean;
+import static org.mockito.ArgumentMatchers.anyLong;
 import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.doThrow;
@@ -92,6 +99,8 @@ class XWikiMCPServerManagerTest
 
     private static final DocumentReference ALICE = new DocumentReference("xwiki", "XWiki", "Alice");
 
+    private static final DocumentReference AGENT = new DocumentReference("xwiki", "XWiki", "MCPAgent");
+
     @RegisterExtension
     private LogCaptureExtension logCapture = new LogCaptureExtension(LogLevel.INFO);
 
@@ -106,6 +115,15 @@ class XWikiMCPServerManagerTest
 
     @MockComponent
     private EntityReferenceSerializer<String> userSerializer;
+
+    @MockComponent
+    private DelegationContext delegationContext;
+
+    @MockComponent
+    private MCPCallContext callContext;
+
+    @MockComponent
+    private DelegationAuditLog delegationAuditLog;
 
     /**
      * The set of tool names every test in this class registers. By default the manager is told all of them
@@ -122,6 +140,8 @@ class XWikiMCPServerManagerTest
         // Default: every tool name is enabled for any wiki, so the registration-path tests are not gated by
         // the per-wiki tool filter. The filter test below overrides this for its wiki.
         lenient().when(this.mcpConfig.getEnabledToolIds(anyString())).thenReturn(ALL_TEST_TOOL_NAMES);
+        lenient().when(this.callContext.runAsToolCall(any()))
+            .thenAnswer(invocation -> invocation.<Supplier<?>>getArgument(0).get());
     }
 
     // -------------------------------------------------------------------------
@@ -780,6 +800,8 @@ class XWikiMCPServerManagerTest
             handler.apply(null, McpSchema.CallToolRequest.builder("wrapped_tool").arguments(Map.of()).build());
 
         assertEquals("fine", ((McpSchema.TextContent) result.content().get(0)).text());
+        // The tool runs as a tool call, whose saves are checked.
+        verify(this.callContext).runAsToolCall(any());
         String audit = this.logCapture.getMessage(0);
         assertTrue(audit.contains("tool=[wrapped_tool]"), audit);
         assertTrue(audit.contains("outcome=[ok]"), audit);
@@ -969,6 +991,114 @@ class XWikiMCPServerManagerTest
             verify(spec).toolCall(eq(definition), handlerCaptor.capture());
         }
         return handlerCaptor.getValue();
+    }
+
+    // -------------------------------------------------------------------------
+    // Delegated requests
+    // -------------------------------------------------------------------------
+
+    /**
+     * Makes the current request a delegated request on behalf of the given principal: it runs as the AI user, an
+     * authenticated user.
+     */
+    private void delegatedRequest(DelegationPrincipal principal)
+    {
+        when(this.documentAccessBridge.getCurrentUserReference()).thenReturn(AGENT);
+        lenient().when(this.userSerializer.serialize(AGENT)).thenReturn("xwiki:XWiki.MCPAgent");
+        when(this.delegationContext.isDelegatedRequest()).thenReturn(true);
+        when(this.delegationContext.getPrincipal()).thenReturn(Optional.of(principal));
+    }
+
+    @Test
+    void theDelegatedVariantRegistersTheToolsEnabledForTheWiki(MockitoComponentManager componentManager)
+        throws Exception
+    {
+        MCPTool keptTool = componentManager.registerMockComponent(MCPTool.class, "kept_tool");
+        McpSchema.Tool keptDef = toolDefinition("kept_tool", "A tool enabled for the wiki");
+        when(keptTool.isEnabled()).thenReturn(true);
+        when(keptTool.getToolDefinition()).thenReturn(keptDef);
+        MCPTool droppedTool = componentManager.registerMockComponent(MCPTool.class, "dropped_tool");
+        McpSchema.Tool droppedDef = toolDefinition("dropped_tool", "A tool the wiki does not enable");
+        when(droppedTool.isEnabled()).thenReturn(true);
+        when(droppedTool.getToolDefinition()).thenReturn(droppedDef);
+        when(this.mcpConfig.getEnabledToolIds(WIKI)).thenReturn(Set.of("kept_tool"));
+        delegatedRequest(new DelegationPrincipal(ALICE));
+
+        try (MockedStatic<McpServer> mcpServerStatic = mockStatic(McpServer.class);
+            MockedStatic<HttpServletStatelessServerTransport> transportStatic =
+                mockStatic(HttpServletStatelessServerTransport.class)) {
+            McpServer.StatelessSyncSpecification spec = stubSpec(mcpServerStatic);
+            when(spec.build()).thenReturn(mock(McpStatelessSyncServer.class));
+            stubTransport(transportStatic, mock(HttpServletStatelessServerTransport.class));
+
+            this.mcpServerManager.handleRequest(WIKI, mock(HttpServletRequest.class),
+                mock(HttpServletResponse.class));
+
+            verify(spec).toolCall(eq(keptDef), any());
+            verify(spec, times(1)).toolCall(any(), any());
+        }
+    }
+
+    @Test
+    void aDelegatedRequestOnBehalfOfTheGuestUserGetsNoAuthoringTool(MockitoComponentManager componentManager)
+        throws Exception
+    {
+        MCPTool writeTool = componentManager.registerMockComponent(MCPTool.class, "dropped_tool");
+        McpSchema.Tool writeDef = toolDefinition("dropped_tool", "An authoring tool");
+        when(writeTool.isEnabled()).thenReturn(true);
+        when(writeTool.isWrite()).thenReturn(true);
+        when(writeTool.getToolDefinition()).thenReturn(writeDef);
+        delegatedRequest(DelegationPrincipal.guest());
+
+        try (MockedStatic<McpServer> mcpServerStatic = mockStatic(McpServer.class);
+            MockedStatic<HttpServletStatelessServerTransport> transportStatic =
+                mockStatic(HttpServletStatelessServerTransport.class)) {
+            McpServer.StatelessSyncSpecification spec = stubSpec(mcpServerStatic);
+            when(spec.build()).thenReturn(mock(McpStatelessSyncServer.class));
+            stubTransport(transportStatic, mock(HttpServletStatelessServerTransport.class));
+
+            this.mcpServerManager.handleRequest(WIKI, mock(HttpServletRequest.class),
+                mock(HttpServletResponse.class));
+
+            verify(spec, never()).toolCall(eq(writeDef), any());
+        }
+    }
+
+    @Test
+    void wrappedHandlerRecordsADelegatedCallInTheAuditLogOnly(MockitoComponentManager componentManager)
+        throws Exception
+    {
+        delegatedRequest(new DelegationPrincipal(ALICE));
+        BiFunction<McpTransportContext, McpSchema.CallToolRequest, McpSchema.CallToolResult> handler =
+            registerToolAndCaptureHandler(componentManager, tool -> when(tool.execute(any()))
+                .thenReturn(McpSchema.CallToolResult.builder().addTextContent("fine").build()));
+        Map<String, Object> arguments = Map.of("reference", "Main.WebHome");
+
+        handler.apply(null, McpSchema.CallToolRequest.builder("wrapped_tool").arguments(arguments).build());
+
+        verify(this.delegationAuditLog).record(eq("wrapped_tool"), eq(arguments), eq("ok"), anyLong());
+        // The usage data of the principal goes through the audit logger only, so that it can be kept out of the
+        // general log.
+        assertEquals(0, this.logCapture.size());
+    }
+
+    @Test
+    void wrappedHandlerReportsTheReasonOfARefusedSaveInsteadOfTheGenericFailure(
+        MockitoComponentManager componentManager) throws Exception
+    {
+        delegatedRequest(new DelegationPrincipal(ALICE));
+        BiFunction<McpTransportContext, McpSchema.CallToolRequest, McpSchema.CallToolResult> handler =
+            registerToolAndCaptureHandler(componentManager, tool -> when(tool.execute(any()))
+                .thenReturn(MCPToolSupport.errorResult("Could not save the document.")));
+        when(this.callContext.takeSaveRefusal()).thenReturn(Optional.empty(),
+            Optional.of("This page is read-only."));
+
+        McpSchema.CallToolResult result =
+            handler.apply(null, McpSchema.CallToolRequest.builder("wrapped_tool").arguments(Map.of()).build());
+
+        assertEquals(Boolean.TRUE, result.isError());
+        assertEquals("This page is read-only.", ((McpSchema.TextContent) result.content().get(0)).text());
+        verify(this.delegationAuditLog).record(eq("wrapped_tool"), any(), eq("error"), anyLong());
     }
 
     @Test

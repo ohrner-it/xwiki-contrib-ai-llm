@@ -80,6 +80,38 @@ public interface CollectionManager
     boolean hasAccess(Collection collection);
 
     /**
+     * Tells whether a given user may query a collection, as {@link #hasAccess(Collection)} does for the current user.
+     * The default implementation answers {@code false}, so that an implementation that does not support the check
+     * refuses access rather than grants it.
+     *
+     * @param collection the collection to check access to
+     * @param user the user, {@code null} for the guest user
+     * @return {@code true} if the user may query the collection, {@code false} otherwise
+     * @since 1.0.2
+     */
+    @Unstable
+    default boolean hasAccess(Collection collection, DocumentReference user)
+    {
+        return false;
+    }
+
+    /**
+     * Tells whether a given user is a member of one of the query groups of a collection, directly or through another
+     * group. Unlike {@link #hasAccess(Collection, DocumentReference)}, a collection that allows guests does not make
+     * every user a member. The default implementation answers {@code false}.
+     *
+     * @param collection the collection
+     * @param user the user, {@code null} for the guest user
+     * @return {@code true} if the user is a member of one of the query groups of the collection
+     * @since 1.0.2
+     */
+    @Unstable
+    default boolean isQueryGroupMember(Collection collection, DocumentReference user)
+    {
+        return false;
+    }
+
+    /**
      * Remove every chunk indexed for the current wiki. The chunks of the other wikis are kept.
      *
      * @throws IndexException when the chunks could not be removed

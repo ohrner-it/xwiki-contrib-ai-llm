@@ -388,34 +388,41 @@ public class DefaultCollectionManager implements CollectionManager
     @Override
     public boolean hasAccess(Collection collection)
     {
-        if (collection.getAllowGuests()) {
-            return true;
-        }
-        java.util.Collection<DocumentReference> userGroups = fetchCrtUserGroups();
+        return hasAccess(collection, this.contextProvider.get().getUserReference());
+    }
+
+    @Override
+    public boolean hasAccess(Collection collection, DocumentReference user)
+    {
+        return collection.getAllowGuests() || isQueryGroupMember(collection, user);
+    }
+
+    @Override
+    public boolean isQueryGroupMember(Collection collection, DocumentReference user)
+    {
+        java.util.Collection<DocumentReference> userGroups = fetchUserGroups(user);
         if (userGroups.isEmpty()) {
             return false;
         }
-    
-        java.util.Collection<DocumentReference> allowedGroupReferences = 
+
+        java.util.Collection<DocumentReference> allowedGroupReferences =
                 convertAllowedGroupsToReferences(collection.getQueryGroups());
-    
+
         return allowedGroupReferences.stream().anyMatch(userGroups::contains);
     }
-    
 
-    private java.util.Collection<DocumentReference> fetchCrtUserGroups()
+    private java.util.Collection<DocumentReference> fetchUserGroups(DocumentReference user)
     {
-        DocumentReference documentUserReference = contextProvider.get().getUserReference();
         java.util.Collection<DocumentReference> userGroups = new ArrayList<>();
         try {
-            userGroups = groupManager.getGroups(documentUserReference, WikiTarget.ENTITY_AND_CURRENT, true);
+            userGroups = groupManager.getGroups(user, WikiTarget.ENTITY_AND_CURRENT, true);
         } catch (GroupException e) {
-            this.logger.warn("Failed to get groups for user [{}]: [{}]", documentUserReference,
+            this.logger.warn("Failed to get groups for user [{}]: [{}]", user,
                 ExceptionUtils.getRootCauseMessage(e));
         }
         return userGroups;
     }
-    
+
     private java.util.Collection<DocumentReference> convertAllowedGroupsToReferences(String stringGroups)
     {
         return Arrays.stream(StringUtils.split(stringGroups, ','))

@@ -400,6 +400,11 @@ public class MCPQueryObjectsTool implements MCPTool
         WikiReference wikiRef = new WikiReference(targetWiki);
         DocumentReference classRef =
             this.documentAccess.resolveAndAuthorize(request.classReference(), Right.VIEW, wikiRef);
+        String localClassName = this.localSerializer.serialize(classRef);
+        if (MCPObjectQuerySupport.isUnreadableClass(localClassName)) {
+            return MCPToolSupport.errorResult("Objects of class " + QUOTE + MCPTextGuards.fragment(localClassName)
+                + QUOTE + " hold credentials or personal data, which are not available through MCP.");
+        }
         XWikiDocument classDoc = loadDocument(classRef, request.classReference());
         if (classDoc.isNew()) {
             return MCPToolSupport.errorResult(NO_SUCH_DOCUMENT_PREFIX
@@ -418,7 +423,7 @@ public class MCPQueryObjectsTool implements MCPTool
                 this.documentAccess.resolveAndAuthorize(request.document(), Right.VIEW, wikiRef));
         }
         MCPObjectQuerySupport.CompiledObjectQuery compiled = MCPObjectQuerySupport.compile(classDoc,
-            this.localSerializer.serialize(classRef), request.filters(), request.sort(), documentFullName);
+            localClassName, request.filters(), request.sort(), documentFullName);
         List<Object[]> rows = this.rowQuery.rows(compiled.statement(), targetWiki, compiled.binds(),
             MCPRowQuery.MAX_FETCH_PER_QUERY);
         boolean hitCeiling = rows.size() >= MCPRowQuery.MAX_FETCH_PER_QUERY;

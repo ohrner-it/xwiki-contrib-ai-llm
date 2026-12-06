@@ -23,11 +23,15 @@ import org.junit.jupiter.api.Nested;
 import org.xwiki.test.docker.junit5.UITest;
 
 /**
- * All the functional tests of the MCP server, run against one XWiki instance.
+ * The functional tests of the MCP server without delegation, run against one XWiki instance.
  *
  * @version $Id$
  */
-@UITest
+// The extension of the authorization manager is in WEB-INF/lib here too: the WAR is built once for the module, so
+// all suites of the module need the same JARs. Without delegation configured, it leaves every rights check to XWiki.
+@UITest(extraJARs = {
+    "org.xwiki.contrib.llm:application-ai-llm-mcp-delegation"
+}, resolveExtraJARs = true)
 class AllIT
 {
     @Nested

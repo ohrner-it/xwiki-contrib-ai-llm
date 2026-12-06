@@ -38,6 +38,8 @@ import org.xwiki.contrib.llm.mcp.MCPAccessDeniedException;
 import org.xwiki.contrib.llm.mcp.MCPDocumentSearch;
 import org.xwiki.contrib.llm.mcp.MCPTool;
 import org.xwiki.contrib.llm.mcp.MCPWikiReach;
+import org.xwiki.contrib.llm.mcp.internal.access.MCPCountDisclosure;
+import org.xwiki.contrib.llm.mcp.internal.delegation.DelegationContext;
 import org.xwiki.model.reference.DocumentReference;
 import org.xwiki.model.reference.DocumentReferenceResolver;
 import org.xwiki.query.Query;
@@ -45,6 +47,7 @@ import org.xwiki.query.QueryException;
 import org.xwiki.search.solr.SolrUtils;
 import org.xwiki.search.solr.internal.api.FieldUtils;
 import org.xwiki.test.LogLevel;
+import org.xwiki.test.annotation.ComponentList;
 import org.xwiki.test.junit5.LogCaptureExtension;
 import org.xwiki.test.junit5.mockito.ComponentTest;
 import org.xwiki.test.junit5.mockito.InjectMockComponents;
@@ -80,6 +83,7 @@ import static org.xwiki.contrib.llm.mcp.internal.tool.MCPToolTestUtils.textOf;
  * @version $Id$
  */
 @ComponentTest
+@ComponentList(MCPCountDisclosure.class)
 class MCPQueryDocumentsToolTest extends AbstractMCPToolTest
 {
     private static final String QF_WEIGHTS = "title^10.0 doccontent^2.0 doccontentraw^0.4";
@@ -105,6 +109,9 @@ class MCPQueryDocumentsToolTest extends AbstractMCPToolTest
 
     @MockComponent
     private DocumentAccessBridge documentAccessBridge;
+
+    @MockComponent
+    private DelegationContext delegationContext;
 
     @MockComponent
     @Named("current")
@@ -254,6 +261,17 @@ class MCPQueryDocumentsToolTest extends AbstractMCPToolTest
         this.tool.execute(request("query_documents", Map.of("query", "hello")));
 
         verify(query).bindValue("qf", QF_WEIGHTS);
+    }
+
+    @Test
+    void noFieldMayBeNamedInTheQuery() throws QueryException
+    {
+        Query query = stubQuery(List.of());
+
+        // Otherwise "property.Some.Class.field:value" would test values the caller may not read.
+        this.tool.execute(request("query_documents", Map.of("query", "property.XWiki.OAuth2.TokenClass.token:a*")));
+
+        verify(query).bindValue("uf", "-*");
     }
 
     @Test
@@ -775,6 +793,20 @@ class MCPQueryDocumentsToolTest extends AbstractMCPToolTest
     }
 
     @Test
+    void aDelegatedRequestGetsNoRawMatchCountEither() throws QueryException
+    {
+        when(this.delegationContext.isDelegatedRequest()).thenReturn(true);
+        List<SolrDocument> docs = List.of(buildDoc("id1", "Page One", "xwiki", "Help.PageOne", "content one"));
+        stubQuery(docs, null, 473);
+
+        String text = textOf(this.tool.execute(request("query_documents", Map.of("query", "x", "limit", 5))));
+
+        assertTrue(text.endsWith("\n\nShowing 1 viewable document from offset 0. "
+            + "Continue with offset=5 to look for more."), text);
+        assertFalse(text.contains("473"), text);
+    }
+
+    @Test
     void guestFooterHidesRawTotalAndAlwaysOffersContinuation() throws QueryException
     {
         when(this.documentAccessBridge.getCurrentUserReference()).thenReturn(null);
@@ -826,10 +858,10 @@ class MCPQueryDocumentsToolTest extends AbstractMCPToolTest
     }
 
     @Test
-    void manPageTellsThatUnauthenticatedCallersGetNoMatchCounts()
+    void manPageTellsWhichCallersGetNoMatchCounts()
     {
-        assertTrue(this.tool.getManPage().contains("Unauthenticated callers get no\n"
-            + "    match counts"), this.tool.getManPage());
+        assertTrue(this.tool.getManPage().contains("Unauthenticated callers and\n"
+            + "    delegated requests get no match counts"), this.tool.getManPage());
     }
 
     // -------------------------------------------------------------------------

@@ -25,6 +25,8 @@ import java.util.List;
 import java.util.Map;
 import java.util.Set;
 import java.util.function.Supplier;
+import java.util.stream.Collectors;
+import java.util.stream.Stream;
 
 import org.apache.commons.lang3.StringUtils;
 import org.xwiki.contrib.llm.mcp.MCPAccessDeniedException;
@@ -80,17 +82,25 @@ final class MCPObjectWriteSupport
 {
     /**
      * The wiki-local full names of the classes whose objects ARE access rights, group membership, user
-     * accounts or wiki configuration - each an indirect route to the privileges the tool must not grant:
-     * page-level rights objects ({@code XWiki.XWikiRights} - a page's local rights live as objects on
+     * accounts, credentials or configuration - each an indirect route to the privileges the tool must not
+     * grant: page-level rights objects ({@code XWiki.XWikiRights} - a page's local rights live as objects on
      * that very page, so the sensitive-document denylist alone cannot protect them), wiki-level rights
      * objects ({@code XWiki.XWikiGlobalRights}), group membership objects ({@code XWiki.XWikiGroups} - a
      * membership is an object on the group document, so a write could add an account to a privileged
      * group), user account objects ({@code XWiki.XWikiUsers} - a write could provision an account or
-     * flip its active/email fields), wiki descriptor objects ({@code XWiki.XWikiServerClass}) and the MCP
-     * server's own configuration objects (which would let an agent reconfigure its own endpoint).
+     * flip its active/email fields), wiki descriptor objects ({@code XWiki.XWikiServerClass}), the MCP
+     * server's own configuration objects (which would let an agent reconfigure its own endpoint), the
+     * required rights a page enforces, the preferences, skins and administration sections of a wiki, the
+     * clients, consents and tokens of the OpenID Connect provider and authenticator and of OAuth2, the mail
+     * and AI server configurations (a changed host or URL redirects their traffic), and scheduler jobs, whose
+     * script XWiki's required rights analysis does not see.
      */
-    private static final Set<String> SENSITIVE_CLASSES = Set.of("XWiki.XWikiRights", "XWiki.XWikiGlobalRights",
-        "XWiki.XWikiGroups", "XWiki.XWikiUsers", "XWiki.XWikiServerClass", "AI.MCP.Code.MCPServerConfigClass");
+    private static final Set<String> SENSITIVE_CLASSES = Stream.concat(Stream.of("XWiki.XWikiRights",
+        "XWiki.XWikiGlobalRights", "XWiki.XWikiGroups", "XWiki.XWikiUsers", "XWiki.XWikiServerClass",
+        "AI.MCP.Code.MCPServerConfigClass", "XWiki.RequiredRightClass", "XWiki.XWikiPreferences",
+        "XWiki.ConfigurableClass", "XWiki.XWikiSkins", "XWiki.XWikiSkinFileOverrideClass", "Mail.SendMailConfigClass",
+        "Mail.GeneralMailConfigClass", "AI.Code.AIConfigClass", "XWiki.SchedulerJobClass"),
+        MCPObjectQuerySupport.CREDENTIAL_CLASSES.stream()).collect(Collectors.toUnmodifiableSet());
 
     private static final String QUOTE = "\"";
 
@@ -170,7 +180,7 @@ final class MCPObjectWriteSupport
         if (isSensitiveClass(localClassName)) {
             return MCPToolSupport.errorResult("Refusing to change objects of class " + QUOTE
                 + MCPTextGuards.fragment(localClassName) + QUOTE
-                + ": objects of this class define access rights, group membership, user accounts or wiki "
+                + ": objects of this class define access rights, group membership, user accounts, credentials or "
                 + "configuration. Manage them in the wiki UI.");
         }
         return null;
@@ -180,7 +190,7 @@ final class MCPObjectWriteSupport
      * Decides the sensitive-class denylist ({@link #SENSITIVE_CLASSES}) from the wiki-local serialized
      * class name alone. Shared with {@code write_schema}, which refuses to redefine these classes at the
      * schema level for the same reason the object-writing tools refuse to write their objects: their
-     * definitions govern access rights, group membership, user accounts or wiki configuration.
+     * definitions govern access rights, group membership, user accounts, credentials or configuration.
      *
      * @param localClassName the wiki-local serialized class name
      * @return whether the class is denylisted

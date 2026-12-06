@@ -64,7 +64,9 @@ import io.modelcontextprotocol.spec.McpSchema;
  * <p>Resolution and authorization go through {@link MCPDocumentAccess#resolveAndAuthorize(String,
  * Right, WikiReference)} for {@link Right#VIEW} before anything is loaded, so the per-wiki space
  * filter is applied and the existence of a protected document is never leaked. {@link Right#VIEW} on
- * the document governs all of its history, matching the platform's own history viewer.</p>
+ * the document governs all of its history, matching the platform's own history viewer. The content of earlier
+ * revisions (version and diff modes) is returned only where the MCP configuration of the wiki allows it (see
+ * {@link MCPHistorySupport#loadRevision}).</p>
  *
  * @version $Id$
  * @since 0.10
@@ -300,12 +302,15 @@ public class MCPGetHistoryTool implements MCPTool
                 (offset continues a truncated read; do not copy the line-number prefix).
                 from="X.Y" (with an optional to="X.Y", default the current version) returns
                 a unified diff of the content; hunk line numbers refer to each revision's
-                full source. Versions are always "major.minor" strings, as listed.
+                full source. Versions are always "major.minor" strings, as listed. The
+                content of earlier revisions (version, from, to) is available only where the
+                wiki's MCP configuration allows it; the revision list always is.
 
                 Conflict recovery: when a write tool reports "Version conflict", call
-                get_history with from=<your stale base_version> to see what changed, merge
-                your change into the current content, then retry with the CURRENT version
-                as base_version.
+                get_history with from=<your stale base_version> to see what changed (or,
+                where earlier revisions are not available, re-read the current content with
+                get_document), merge your change into the current content, then retry with
+                the CURRENT version as base_version.
 
                 Revert: read the old content with version="X.Y", then write it back with
                 write_document using the CURRENT version (not X.Y) as base_version. There

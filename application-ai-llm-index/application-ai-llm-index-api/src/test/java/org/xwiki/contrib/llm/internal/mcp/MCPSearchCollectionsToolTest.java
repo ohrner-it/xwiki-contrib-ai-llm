@@ -23,18 +23,22 @@ import java.util.Collections;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
+import java.util.Optional;
 
 import javax.inject.Named;
 
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.RegisterExtension;
+import org.xwiki.bridge.DocumentAccessBridge;
 import org.xwiki.contrib.llm.Collection;
 import org.xwiki.contrib.llm.CollectionManager;
 import org.xwiki.contrib.llm.IndexException;
 import org.xwiki.contrib.llm.internal.InternalDocumentStore;
 import org.xwiki.contrib.llm.internal.xwikistore.XWikiDocumentStore;
 import org.xwiki.contrib.llm.internal.xwikistore.XWikiDocumentStoreHelper;
+import org.xwiki.contrib.llm.mcp.MCPDelegation;
 import org.xwiki.contrib.llm.openai.Context;
+import org.xwiki.model.reference.DocumentReference;
 import org.xwiki.model.reference.SpaceReferenceResolver;
 import org.xwiki.query.QueryFilter;
 import org.xwiki.query.QueryManager;
@@ -71,7 +75,7 @@ import static org.mockito.Mockito.when;
  */
 @ComponentTest
 @ReferenceComponentList
-@ComponentList(XWikiDocumentStoreHelper.class)
+@ComponentList({ XWikiDocumentStoreHelper.class, MCPDelegatedCollections.class })
 class MCPSearchCollectionsToolTest
 {
     @RegisterExtension
@@ -79,6 +83,14 @@ class MCPSearchCollectionsToolTest
 
     @InjectMockComponents
     private MCPSearchCollectionsTool tool;
+
+    // Not a delegated request unless a test says otherwise.
+    // Needed by the real MCPDelegatedCollections.
+    @MockComponent
+    private DocumentAccessBridge documentAccessBridge;
+
+    @MockComponent
+    private MCPDelegation delegation;
 
     @MockComponent
     private CollectionManager collectionManager;
@@ -103,11 +115,12 @@ class MCPSearchCollectionsToolTest
     @MockComponent
     private XWikiContext context;
 
-    private void mockCollectionWithStore(String id, String storeHint) throws IndexException
+    private Collection mockCollectionWithStore(String id, String storeHint) throws IndexException
     {
         Collection collection = mock(Collection.class);
         when(collection.getDocumentStoreHint()).thenReturn(storeHint);
         when(this.collectionManager.getCollection(id)).thenReturn(collection);
+        return collection;
     }
 
     @Test
@@ -150,6 +163,28 @@ class MCPSearchCollectionsToolTest
         this.tool.execute(request);
 
         verify(this.collectionManager).hybridSearch("my query", List.of("collA", "collB"), 3, 5, null);
+    }
+
+    @Test
+    void executeSearchesOnlyTheCollectionsTheDelegatedRequestMayReach() throws IndexException
+    {
+        DocumentReference principal = new DocumentReference("xwiki", "XWiki", "Alice");
+        when(this.delegation.isDelegatedRequest()).thenReturn(true);
+        when(this.delegation.getPrincipalUser()).thenReturn(Optional.of(principal));
+        when(this.securityConfiguration.getQueryItemsLimit()).thenReturn(1000);
+        Collection allowed = mockCollectionWithStore("allowed", XWikiDocumentStore.NAME);
+        mockCollectionWithStore("refused", XWikiDocumentStore.NAME);
+        when(this.collectionManager.hasAccess(allowed, principal)).thenReturn(true);
+        when(this.collectionManager.hybridSearch(any(), any(), anyInt(), anyInt(), any()))
+            .thenReturn(Collections.emptyList());
+
+        McpSchema.CallToolRequest request = new McpSchema.CallToolRequest("search_collections",
+            Map.of("query", "my query", "collections", List.of("allowed", "refused")));
+
+        this.tool.execute(request);
+
+        // The principal may not query "refused", so it never reaches the search.
+        verify(this.collectionManager).hybridSearch("my query", List.of("allowed"), 10, 10, null);
     }
 
     @Test
