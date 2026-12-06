@@ -19,14 +19,26 @@
  */
 package org.xwiki.contrib.llm.mcp.internal.delegation.wrapper;
 
+import java.io.File;
+import java.io.IOException;
+import java.net.URL;
+import java.net.URLClassLoader;
+import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
+import java.util.Enumeration;
 import java.util.List;
+import java.util.Optional;
 
 import javax.inject.Provider;
+import javax.inject.Singleton;
 
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.RegisterExtension;
+import org.xwiki.component.annotation.Component;
 import org.xwiki.component.descriptor.ComponentDescriptor;
+import org.xwiki.component.manager.ComponentManager;
+import org.xwiki.component.util.ReflectionUtils;
 import org.xwiki.contrib.llm.mcp.internal.delegation.DelegationAccessPolicy;
 import org.xwiki.contrib.llm.mcp.internal.delegation.DelegationAccessPolicy.Decision;
 import org.xwiki.contrib.llm.mcp.internal.delegation.DelegationAccessPolicy.Verdict;
@@ -41,6 +53,7 @@ import org.xwiki.security.authorization.DefaultAuthorizationManager;
 import org.xwiki.security.authorization.Right;
 import org.xwiki.test.LogLevel;
 import org.xwiki.test.junit5.LogCaptureExtension;
+import org.xwiki.test.junit5.XWikiTempDir;
 import org.xwiki.test.junit5.mockito.ComponentTest;
 import org.xwiki.test.junit5.mockito.InjectComponentManager;
 import org.xwiki.test.junit5.mockito.InjectMockComponents;
@@ -54,6 +67,9 @@ import static org.junit.jupiter.api.Assertions.assertInstanceOf;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
+import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.Mockito.doThrow;
+import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
@@ -83,6 +99,9 @@ class DelegationAuthorizationManagerTest
     @InjectComponentManager
     private MockitoComponentManager componentManager;
 
+    @XWikiTempDir
+    private File tempDir;
+
     @MockComponent
     private Provider<DelegationAccessPolicy> policyProvider;
 
@@ -96,6 +115,24 @@ class DelegationAuthorizationManagerTest
     void setUp()
     {
         when(this.policyProvider.get()).thenReturn(this.policy);
+    }
+
+    /**
+     * @return a class loader whose only component list has the given lines, and which loads classes like the test
+     */
+    private URLClassLoader withComponentList(List<String> lines) throws IOException
+    {
+        File list = new File(this.tempDir, "META-INF/components.txt");
+        Files.createDirectories(list.getParentFile().toPath());
+        Files.write(list.toPath(), lines, StandardCharsets.UTF_8);
+        return new URLClassLoader(new URL[] { this.tempDir.toURI().toURL() }, getClass().getClassLoader())
+        {
+            @Override
+            public Enumeration<URL> getResources(String name) throws IOException
+            {
+                return findResources(name);
+            }
+        };
     }
 
     private void decide(Right right, DocumentReference user, Verdict verdict, DelegationPrincipal principal)
@@ -221,10 +258,28 @@ class DelegationAuthorizationManagerTest
         assertNotNull(descriptor, "No authorization manager is registered after unregistering the delegating one");
         // The only authorization manager the libraries of this test declare.
         assertEquals(DefaultAuthorizationManager.class, descriptor.getImplementation());
-        assertEquals("The authorization manager of delegated access was unregistered without a restart: the "
-            + "authorization manager of XWiki [org.xwiki.security.authorization.DefaultAuthorizationManager] takes its "
-            + "place until another one is registered. Restart XWiki to complete the change of extensions.",
-            this.logCapture.getMessage(0));
+        assertEquals("The authorization manager of delegated access was unregistered without a restart (the JAR "
+            + "extensions of the farm changed): the authorization manager of XWiki "
+            + "[org.xwiki.security.authorization.DefaultAuthorizationManager] takes its place. Restart XWiki to complete "
+            + "the change.", this.logCapture.getMessage(0));
+    }
+
+    @Test
+    void anErrorWhileRegisteringTheAuthorizationManagerOfXWikiIsLoggedAndNotThrown() throws Exception
+    {
+        // As when a class cannot be loaded any more: XWiki would let an Error abort loading the extension again.
+        ComponentManager unregistered = mock(ComponentManager.class);
+        doThrow(new NoClassDefFoundError("closed class loader")).when(unregistered).registerComponent(any());
+        ReflectionUtils.setFieldValue(this.authorization, "componentManager", unregistered);
+        try {
+            assertDoesNotThrow(() -> this.authorization.dispose());
+            assertEquals("The authorization manager of delegated access was unregistered without a restart, and the "
+                + "authorization manager of XWiki could not take its place: restart XWiki now.",
+                this.logCapture.getMessage(0));
+        } finally {
+            // The test component manager disposes the instance once more after the test.
+            ReflectionUtils.setFieldValue(this.authorization, "componentManager", this.componentManager);
+        }
     }
 
     @Test
@@ -236,5 +291,65 @@ class DelegationAuthorizationManagerTest
         assertEquals(DelegationAuthorizationManager.class,
             this.componentManager.getComponentDescriptor(AuthorizationManager.class, "default").getImplementation());
         assertEquals(0, this.logCapture.size());
+    }
+
+    @Test
+    void findsTheAuthorizationManagerWithTheHighestPriorityOtherThanTheDelegatingOne() throws IOException
+    {
+        try (URLClassLoader classLoader = withComponentList(List.of(
+            "0:" + DelegationAuthorizationManager.class.getName(),
+            "700:" + LowPriorityAuthorizationManager.class.getName(),
+            "600:" + HighPriorityAuthorizationManager.class.getName(),
+            // Neither a class that cannot be loaded nor a component of another role stops the search.
+            "org.xwiki.does.not.Exist",
+            "org.xwiki.security.authorization.internal.DefaultAuthorizationManagerConfiguration")))
+        {
+            ComponentDescriptor<?> descriptor =
+                DelegationAuthorizationManager.findXWikiAuthorizationManager(classLoader).orElseThrow();
+
+            assertEquals(HighPriorityAuthorizationManager.class, descriptor.getImplementation());
+            assertEquals(600, descriptor.getRoleHintPriority());
+        }
+    }
+
+    @Test
+    void ofEqualPrioritiesTheFirstDeclaredAuthorizationManagerIsFound() throws IOException
+    {
+        try (URLClassLoader classLoader = withComponentList(List.of(
+            "600:" + LowPriorityAuthorizationManager.class.getName(),
+            "600:" + HighPriorityAuthorizationManager.class.getName())))
+        {
+            assertEquals(LowPriorityAuthorizationManager.class, DelegationAuthorizationManager
+                .findXWikiAuthorizationManager(classLoader).orElseThrow().getImplementation());
+        }
+    }
+
+    @Test
+    void findsNothingWhenOnlyTheDelegatingOneIsDeclared() throws IOException
+    {
+        try (URLClassLoader classLoader = withComponentList(List.of(DelegationAuthorizationManager.class.getName()))) {
+            Optional<ComponentDescriptor<?>> descriptor =
+                DelegationAuthorizationManager.findXWikiAuthorizationManager(classLoader);
+
+            assertTrue(descriptor.isEmpty(), "Found " + descriptor);
+        }
+    }
+
+    /**
+     * An authorization manager declared with a low priority.
+     */
+    @Component
+    @Singleton
+    public static class LowPriorityAuthorizationManager extends DefaultAuthorizationManager
+    {
+    }
+
+    /**
+     * An authorization manager declared with a high priority.
+     */
+    @Component
+    @Singleton
+    public static class HighPriorityAuthorizationManager extends DefaultAuthorizationManager
+    {
     }
 }

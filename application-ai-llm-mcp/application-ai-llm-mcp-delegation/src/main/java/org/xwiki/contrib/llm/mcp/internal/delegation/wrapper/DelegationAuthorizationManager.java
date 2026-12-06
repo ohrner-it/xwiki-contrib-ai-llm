@@ -20,6 +20,7 @@
 package org.xwiki.contrib.llm.mcp.internal.delegation.wrapper;
 
 import java.io.IOException;
+import java.util.List;
 import java.util.Optional;
 import java.util.Set;
 
@@ -29,6 +30,8 @@ import javax.inject.Singleton;
 
 import org.slf4j.Logger;
 import org.xwiki.component.annotation.Component;
+import org.xwiki.component.annotation.ComponentAnnotationLoader;
+import org.xwiki.component.annotation.ComponentDeclaration;
 import org.xwiki.component.descriptor.ComponentDescriptor;
 import org.xwiki.component.manager.ComponentManager;
 import org.xwiki.component.manager.ComponentRepositoryException;
@@ -65,7 +68,11 @@ import org.xwiki.security.authorization.UnableToRegisterRightException;
  * not keep. When this class is unregistered without a restart (the extension is uninstalled, or the JAR extensions of
  * the farm are reloaded because one of them changed), it registers XWiki's authorization manager again, so that the
  * components loaded until the next restart find one. That needs an instance to dispose, which
- * {@link DelegationAuthorizationManagerActivator} creates as soon as the extension is loaded.</p>
+ * {@link DelegationAuthorizationManagerActivator} creates as soon as the extension is loaded. The class loader of the
+ * extension may already be closed when the instance is disposed (on XWiki 17.4, the instance is replaced only when the
+ * extension is loaded again), so disposing it must load no class of the extension other than this one, which is loaded
+ * already: no other class, nested class, lambda or enum switch (this class already has a switch-map class for its
+ * rights checks).</p>
  *
  * @version $Id$
  * @since 1.0.2
@@ -75,6 +82,8 @@ import org.xwiki.security.authorization.UnableToRegisterRightException;
 public class DelegationAuthorizationManager extends DefaultAuthorizationManager
     implements DelegationAuthorization, Disposable
 {
+    private static final String DEFAULT_HINT = "default";
+
     private static final String UNREGISTERED =
         "The authorization manager of delegated access was unregistered without a restart";
 
@@ -175,6 +184,7 @@ public class DelegationAuthorizationManager extends DefaultAuthorizationManager
         return super.isSuperAdmin(user);
     }
 
+    // Loads no class of the extension: see the class comment.
     @Override
     public void dispose()
     {
@@ -184,20 +194,79 @@ public class DelegationAuthorizationManager extends DefaultAuthorizationManager
         }
         // Unregistered, or replaced by a new registration, which then replaces XWiki's authorization manager in turn.
         try {
-            Optional<ComponentDescriptor<?>> descriptor = XWikiAuthorizationManagerDescriptor
-                .find(AuthorizationManager.class.getClassLoader(), DelegationAuthorizationManager.class);
+            Optional<ComponentDescriptor<?>> descriptor =
+                findXWikiAuthorizationManager(AuthorizationManager.class.getClassLoader());
             if (descriptor.isPresent()) {
                 this.componentManager.registerComponent(descriptor.get());
-                this.restoreLogger.warn(UNREGISTERED + ": the authorization manager of XWiki [{}] takes its place "
-                    + "until another one is registered. Restart XWiki to complete the change of extensions.",
+                this.restoreLogger.warn(UNREGISTERED + " (the JAR extensions of the farm changed): the authorization "
+                    + "manager of XWiki [{}] takes its place. Restart XWiki to complete the change.",
                     descriptor.get().getImplementation().getName());
             } else {
                 this.restoreLogger.error(UNREGISTERED
                     + ", and no authorization manager of XWiki was found to take its place: restart XWiki now.");
             }
-        } catch (IOException | ComponentRepositoryException e) {
+        } catch (IOException | ComponentRepositoryException | RuntimeException | LinkageError e) {
+            // Not propagated: XWiki catches only an Exception from dispose(), so an Error would abort loading the
+            // extension again, of which this unregistration may be part. A RuntimeException is caught too, for the
+            // advice to restart.
             this.restoreLogger.error(UNREGISTERED
                 + ", and the authorization manager of XWiki could not take its place: restart XWiki now.", e);
         }
+    }
+
+    /**
+     * Finds the authorization manager XWiki registers itself, the way XWiki chooses it at startup: among the
+     * components a class loader declares ({@code META-INF/components.txt}), the authorization manager with the default
+     * hint and the highest priority, other than this class.
+     *
+     * @param classLoader the class loader whose component declarations to search
+     * @return the descriptor of the authorization manager, empty when the class loader declares none
+     * @throws IOException when the component declarations cannot be read
+     */
+    static Optional<ComponentDescriptor<?>> findXWikiAuthorizationManager(ClassLoader classLoader) throws IOException
+    {
+        ComponentAnnotationLoader loader = new ComponentAnnotationLoader();
+        ComponentDescriptor<?> found = null;
+        for (ComponentDeclaration declaration : loader.getDeclaredComponents(classLoader,
+            ComponentAnnotationLoader.COMPONENT_LIST))
+        {
+            Class<?> implementation = loadOrNull(classLoader, declaration.getImplementationClassName());
+            if (implementation != null && implementation != DelegationAuthorizationManager.class
+                && AuthorizationManager.class.isAssignableFrom(implementation))
+            {
+                found = best(found, loader.getComponentsDescriptors(implementation, declaration.getPriority()));
+            }
+        }
+        return Optional.ofNullable(found);
+    }
+
+    /**
+     * @return the class, or {@code null} when it cannot be loaded: such a component is not registered either
+     */
+    private static Class<?> loadOrNull(ClassLoader classLoader, String className)
+    {
+        try {
+            return classLoader.loadClass(className);
+        } catch (ClassNotFoundException | LinkageError e) {
+            return null;
+        }
+    }
+
+    /**
+     * @return the authorization manager with the default hint and the highest priority (the lowest value) among the
+     *     current one and the given descriptors; of equal priorities, the first one found, as XWiki keeps it
+     */
+    private static ComponentDescriptor<?> best(ComponentDescriptor<?> current, List<ComponentDescriptor<?>> candidates)
+    {
+        ComponentDescriptor<?> best = current;
+        for (ComponentDescriptor<?> candidate : candidates) {
+            if (AuthorizationManager.class.equals(candidate.getRoleType())
+                && DEFAULT_HINT.equals(candidate.getRoleHint())
+                && (best == null || candidate.getRoleHintPriority() < best.getRoleHintPriority()))
+            {
+                best = candidate;
+            }
+        }
+        return best;
     }
 }
