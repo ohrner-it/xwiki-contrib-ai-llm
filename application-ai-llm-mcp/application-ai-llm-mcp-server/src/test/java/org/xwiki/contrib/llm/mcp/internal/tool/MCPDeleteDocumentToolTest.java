@@ -31,6 +31,7 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.RegisterExtension;
 import org.xwiki.contrib.llm.mcp.MCPAccessDeniedException;
 import org.xwiki.contrib.llm.mcp.MCPTool;
+import org.xwiki.contrib.llm.mcp.internal.access.MCPCountDisclosure;
 import org.xwiki.model.reference.DocumentReference;
 import org.xwiki.model.reference.EntityReferenceSerializer;
 import org.xwiki.query.Query;
@@ -125,6 +126,9 @@ class MCPDeleteDocumentToolTest extends AbstractMCPWriteToolTest
 
     @InjectMockComponents
     private MCPDeleteDocumentTool tool;
+
+    @MockComponent
+    private MCPCountDisclosure countDisclosure;
 
     @MockComponent
     @Named("local")
@@ -385,6 +389,25 @@ class MCPDeleteDocumentToolTest extends AbstractMCPWriteToolTest
         assertTrue(text.contains("no recycle bin"), text);
         assertTrue(text.contains("permanent"), text);
         assertFalse(loadDocument(oldcore, TERMINAL_REFERENCE).isNew());
+        verifyNothingDeleted(oldcore);
+    }
+
+    @Test
+    void aCallerFromWhomCountsAreWithheldIsRefusedWithoutTheChildCount(MockitoOldcore oldcore) throws Exception
+    {
+        when(this.documentAccess.resolveAndAuthorize(anyString(), eq(Right.DELETE)))
+            .thenReturn(WEBHOME_REFERENCE);
+        storeDocument(oldcore, WEBHOME_REFERENCE, "home");
+        String currentVersion = loadDocument(oldcore, WEBHOME_REFERENCE).getVersion();
+        mockChildrenQuery(List.of("Sandbox.A", "Sandbox.B"));
+        mockCountQuery(5L);
+        when(this.countDisclosure.isWithheld()).thenReturn(true);
+
+        String text = textOf(call(Map.of(REFERENCE_KEY, WEBHOME_REF, BASE_VERSION_KEY, currentVersion)));
+
+        assertTrue(text.endsWith(": it is the home page of a space with child pages. Deleting it would orphan them. "
+            + "Delete or move the children first - there is no recursive delete."), text);
+        assertFalse(loadDocument(oldcore, WEBHOME_REFERENCE).isNew());
         verifyNothingDeleted(oldcore);
     }
 
