@@ -29,6 +29,7 @@ import javax.inject.Singleton;
 import org.xwiki.component.annotation.Component;
 import org.xwiki.component.event.ComponentDescriptorAddedEvent;
 import org.xwiki.component.event.ComponentDescriptorRemovedEvent;
+import org.xwiki.component.manager.ComponentManager;
 import org.xwiki.observation.AbstractEventListener;
 import org.xwiki.observation.event.Event;
 
@@ -53,6 +54,9 @@ public class DelegationSelfTestInvalidator extends AbstractEventListener
     @Inject
     private Provider<DelegationSelfTest> selfTest;
 
+    @Inject
+    private ComponentManager componentManager;
+
     /**
      * Default constructor.
      */
@@ -64,6 +68,10 @@ public class DelegationSelfTestInvalidator extends AbstractEventListener
     @Override
     public void onEvent(Event event, Object source, Object data)
     {
-        this.selfTest.get().invalidate();
+        // While the JAR extensions of the farm are unloaded, the self-test may be gone before this listener. They are
+        // unloaded in a single thread, so the self-test cannot go between the check and the lookup.
+        if (this.componentManager.hasComponent(DelegationSelfTest.class)) {
+            this.selfTest.get().invalidate();
+        }
     }
 }

@@ -26,6 +26,7 @@ import javax.inject.Provider;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.RegisterExtension;
+import org.xwiki.component.descriptor.ComponentDescriptor;
 import org.xwiki.contrib.llm.mcp.internal.delegation.DelegationAccessPolicy;
 import org.xwiki.contrib.llm.mcp.internal.delegation.DelegationAccessPolicy.Decision;
 import org.xwiki.contrib.llm.mcp.internal.delegation.DelegationAccessPolicy.Verdict;
@@ -36,17 +37,21 @@ import org.xwiki.model.reference.DocumentReference;
 import org.xwiki.rendering.async.AsyncContext;
 import org.xwiki.security.authorization.AccessDeniedException;
 import org.xwiki.security.authorization.AuthorizationManager;
+import org.xwiki.security.authorization.DefaultAuthorizationManager;
 import org.xwiki.security.authorization.Right;
 import org.xwiki.test.LogLevel;
 import org.xwiki.test.junit5.LogCaptureExtension;
 import org.xwiki.test.junit5.mockito.ComponentTest;
+import org.xwiki.test.junit5.mockito.InjectComponentManager;
 import org.xwiki.test.junit5.mockito.InjectMockComponents;
 import org.xwiki.test.junit5.mockito.MockComponent;
+import org.xwiki.test.mockito.MockitoComponentManager;
 
 import static org.junit.jupiter.api.Assertions.assertDoesNotThrow;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertInstanceOf;
+import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.Mockito.times;
@@ -74,6 +79,9 @@ class DelegationAuthorizationManagerTest
 
     @InjectMockComponents
     private DelegationAuthorizationManager authorization;
+
+    @InjectComponentManager
+    private MockitoComponentManager componentManager;
 
     @MockComponent
     private Provider<DelegationAccessPolicy> policyProvider;
@@ -200,5 +208,33 @@ class DelegationAuthorizationManagerTest
         assertEquals(List.of(), DelegationSelfTest.findMethodsNotOverridden(AuthorizationManager.class, DelegationAuthorizationManager.class));
         assertTrue(this.authorization.isSuperAdmin(SUPERADMIN));
         assertFalse(this.authorization.isSuperAdmin(ALICE));
+    }
+
+    @Test
+    void unregisteringItRegistersTheAuthorizationManagerOfXWikiAgain()
+    {
+        // As when its extension is unloaded without a restart: the descriptor it replaced is gone.
+        this.componentManager.unregisterComponent(AuthorizationManager.class, "default");
+
+        ComponentDescriptor<AuthorizationManager> descriptor =
+            this.componentManager.getComponentDescriptor(AuthorizationManager.class, "default");
+        assertNotNull(descriptor, "No authorization manager is registered after unregistering the delegating one");
+        // The only authorization manager the libraries of this test declare.
+        assertEquals(DefaultAuthorizationManager.class, descriptor.getImplementation());
+        assertEquals("The authorization manager of delegated access was unregistered without a restart: the "
+            + "authorization manager of XWiki [org.xwiki.security.authorization.DefaultAuthorizationManager] takes its "
+            + "place until another one is registered. Restart XWiki to complete the change of extensions.",
+            this.logCapture.getMessage(0));
+    }
+
+    @Test
+    void disposingItWhileItIsStillRegisteredChangesNoRegistration()
+    {
+        // As when XWiki shuts down or the instance is released: the descriptor stays until then.
+        this.authorization.dispose();
+
+        assertEquals(DelegationAuthorizationManager.class,
+            this.componentManager.getComponentDescriptor(AuthorizationManager.class, "default").getImplementation());
+        assertEquals(0, this.logCapture.size());
     }
 }
