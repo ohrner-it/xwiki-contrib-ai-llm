@@ -39,6 +39,7 @@ import org.xwiki.contrib.llm.mcp.MCPAccessDeniedException;
 import org.xwiki.contrib.llm.mcp.MCPDocumentAccess;
 import org.xwiki.contrib.llm.mcp.MCPTool;
 import org.xwiki.contrib.llm.mcp.MCPWikiReach;
+import org.xwiki.contrib.llm.mcp.internal.delegation.DelegationContext;
 import org.xwiki.contrib.llm.mcp.internal.server.MCPServerConfiguration;
 import org.xwiki.model.reference.DocumentReference;
 import org.xwiki.model.reference.EntityReferenceSerializer;
@@ -70,6 +71,7 @@ import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotEquals;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.anyBoolean;
 import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.ArgumentMatchers.isNull;
@@ -116,6 +118,9 @@ class MCPGetDocumentToolTest extends AbstractMCPToolTest
 
     @InjectMockComponents
     private MCPGetDocumentTool tool;
+
+    @MockComponent
+    private DelegationContext delegationContext;
 
     @MockComponent
     private MCPDocumentAccess documentAccess;
@@ -220,7 +225,7 @@ class MCPGetDocumentToolTest extends AbstractMCPToolTest
         when(xcontext.getWiki()).thenReturn(xwiki);
         when(xwiki.getDocument(this.documentReference, xcontext)).thenReturn(xdoc);
         when(xdoc.getRenderedTitle(Syntax.PLAIN_1_0, xcontext)).thenReturn("Executed Title");
-        when(xdoc.displayDocument(Syntax.PLAIN_1_0, xcontext)).thenReturn("Rendered heading\n\nExpanded body.");
+        when(xdoc.displayDocument(Syntax.PLAIN_1_0, false, xcontext)).thenReturn("Rendered heading\n\nExpanded body.");
 
         McpSchema.CallToolResult result = call(Map.of(REFERENCE_KEY, REF, "rendered", true));
 
@@ -235,8 +240,28 @@ class MCPGetDocumentToolTest extends AbstractMCPToolTest
         assertFalse(text.contains("opaque source"), "Rendered mode must not return the raw source");
         // Determinism pin: the body is rendered via displayDocument (this document instance's own
         // content), never via getRenderedContent (which can swap in a request-language translation).
-        verify(xdoc).displayDocument(any(Syntax.class), any(XWikiContext.class));
+        verify(xdoc).displayDocument(any(Syntax.class), anyBoolean(), any(XWikiContext.class));
         verify(xdoc, never()).getRenderedContent(any(Syntax.class), any(XWikiContext.class));
+    }
+
+    @Test
+    void contentIsRenderedInRestrictedModeWhenTheDelegationSaysSo() throws Exception
+    {
+        stubDoc("{{velocity}}opaque source{{/velocity}}", MARKDOWN_SYNTAX);
+        XWikiContext xcontext = mock(XWikiContext.class);
+        XWiki xwiki = mock(XWiki.class);
+        XWikiDocument xdoc = mock(XWikiDocument.class);
+        when(this.contextProvider.get()).thenReturn(xcontext);
+        when(xcontext.getWiki()).thenReturn(xwiki);
+        when(xwiki.getDocument(this.documentReference, xcontext)).thenReturn(xdoc);
+        when(xdoc.displayDocument(Syntax.PLAIN_1_0, true, xcontext)).thenReturn("Restricted view.");
+        when(xdoc.displayDocument(Syntax.PLAIN_1_0, false, xcontext)).thenReturn("Scripted view.");
+
+        when(this.delegationContext.isRenderingRestricted()).thenReturn(true);
+        assertTrue(textOf(call(Map.of(REFERENCE_KEY, REF, "rendered", true))).contains("Restricted view."));
+
+        when(this.delegationContext.isRenderingRestricted()).thenReturn(false);
+        assertTrue(textOf(call(Map.of(REFERENCE_KEY, REF, "rendered", true))).contains("Scripted view."));
     }
 
     @Test
@@ -258,7 +283,7 @@ class MCPGetDocumentToolTest extends AbstractMCPToolTest
         // The gate consulted the source context wiki, not the target ref's wiki.
         verify(this.mcpConfig).isRenderedContentAllowed("xwiki");
         // The refusal happens before any rendering: the executed view must never be produced.
-        verify(xdoc, never()).displayDocument(any(Syntax.class), any(XWikiContext.class));
+        verify(xdoc, never()).displayDocument(any(Syntax.class), anyBoolean(), any(XWikiContext.class));
     }
 
     @Test
@@ -275,7 +300,7 @@ class MCPGetDocumentToolTest extends AbstractMCPToolTest
         when(xcontext.getWikiId()).thenReturn("xwiki");
         when(xwiki.getDocument(this.documentReference, xcontext)).thenReturn(xdoc);
         when(xdoc.getRenderedTitle(Syntax.PLAIN_1_0, xcontext)).thenReturn("T");
-        when(xdoc.displayDocument(Syntax.PLAIN_1_0, xcontext)).thenReturn("body");
+        when(xdoc.displayDocument(Syntax.PLAIN_1_0, false, xcontext)).thenReturn("body");
 
         McpSchema.CallToolResult result = call(Map.of(REFERENCE_KEY, REF, "rendered", true));
 
@@ -284,7 +309,7 @@ class MCPGetDocumentToolTest extends AbstractMCPToolTest
         // to the original wiki afterwards.
         InOrder ordered = inOrder(xcontext, xdoc);
         ordered.verify(xcontext).setWikiId("targetwiki");
-        ordered.verify(xdoc).displayDocument(Syntax.PLAIN_1_0, xcontext);
+        ordered.verify(xdoc).displayDocument(Syntax.PLAIN_1_0, false, xcontext);
         ordered.verify(xcontext).setWikiId("xwiki");
     }
 
@@ -299,7 +324,7 @@ class MCPGetDocumentToolTest extends AbstractMCPToolTest
         when(xcontext.getWiki()).thenReturn(xwiki);
         when(xwiki.getDocument(this.documentReference, xcontext)).thenReturn(xdoc);
         when(xdoc.getRenderedTitle(Syntax.PLAIN_1_0, xcontext)).thenReturn("T");
-        when(xdoc.displayDocument(Syntax.PLAIN_1_0, xcontext)).thenReturn(
+        when(xdoc.displayDocument(Syntax.PLAIN_1_0, false, xcontext)).thenReturn(
             "Failed to execute the [velocity] macro. Click for details.\n\n"
                 + "org.xwiki.rendering.macro.MacroExecutionException: Script rights required\n"
                 + "\tat org.xwiki.rendering.A(A.java:11)\n"
@@ -335,7 +360,7 @@ class MCPGetDocumentToolTest extends AbstractMCPToolTest
         when(xdoc.getRenderedTitle(Syntax.PLAIN_1_0, xcontext)).thenReturn("T");
         // Two anchored "at ...(...)" lines: a frame run below the collapse threshold of 3, so it must
         // survive verbatim rather than be replaced by a marker.
-        when(xdoc.displayDocument(Syntax.PLAIN_1_0, xcontext)).thenReturn(
+        when(xdoc.displayDocument(Syntax.PLAIN_1_0, false, xcontext)).thenReturn(
             "Recipe step one.\nat the bar(now)\nat foo.bar.baz(x)\nRecipe step two.");
 
         McpSchema.CallToolResult result = call(Map.of(REFERENCE_KEY, REF, "rendered", true));
@@ -379,7 +404,7 @@ class MCPGetDocumentToolTest extends AbstractMCPToolTest
         when(xcontext.getWiki()).thenReturn(xwiki);
         when(xwiki.getDocument(this.documentReference, xcontext)).thenReturn(xdoc);
         when(xdoc.getRenderedTitle(Syntax.PLAIN_1_0, xcontext)).thenReturn("Executed Title");
-        when(xdoc.displayDocument(Syntax.HTML_5_0, xcontext)).thenReturn(
+        when(xdoc.displayDocument(Syntax.HTML_5_0, false, xcontext)).thenReturn(
             "<div class=\"box warningmessage\" style=\"margin:1em\">Watch out</div>"
                 + "<table><tr><td colspan=\"2\">cell</td></tr></table><script>alert(1)</script>");
 
@@ -395,7 +420,7 @@ class MCPGetDocumentToolTest extends AbstractMCPToolTest
         assertTrue(text.contains("colspan=\"2\""), text);
         assertFalse(text.contains("style="), "Presentation attributes must be stripped: " + text);
         assertFalse(text.contains("alert(1)"), "Script payload must be removed: " + text);
-        verify(xdoc, never()).displayDocument(Syntax.PLAIN_1_0, xcontext);
+        verify(xdoc, never()).displayDocument(Syntax.PLAIN_1_0, false, xcontext);
     }
 
     @Test
@@ -409,7 +434,7 @@ class MCPGetDocumentToolTest extends AbstractMCPToolTest
         when(xcontext.getWiki()).thenReturn(xwiki);
         when(xwiki.getDocument(this.documentReference, xcontext)).thenReturn(xdoc);
         when(xdoc.getRenderedTitle(Syntax.PLAIN_1_0, xcontext)).thenReturn("Executed Title");
-        when(xdoc.displayDocument(Syntax.HTML_5_0, xcontext)).thenReturn("<p>body</p>");
+        when(xdoc.displayDocument(Syntax.HTML_5_0, false, xcontext)).thenReturn("<p>body</p>");
 
         McpSchema.CallToolResult result =
             call(Map.of(REFERENCE_KEY, REF, "rendered", true, "format", "HTML"));
@@ -429,7 +454,7 @@ class MCPGetDocumentToolTest extends AbstractMCPToolTest
         when(xcontext.getWiki()).thenReturn(xwiki);
         when(xwiki.getDocument(this.documentReference, xcontext)).thenReturn(xdoc);
         when(xdoc.getRenderedTitle(Syntax.PLAIN_1_0, xcontext)).thenReturn("Executed Title");
-        when(xdoc.displayDocument(Syntax.PLAIN_1_0, xcontext)).thenReturn("Expanded body.");
+        when(xdoc.displayDocument(Syntax.PLAIN_1_0, false, xcontext)).thenReturn("Expanded body.");
 
         McpSchema.CallToolResult defaultResult = call(Map.of(REFERENCE_KEY, REF, "rendered", true));
         McpSchema.CallToolResult plainResult =
@@ -437,7 +462,7 @@ class MCPGetDocumentToolTest extends AbstractMCPToolTest
 
         assertNotEquals(Boolean.TRUE, plainResult.isError());
         assertEquals(textOf(defaultResult), textOf(plainResult));
-        verify(xdoc, never()).displayDocument(Syntax.HTML_5_0, xcontext);
+        verify(xdoc, never()).displayDocument(Syntax.HTML_5_0, false, xcontext);
     }
 
     @Test
@@ -1150,7 +1175,7 @@ class MCPGetDocumentToolTest extends AbstractMCPToolTest
         when(xcontext.getWiki()).thenReturn(xwiki);
         when(xwiki.getDocument(this.documentReference, xcontext)).thenReturn(xdoc);
         when(xdoc.getRenderedTitle(Syntax.PLAIN_1_0, xcontext)).thenReturn("Executed Title");
-        when(xdoc.displayDocument(Syntax.HTML_5_0, xcontext)).thenReturn(html);
+        when(xdoc.displayDocument(Syntax.HTML_5_0, false, xcontext)).thenReturn(html);
     }
 
     private XWikiDocument stubEmptyBodyDocWithXObjects() throws Exception
@@ -1747,7 +1772,7 @@ class MCPGetDocumentToolTest extends AbstractMCPToolTest
         when(xcontext.getWiki()).thenReturn(xwiki);
         when(xwiki.getDocument(this.documentReference, xcontext)).thenReturn(xdoc);
         when(xdoc.getRenderedTitle(Syntax.PLAIN_1_0, xcontext)).thenReturn("T");
-        when(xdoc.displayDocument(Syntax.PLAIN_1_0, xcontext)).thenReturn("profile view");
+        when(xdoc.displayDocument(Syntax.PLAIN_1_0, false, xcontext)).thenReturn("profile view");
 
         McpSchema.CallToolResult result = call(Map.of(REFERENCE_KEY, REF, "rendered", true));
 
@@ -1785,7 +1810,7 @@ class MCPGetDocumentToolTest extends AbstractMCPToolTest
         when(xcontext.getWiki()).thenReturn(xwiki);
         when(xwiki.getDocument(this.documentReference, xcontext)).thenReturn(doc);
         when(doc.getRenderedTitle(Syntax.PLAIN_1_0, xcontext)).thenReturn("T");
-        when(doc.displayDocument(Syntax.HTML_5_0, xcontext)).thenReturn("");
+        when(doc.displayDocument(Syntax.HTML_5_0, false, xcontext)).thenReturn("");
 
         McpSchema.CallToolResult result = call(Map.of(REFERENCE_KEY, REF, "rendered", true, "format", "html"));
 
@@ -1851,7 +1876,7 @@ class MCPGetDocumentToolTest extends AbstractMCPToolTest
         when(xcontext.getWiki()).thenReturn(xwiki);
         when(xwiki.getDocument(this.documentReference, xcontext)).thenReturn(doc);
         when(doc.getRenderedTitle(Syntax.PLAIN_1_0, xcontext)).thenReturn("T");
-        when(doc.displayDocument(Syntax.HTML_5_0, xcontext)).thenReturn("");
+        when(doc.displayDocument(Syntax.HTML_5_0, false, xcontext)).thenReturn("");
 
         McpSchema.CallToolResult result = call(Map.of(REFERENCE_KEY, REF, "rendered", true, "format", "html"));
 
@@ -2264,7 +2289,7 @@ class MCPGetDocumentToolTest extends AbstractMCPToolTest
         when(xcontext.getWiki()).thenReturn(xwiki);
         when(xwiki.getDocument(frRef, xcontext)).thenReturn(renderXdoc);
         when(renderXdoc.getRenderedTitle(Syntax.PLAIN_1_0, xcontext)).thenReturn("Titre");
-        when(renderXdoc.displayDocument(Syntax.PLAIN_1_0, xcontext)).thenReturn("corps rendu");
+        when(renderXdoc.displayDocument(Syntax.PLAIN_1_0, false, xcontext)).thenReturn("corps rendu");
 
         McpSchema.CallToolResult result = call(Map.of(REFERENCE_KEY, REF, "rendered", true, "locale", "fr"));
 
@@ -2274,7 +2299,7 @@ class MCPGetDocumentToolTest extends AbstractMCPToolTest
         // reference, and the executed view is rendered from that instance.
         verify(this.documentAccessBridge).getDocumentInstance(frRef);
         verify(xwiki).getDocument(frRef, xcontext);
-        verify(renderXdoc).displayDocument(Syntax.PLAIN_1_0, xcontext);
+        verify(renderXdoc).displayDocument(Syntax.PLAIN_1_0, false, xcontext);
     }
 
     @Test
@@ -2404,7 +2429,7 @@ class MCPGetDocumentToolTest extends AbstractMCPToolTest
         when(xwiki.getDocument(this.documentReference, xcontext)).thenReturn(xdoc);
         when(xdoc.getRealLocale()).thenReturn(Locale.FRENCH);
         when(xdoc.getRenderedTitle(Syntax.PLAIN_1_0, xcontext)).thenReturn("T");
-        when(xdoc.displayDocument(Syntax.PLAIN_1_0, xcontext)).thenReturn("body");
+        when(xdoc.displayDocument(Syntax.PLAIN_1_0, false, xcontext)).thenReturn("body");
 
         McpSchema.CallToolResult result = call(Map.of(REFERENCE_KEY, REF, "rendered", true));
 
@@ -2413,7 +2438,7 @@ class MCPGetDocumentToolTest extends AbstractMCPToolTest
         // the emitted language= URL), and the caller's locale is restored afterwards.
         InOrder ordered = inOrder(xcontext, xdoc);
         ordered.verify(xcontext).setLocale(Locale.FRENCH);
-        ordered.verify(xdoc).displayDocument(Syntax.PLAIN_1_0, xcontext);
+        ordered.verify(xdoc).displayDocument(Syntax.PLAIN_1_0, false, xcontext);
         ordered.verify(xcontext).setLocale(Locale.GERMAN);
     }
 

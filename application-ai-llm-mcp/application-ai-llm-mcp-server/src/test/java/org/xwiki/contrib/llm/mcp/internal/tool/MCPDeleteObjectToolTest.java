@@ -325,7 +325,7 @@ class MCPDeleteObjectToolTest extends AbstractMCPWriteToolTest
         assertEquals(Boolean.TRUE, result.isError());
         String text = textOf(result);
         assertTrue(text.contains("objects of this class define access rights, group membership, "
-            + "user accounts or wiki configuration"), text);
+            + "user accounts, credentials or configuration"), text);
         assertEquals(versionBefore, currentVersion(oldcore));
     }
 

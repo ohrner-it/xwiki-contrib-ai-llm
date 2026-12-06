@@ -28,6 +28,7 @@ import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
 import java.util.Base64;
 import java.util.List;
+import java.util.Map;
 
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
@@ -38,7 +39,7 @@ import com.fasterxml.jackson.databind.ObjectMapper;
  *
  * @version $Id$
  */
-final class MCPClient
+public final class MCPClient
 {
     private static final ObjectMapper OBJECT_MAPPER = new ObjectMapper();
 
@@ -50,9 +51,19 @@ final class MCPClient
      * @param restURL the base URL of the REST API of the wiki under test, as the test reaches it
      * @param wiki the wiki whose endpoint to call
      */
-    MCPClient(String restURL, String wiki)
+    public MCPClient(String restURL, String wiki)
     {
-        this.endpointURL = restURL + (restURL.endsWith("/") ? "" : "/") + "wikis/" + wiki + "/aiLLM/mcp";
+        this(restURL, wiki, "aiLLM/mcp");
+    }
+
+    /**
+     * @param restURL the base URL of the REST API of the wiki under test, as the test reaches it
+     * @param wiki the wiki whose endpoint to call
+     * @param endpointPath the path of the endpoint below the wiki, e.g. {@code aiLLM/delegated/mcp}
+     */
+    public MCPClient(String restURL, String wiki, String endpointPath)
+    {
+        this.endpointURL = restURL + (restURL.endsWith("/") ? "" : "/") + "wikis/" + wiki + "/" + endpointPath;
     }
 
     /**
@@ -61,12 +72,28 @@ final class MCPClient
      * @param status the HTTP status
      * @param body the body, a JSON-RPC response when the request was served
      */
-    record Answer(int status, String body)
+    public record Answer(int status, String body)
     {
+        /**
+         * @return the text of the first content block of a {@code tools/call} response
+         */
+        public String toolText() throws IOException
+        {
+            return OBJECT_MAPPER.readTree(this.body).path("result").path("content").path(0).path("text").asText();
+        }
+
+        /**
+         * @return whether a {@code tools/call} response is an error result
+         */
+        public boolean isToolError() throws IOException
+        {
+            return OBJECT_MAPPER.readTree(this.body).path("result").path("isError").asBoolean(false);
+        }
+
         /**
          * @return the names of the tools of a {@code tools/list} response
          */
-        List<String> toolNames() throws IOException
+        public List<String> toolNames() throws IOException
         {
             List<String> names = new ArrayList<>();
             for (JsonNode tool : OBJECT_MAPPER.readTree(this.body).path("result").path("tools")) {
@@ -83,12 +110,34 @@ final class MCPClient
      * @param password the password of the user
      * @return the answer of the endpoint
      */
-    Answer listTools(String user, String password) throws IOException, InterruptedException
+    public Answer listTools(String user, String password) throws IOException, InterruptedException
+    {
+        return post(user, password, "{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"tools/list\"}");
+    }
+
+    /**
+     * Calls a tool of the endpoint.
+     *
+     * @param user the user to authenticate as, or {@code null} to call as a guest
+     * @param password the password of the user
+     * @param tool the tool name
+     * @param arguments the arguments of the call
+     * @return the answer of the endpoint
+     */
+    public Answer callTool(String user, String password, String tool, Map<String, Object> arguments)
+        throws IOException, InterruptedException
+    {
+        Map<String, Object> request = Map.of("jsonrpc", "2.0", "id", 1, "method", "tools/call",
+            "params", Map.of("name", tool, "arguments", arguments));
+        return post(user, password, OBJECT_MAPPER.writeValueAsString(request));
+    }
+
+    private Answer post(String user, String password, String body) throws IOException, InterruptedException
     {
         HttpRequest.Builder request = HttpRequest.newBuilder(URI.create(this.endpointURL))
             .header("Content-Type", "application/json")
             .header("Accept", "application/json, text/event-stream")
-            .POST(HttpRequest.BodyPublishers.ofString("{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"tools/list\"}"));
+            .POST(HttpRequest.BodyPublishers.ofString(body));
         if (user != null) {
             String credentials = user + ":" + password;
             request.header("Authorization",

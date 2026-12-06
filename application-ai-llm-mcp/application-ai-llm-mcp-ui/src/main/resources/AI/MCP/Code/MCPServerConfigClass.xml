@@ -177,6 +177,21 @@
       <validationRegExp/>
       <classType>com.xpn.xwiki.objects.classes.BooleanClass</classType>
     </allowRenderedContent>
+    <allowOldRevisions>
+      <customDisplay/>
+      <defaultValue>0</defaultValue>
+      <disabled>0</disabled>
+      <displayFormType>checkbox</displayFormType>
+      <displayType/>
+      <hint/>
+      <name>allowOldRevisions</name>
+      <number>15</number>
+      <prettyName>Allow Earlier Revisions</prettyName>
+      <unmodifiable>0</unmodifiable>
+      <validationMessage/>
+      <validationRegExp/>
+      <classType>com.xpn.xwiki.objects.classes.BooleanClass</classType>
+    </allowOldRevisions>
     <reachEnabledWikis>
       <cache>0</cache>
       <customDisplay/>

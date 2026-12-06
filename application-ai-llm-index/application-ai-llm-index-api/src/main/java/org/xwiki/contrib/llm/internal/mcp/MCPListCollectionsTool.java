@@ -65,6 +65,9 @@ public class MCPListCollectionsTool implements MCPTool
     @Inject
     private CollectionManager collectionManager;
 
+    @Inject
+    private MCPDelegatedCollections delegatedCollections;
+
     @Override
     public McpSchema.Tool getToolDefinition()
     {
@@ -90,8 +93,8 @@ public class MCPListCollectionsTool implements MCPTool
     {
         try {
             List<String> allCollections = this.collectionManager.getCollections();
-            List<String> accessibleCollections =
-                this.collectionManager.filterCollectionbasedOnUserAccess(allCollections);
+            List<String> accessibleCollections = this.delegatedCollections.filter(
+                this.collectionManager.filterCollectionbasedOnUserAccess(allCollections));
             String content = accessibleCollections.isEmpty()
                 ? "No collections found."
                 : String.join("\n", accessibleCollections);

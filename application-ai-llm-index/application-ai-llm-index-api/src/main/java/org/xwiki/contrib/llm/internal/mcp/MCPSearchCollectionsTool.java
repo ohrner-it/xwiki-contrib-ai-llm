@@ -122,6 +122,9 @@ public class MCPSearchCollectionsTool implements MCPTool
     private CollectionManager collectionManager;
 
     @Inject
+    private MCPDelegatedCollections delegatedCollections;
+
+    @Inject
     private SecurityConfiguration securityConfiguration;
 
     @Inject
@@ -174,6 +177,7 @@ public class MCPSearchCollectionsTool implements MCPTool
             if (CollectionUtils.isEmpty(collections)) {
                 collections = this.collectionManager.getCollections();
             }
+            collections = this.delegatedCollections.filter(collections);
 
             List<Context> results =
                 this.collectionManager.hybridSearch(query, collections, semanticLimit, keywordLimit, locale);

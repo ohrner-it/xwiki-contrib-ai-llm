@@ -21,12 +21,19 @@ package org.xwiki.contrib.llm.internal.mcp;
 
 import java.util.List;
 import java.util.Map;
+import java.util.Optional;
 
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.RegisterExtension;
+import org.xwiki.bridge.DocumentAccessBridge;
+import org.xwiki.contrib.llm.Collection;
 import org.xwiki.contrib.llm.CollectionManager;
 import org.xwiki.contrib.llm.IndexException;
+import org.xwiki.contrib.llm.internal.xwikistore.XWikiDocumentStore;
+import org.xwiki.contrib.llm.mcp.MCPDelegation;
+import org.xwiki.model.reference.DocumentReference;
 import org.xwiki.test.LogLevel;
+import org.xwiki.test.annotation.ComponentList;
 import org.xwiki.test.junit5.LogCaptureExtension;
 import org.xwiki.test.junit5.mockito.ComponentTest;
 import org.xwiki.test.junit5.mockito.InjectMockComponents;
@@ -38,6 +45,7 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotEquals;
 import static org.junit.jupiter.api.Assertions.assertTrue;
+import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.when;
 
 /**
@@ -46,6 +54,7 @@ import static org.mockito.Mockito.when;
  * @version $Id$
  */
 @ComponentTest
+@ComponentList(MCPDelegatedCollections.class)
 class MCPListCollectionsToolTest
 {
     @RegisterExtension
@@ -54,8 +63,24 @@ class MCPListCollectionsToolTest
     @InjectMockComponents
     private MCPListCollectionsTool tool;
 
+    // Not a delegated request unless a test says otherwise.
+    // Needed by the real MCPDelegatedCollections.
+    @MockComponent
+    private DocumentAccessBridge documentAccessBridge;
+
+    @MockComponent
+    private MCPDelegation delegation;
+
     @MockComponent
     private CollectionManager collectionManager;
+
+    private Collection mockWikiCollection(String id) throws IndexException
+    {
+        Collection collection = mock(Collection.class);
+        when(collection.getDocumentStoreHint()).thenReturn(XWikiDocumentStore.NAME);
+        when(this.collectionManager.getCollection(id)).thenReturn(collection);
+        return collection;
+    }
 
     @Test
     void executeReturnsAccessibleCollections() throws IndexException
@@ -72,6 +97,27 @@ class MCPListCollectionsToolTest
         assertNotEquals(Boolean.TRUE, result.isError());
         String text = ((McpSchema.TextContent) result.content().get(0)).text();
         assertEquals("col1\ncol3", text);
+    }
+
+    @Test
+    void executeListsOnlyTheCollectionsTheDelegatedRequestMayReach() throws IndexException
+    {
+        DocumentReference principal = new DocumentReference("xwiki", "XWiki", "Alice");
+        when(this.delegation.isDelegatedRequest()).thenReturn(true);
+        when(this.delegation.getPrincipalUser()).thenReturn(Optional.of(principal));
+        List<String> all = List.of("allowed", "refused");
+        List<String> aiUserMayQuery = List.of("allowed", "refused");
+        when(this.collectionManager.getCollections()).thenReturn(all);
+        when(this.collectionManager.filterCollectionbasedOnUserAccess(all)).thenReturn(aiUserMayQuery);
+        Collection allowed = mockWikiCollection("allowed");
+        mockWikiCollection("refused");
+        when(this.collectionManager.hasAccess(allowed, principal)).thenReturn(true);
+
+        McpSchema.CallToolResult result =
+            this.tool.execute(new McpSchema.CallToolRequest("list_collections", null));
+
+        // The AI user may query both, but the principal only "allowed".
+        assertEquals("allowed", ((McpSchema.TextContent) result.content().get(0)).text());
     }
 
     @Test
