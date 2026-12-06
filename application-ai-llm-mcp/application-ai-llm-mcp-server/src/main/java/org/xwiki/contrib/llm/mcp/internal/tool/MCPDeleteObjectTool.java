@@ -34,6 +34,7 @@ import org.xwiki.contrib.llm.mcp.MCPReachAwareParams;
 import org.xwiki.contrib.llm.mcp.MCPTool;
 import org.xwiki.contrib.llm.mcp.MCPToolSupport;
 import org.xwiki.contrib.llm.mcp.MCPWikiReach;
+import org.xwiki.contrib.llm.mcp.internal.delegation.DelegationToolRules;
 import org.xwiki.model.reference.DocumentReference;
 import org.xwiki.model.reference.EntityReferenceSerializer;
 
@@ -98,6 +99,9 @@ public class MCPDeleteObjectTool implements MCPTool
      * no cross-wiki capability is surfaced.
      */
     private static final MCPReachAwareParams PARAMS = MCPReachAwareParams.of(MCPDeleteObjectTool::params);
+
+    @Inject
+    private DelegationToolRules toolRules;
 
     @Inject
     private Logger logger;
@@ -265,7 +269,7 @@ public class MCPDeleteObjectTool implements MCPTool
                     + QUOTE + " does not exist; there is no object to delete.");
             }
             McpSchema.CallToolResult refusal = MCPObjectWriteSupport.sensitiveRefusal(xcontext, ref,
-                classRef, this.serializer, this.localSerializer,
+                classRef, this.serializer, this.localSerializer, this.toolRules,
                 () -> MCPWriteSupport.safeDocumentUrl(this.documentAccessBridge, this.logger, ref, null));
             if (refusal != null) {
                 return refusal;

@@ -43,6 +43,7 @@ import org.xwiki.container.servlet.ServletRequest;
 import org.xwiki.container.servlet.ServletResponse;
 import org.xwiki.contrib.llm.mcp.internal.access.MCPCallerAccess;
 import org.xwiki.contrib.llm.mcp.internal.access.MCPCallerAccess.Refusal;
+import org.xwiki.contrib.llm.mcp.internal.delegation.DelegationConfiguration;
 import org.xwiki.model.reference.DocumentReference;
 import org.xwiki.rest.XWikiResource;
 import org.xwiki.rest.XWikiRestException;
@@ -113,6 +114,9 @@ class DefaultMCPResourceTest
     // false unless a test says otherwise.
     @MockComponent
     private OIDCProviderStatus oidcProviderStatus;
+
+    @MockComponent
+    private DelegationConfiguration delegationConfiguration;
 
     @Mock
     private HttpServletRequest mockRequest;
@@ -526,5 +530,21 @@ class DefaultMCPResourceTest
         }
         verify(this.oidcProviderStatus).isAdvertisable(WIKI_NAME);
         verify(this.mockUriInfo, never()).getAbsolutePath();
+    }
+
+    @Test
+    void theEndpointAnswers404WhenDelegatedAccessIsConfigured() throws Exception
+    {
+        when(this.delegationConfiguration.isRequested()).thenReturn(true);
+        this.oldcore.getXWikiContext().setUserReference(TEST_USER);
+
+        WebApplicationException exception =
+            assertThrows(WebApplicationException.class, () -> this.mcpResource.delegateToMcp(WIKI_NAME));
+
+        assertEquals(HttpServletResponse.SC_NOT_FOUND, exception.getResponse().getStatus());
+        verify(this.mcpServerManager, never()).handleRequest(any(), any(), any());
+        try (Response response = this.mcpResource.handleGetOAuthMetadata(WIKI_NAME)) {
+            assertEquals(HttpServletResponse.SC_NOT_FOUND, response.getStatus());
+        }
     }
 }

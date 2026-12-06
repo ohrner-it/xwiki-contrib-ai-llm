@@ -39,6 +39,9 @@ import org.xwiki.contrib.llm.mcp.MCPAccessDeniedException;
 import org.xwiki.contrib.llm.mcp.MCPDocumentAccess;
 import org.xwiki.contrib.llm.mcp.MCPTool;
 import org.xwiki.contrib.llm.mcp.MCPWikiReach;
+import org.xwiki.contrib.llm.mcp.internal.delegation.DelegationConfiguration;
+import org.xwiki.contrib.llm.mcp.internal.delegation.DelegationContext;
+import org.xwiki.contrib.llm.mcp.internal.delegation.DelegationToolRules;
 import org.xwiki.diff.display.internal.DefaultInlineDiffDisplayer;
 import org.xwiki.diff.display.internal.DefaultUnifiedDiffDisplayer;
 import org.xwiki.diff.display.internal.LineSplitter;
@@ -87,8 +90,8 @@ import static org.xwiki.contrib.llm.mcp.internal.tool.MCPToolTestUtils.textOf;
  * @version $Id$
  */
 @ComponentTest
-@ComponentList({MCPHistorySupport.class, MCPTranslationSupport.class, DefaultDiffManager.class,
-    LineSplitter.class, DefaultUnifiedDiffDisplayer.class, DefaultInlineDiffDisplayer.class})
+@ComponentList({ MCPHistorySupport.class, MCPTranslationSupport.class, DefaultDiffManager.class,
+    LineSplitter.class, DefaultUnifiedDiffDisplayer.class, DefaultInlineDiffDisplayer.class, DelegationToolRules.class })
 class MCPGetHistoryToolTest extends AbstractMCPToolTest
 {
     private static final String REFERENCE_KEY = "reference";
@@ -131,6 +134,12 @@ class MCPGetHistoryToolTest extends AbstractMCPToolTest
 
     @InjectMockComponents
     private MCPGetHistoryTool tool;
+
+    @MockComponent
+    private DelegationContext delegationContext;
+
+    @MockComponent
+    private DelegationConfiguration delegationConfiguration;
 
     @MockComponent
     private MCPDocumentAccess documentAccess;
@@ -363,6 +372,24 @@ class MCPGetHistoryToolTest extends AbstractMCPToolTest
         // The content follows the banner, line-numbered like get_document.
         assertTrue(text.contains("     1\told line one\n     2\told line two"), text);
         assertTrue(text.contains("Showing lines 1-2 of 2."), text);
+    }
+
+    @Test
+    void aDelegatedRequestGetsNoEarlierRevisionContentUnlessConfigured() throws Exception
+    {
+        stubDocument(CURRENT_VERSION, "current body");
+        XWikiDocument revision = mock(XWikiDocument.class);
+        when(revision.getContent()).thenReturn("old line one");
+        when(this.revisionProvider.getRevision(DOC_REF, OLD_VERSION)).thenReturn(revision);
+        when(this.delegationContext.isDelegatedRequest()).thenReturn(true);
+
+        String refused = "The content of earlier revisions is not available through this endpoint. Read the revision "
+            + "list without 'version', 'from' and 'to', or the current content with get_document.";
+        assertEquals(refused, callText(Map.of(REFERENCE_KEY, REF, VERSION_KEY, OLD_VERSION)));
+        assertEquals(refused, callText(Map.of(REFERENCE_KEY, REF, "from", OLD_VERSION)));
+
+        when(this.delegationConfiguration.isOldRevisionsAllowed()).thenReturn(true);
+        assertTrue(callText(Map.of(REFERENCE_KEY, REF, VERSION_KEY, OLD_VERSION)).contains("old line one"));
     }
 
     @Test
