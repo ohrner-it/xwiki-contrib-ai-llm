@@ -79,7 +79,7 @@ class DelegationSelfTestTest
     private static final WikiReference MAIN_WIKI = new WikiReference("xwiki");
 
     private static final String WIRING = "does not reach the delegation wrapper of the authorization manager: "
-        + "restart XWiki after installing or upgrading delegated access.";
+        + "restart XWiki (needed after any change of the JAR extensions of the farm).";
 
     /**
      * Stands in for the delegation wrapper: counts and refuses every check while a probe runs and refuses

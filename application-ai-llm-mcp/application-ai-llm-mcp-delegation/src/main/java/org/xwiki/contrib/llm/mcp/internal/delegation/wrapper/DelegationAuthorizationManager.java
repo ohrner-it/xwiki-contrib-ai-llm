@@ -19,13 +19,20 @@
  */
 package org.xwiki.contrib.llm.mcp.internal.delegation.wrapper;
 
+import java.io.IOException;
+import java.util.Optional;
 import java.util.Set;
 
 import javax.inject.Inject;
 import javax.inject.Provider;
 import javax.inject.Singleton;
 
+import org.slf4j.Logger;
 import org.xwiki.component.annotation.Component;
+import org.xwiki.component.descriptor.ComponentDescriptor;
+import org.xwiki.component.manager.ComponentManager;
+import org.xwiki.component.manager.ComponentRepositoryException;
+import org.xwiki.component.phase.Disposable;
 import org.xwiki.contrib.llm.mcp.internal.delegation.DelegationAccessPolicy;
 import org.xwiki.contrib.llm.mcp.internal.delegation.DelegationAccessPolicy.Decision;
 import org.xwiki.contrib.llm.mcp.internal.delegation.DelegationAuthorization;
@@ -54,13 +61,23 @@ import org.xwiki.security.authorization.UnableToRegisterRightException;
  * Every method of {@link AuthorizationManager} is overridden here, so that a method added to the interface later
  * is noticed by the self-test rather than inherited unchecked.</p>
  *
+ * <p>Registering this class replaced the descriptor of XWiki's authorization manager, which the component manager does
+ * not keep. When this class is unregistered without a restart (the extension is uninstalled, or the JAR extensions of
+ * the farm are reloaded because one of them changed), it registers XWiki's authorization manager again, so that the
+ * components loaded until the next restart find one. That needs an instance to dispose, which
+ * {@link DelegationAuthorizationManagerActivator} creates as soon as the extension is loaded.</p>
+ *
  * @version $Id$
  * @since 1.0.2
  */
 @Component
 @Singleton
-public class DelegationAuthorizationManager extends DefaultAuthorizationManager implements DelegationAuthorization
+public class DelegationAuthorizationManager extends DefaultAuthorizationManager
+    implements DelegationAuthorization, Disposable
 {
+    private static final String UNREGISTERED =
+        "The authorization manager of delegated access was unregistered without a restart";
+
     // A provider, as the policy's dependencies may need the authorization manager while being created.
     @Inject
     private Provider<DelegationAccessPolicy> policyProvider;
@@ -70,6 +87,13 @@ public class DelegationAuthorizationManager extends DefaultAuthorizationManager 
 
     @Inject
     private AsyncContext asyncContext;
+
+    @Inject
+    private ComponentManager componentManager;
+
+    // Not named logger: XWiki injects one field per name across the class hierarchy, and the superclass has a logger.
+    @Inject
+    private Logger restoreLogger;
 
     @Override
     public void checkAccess(Right right, DocumentReference userReference, EntityReference entityReference)
@@ -149,5 +173,31 @@ public class DelegationAuthorizationManager extends DefaultAuthorizationManager 
     public boolean isSuperAdmin(DocumentReference user)
     {
         return super.isSuperAdmin(user);
+    }
+
+    @Override
+    public void dispose()
+    {
+        // Still registered: XWiki shuts down, or the instance is released and created again.
+        if (this.componentManager.hasComponent(AuthorizationManager.class)) {
+            return;
+        }
+        // Unregistered, or replaced by a new registration, which then replaces XWiki's authorization manager in turn.
+        try {
+            Optional<ComponentDescriptor<?>> descriptor = XWikiAuthorizationManagerDescriptor
+                .find(AuthorizationManager.class.getClassLoader(), DelegationAuthorizationManager.class);
+            if (descriptor.isPresent()) {
+                this.componentManager.registerComponent(descriptor.get());
+                this.restoreLogger.warn(UNREGISTERED + ": the authorization manager of XWiki [{}] takes its place "
+                    + "until another one is registered. Restart XWiki to complete the change of extensions.",
+                    descriptor.get().getImplementation().getName());
+            } else {
+                this.restoreLogger.error(UNREGISTERED
+                    + ", and no authorization manager of XWiki was found to take its place: restart XWiki now.");
+            }
+        } catch (IOException | ComponentRepositoryException e) {
+            this.restoreLogger.error(UNREGISTERED
+                + ", and the authorization manager of XWiki could not take its place: restart XWiki now.", e);
+        }
     }
 }

@@ -87,7 +87,7 @@ public class DelegationSelfTest
     private static final List<Right> DEFAULT_ALLOWED_RIGHTS = List.of(Right.VIEW, Right.EDIT, Right.COMMENT);
 
     private static final String NOT_THROUGH_WRAPPER = "The %s does not reach the delegation wrapper of the "
-        + "authorization manager: restart XWiki after installing or upgrading delegated access.";
+        + "authorization manager: restart XWiki (needed after any change of the JAR extensions of the farm).";
 
     /**
      * A self-test result.
