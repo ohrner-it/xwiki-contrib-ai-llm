@@ -41,8 +41,9 @@ import com.sun.net.httpserver.HttpServer;
 /**
  * An AI server speaking the OpenAI API, standing in for a real one in the functional tests. It answers every chat
  * request with {@link #ANSWER_PREFIX} followed by the last user message, as a single JSON response or as a stream of
- * server-sent events, and keeps the requests it received. It computes embeddings of {@link #EMBEDDING_DIMENSIONS}
- * dimensions from the words of a text, so that texts sharing words are similar.
+ * server-sent events, and keeps the requests it received. It lists one model, and computes
+ * embeddings of {@link #EMBEDDING_DIMENSIONS} dimensions from the words of a text, so that texts sharing words are
+ * similar.
  *
  * @version $Id$
  * @since 1.0.2
@@ -51,6 +52,7 @@ public final class OpenAIStubServer implements AutoCloseable
 {
     /** The beginning of every answer. */
     public static final String ANSWER_PREFIX = "Stub answer to: ";
+
 
     /** The number of dimensions of the embeddings. */
     public static final int EMBEDDING_DIMENSIONS = 64;
@@ -75,6 +77,7 @@ public final class OpenAIStubServer implements AutoCloseable
         this.server = HttpServer.create(new InetSocketAddress(InetAddress.getLoopbackAddress(), port), 0);
         this.server.createContext("/v1/chat/completions", exchange -> answer(exchange, this::answerChat));
         this.server.createContext("/v1/embeddings", exchange -> answer(exchange, this::answerEmbeddings));
+        this.server.createContext("/v1/models", exchange -> answer(exchange, OpenAIStubServer::answerModels));
         this.server.start();
     }
 
@@ -130,6 +133,14 @@ public final class OpenAIStubServer implements AutoCloseable
             choice.put("finish_reason", "stop");
             writeJson(exchange, response);
         }
+    }
+
+    private static void answerModels(HttpExchange exchange) throws IOException
+    {
+        ObjectNode response = OBJECT_MAPPER.createObjectNode();
+        response.put("object", "list");
+        response.putArray("data").addObject().put("id", "stub-model").put("object", "model");
+        writeJson(exchange, response);
     }
 
     private void answerEmbeddings(HttpExchange exchange) throws IOException
