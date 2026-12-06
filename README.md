@@ -7,7 +7,8 @@
 
 ## Included fixes and features
 
-This branch combines the following feature branches (`features/LLMAI-<number>-...`) on top of `main`:
+This branch combines the following feature branches (`features/LLMAI-<number>-...`) on top of `main` (LLMAI-TBD: no issue
+yet):
 
 | Issue | Type | Change |
 |-------|------|--------|
@@ -22,6 +23,9 @@ This branch combines the following feature branches (`features/LLMAI-<number>-..
 | [LLMAI-232](https://jira.xwiki.org/browse/LLMAI-232) | Improvement | Code and configuration objects (skin extensions, UI extensions, ...) are no longer indexed |
 | [LLMAI-233](https://jira.xwiki.org/browse/LLMAI-233) | Improvement | Search results and RAG context contain each page once, in the language of the request |
 | [LLMAI-242](https://jira.xwiki.org/browse/LLMAI-242) | New Feature | Trace of the context search: a *Test the search* form on the model page and a search trace under each chat answer |
+| [LLMAI-244](https://jira.xwiki.org/browse/LLMAI-244) | New Feature | Delegated MCP access: a separate MCP endpoint acts as an AI user, limited to the rights of the requesting user (extension *MCP Server - Delegated Access*, configured in `xwiki.properties`) |
+| LLMAI-TBD | Task | *Add functional, page and JavaScript unit tests*: functional tests (Docker), page tests and JavaScript unit tests |
+| LLMAI-TBD | Improvement | *Restrict which users may use the MCP server*: the MCP configuration can refuse administrators and allow or refuse groups |
 
 The LLM project aims to integrate artificial intelligence in the form of Large Language Models (LLMs)
 into the XWiki platform.
