@@ -32,7 +32,7 @@
     <description>
       Integrate artificial intelligence in the form of Large Language Models (LLMs) into the XWiki platform.
     </description>
-    <version>1.0.1-oit-1</version>
+    <version>1.0.1-oit-2</version>
     <packaging>pom</packaging>
     <name>LLM</name>
     <scm>
