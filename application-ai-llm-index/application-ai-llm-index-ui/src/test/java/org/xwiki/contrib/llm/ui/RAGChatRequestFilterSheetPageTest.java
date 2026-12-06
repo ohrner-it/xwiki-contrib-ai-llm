@@ -74,7 +74,7 @@ class RAGChatRequestFilterSheetPageTest extends PageTest
     private static final DocumentReference MODEL = new DocumentReference("xwiki", List.of("AI", "Models"), "Test");
 
     private static final List<String> PROPERTIES =
-        List.of("collections", "maxResults", "maxKeywordResults", "contextPrompt", "chunkTemplate");
+        List.of("collections", "maxResults", "minSemanticScore", "maxKeywordResults", "contextPrompt", "chunkTemplate");
 
     // The collections are chosen from a list of the collections of the wiki.
     @MockComponent
@@ -123,7 +123,9 @@ class RAGChatRequestFilterSheetPageTest extends PageTest
         Document page = renderModel(true, true);
 
         List<Element> labels = page.select("label[for]");
-        assertEquals(PROPERTIES.size(), labels.size());
+        // Every property has a label, in this order, bound to the field $doc.display() generates for it.
+        assertEquals(PROPERTIES.stream().map(property -> "AI.Code.RAGChatRequestFilterClass_0_" + property).toList(),
+            labels.stream().map(label -> label.attr("for")).toList());
         for (Element label : labels) {
             Element field = page.getElementById(label.attr("for"));
             assertNotNull(field, "The label [" + label.text() + "] is bound to no field");
