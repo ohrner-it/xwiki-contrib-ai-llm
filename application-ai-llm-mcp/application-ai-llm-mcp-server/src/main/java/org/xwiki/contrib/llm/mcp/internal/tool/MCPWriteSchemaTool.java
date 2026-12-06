@@ -515,7 +515,7 @@ public class MCPWriteSchemaTool implements MCPTool
         }
         if (MCPObjectWriteSupport.isSensitiveClass(localName)) {
             return MCPToolSupport.errorResult(REFUSING_PREFIX + "class " + QUOTE + strip(localName) + QUOTE
-                + ": this class defines access rights, group membership, user accounts or wiki "
+                + ": this class defines access rights, group membership, user accounts, credentials or "
                 + "configuration. Manage it in the wiki UI.");
         }
         return null;

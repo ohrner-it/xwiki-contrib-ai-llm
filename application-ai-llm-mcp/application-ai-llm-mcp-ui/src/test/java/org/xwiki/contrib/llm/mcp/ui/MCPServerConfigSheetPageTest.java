@@ -29,9 +29,14 @@ import org.xwiki.contrib.llm.mcp.script.MCPFarmScriptService;
 import org.xwiki.edit.Editor;
 import org.xwiki.edit.EditorManager;
 import org.xwiki.model.reference.DocumentReference;
+import org.xwiki.rendering.RenderingScriptServiceComponentList;
+import org.xwiki.rendering.configuration.ExtendedRenderingConfiguration;
+import org.xwiki.rendering.internal.macro.message.ErrorMessageMacro;
+import org.xwiki.rendering.internal.macro.message.InfoMessageMacro;
 import org.xwiki.rendering.syntax.Syntax;
 import org.xwiki.rendering.syntax.SyntaxContent;
 import org.xwiki.script.service.ScriptService;
+import org.xwiki.test.annotation.ComponentList;
 import org.xwiki.test.junit5.mockito.MockComponent;
 import org.xwiki.test.page.HTML50ComponentList;
 import org.xwiki.test.page.PageTest;
@@ -55,6 +60,8 @@ import static org.mockito.Mockito.when;
  */
 @HTML50ComponentList
 @XWikiSyntax21ComponentList
+@RenderingScriptServiceComponentList
+@ComponentList({ InfoMessageMacro.class, ErrorMessageMacro.class })
 class MCPServerConfigSheetPageTest extends PageTest
 {
     private static final List<String> CODE_SPACE = List.of("AI", "MCP", "Code");
@@ -71,6 +78,10 @@ class MCPServerConfigSheetPageTest extends PageTest
     // The text area of the server description is rendered by the configured editor.
     @MockComponent
     private EditorManager editorManager;
+
+    // Needed by the rendering script service.
+    @MockComponent
+    private ExtendedRenderingConfiguration extendedRenderingConfiguration;
 
     private MCPFarmScriptService mcpService;
 
@@ -131,5 +142,39 @@ class MCPServerConfigSheetPageTest extends PageTest
         assertNull(fieldOf(page, "refuseAdmins").attribute("checked"));
         assertEquals("", fieldOf(page, "allowedGroups").val());
         assertEquals("", fieldOf(page, "refusedGroups").val());
+    }
+
+    @Test
+    void theNoticeExplainsDelegatedAccessWhenItIsConfigured() throws Exception
+    {
+        assertEquals(List.of("AI.MCP.Code.security.notice"), notices(renderHTMLPage(SHEET)));
+
+        when(this.mcpService.getDelegationAgentUser()).thenReturn(new DocumentReference("xwiki", "XWiki", "MCPAgent"));
+
+        assertEquals(List.of("AI.MCP.Code.security.notice.delegated [xwiki:XWiki.MCPAgent]"),
+            notices(renderHTMLPage(SHEET)));
+    }
+
+    /**
+     * @return the first paragraph of the notice of the administration section: what the agent acts as
+     */
+    private List<String> notices(Document page)
+    {
+        return page.getElementsContainingOwnText("AI.MCP.Code.security.notice").stream().map(Element::ownText)
+            .map(String::trim).filter(text -> !text.contains(".reach") && !text.contains(".filters")).toList();
+    }
+
+    @Test
+    void theProblemsOfDelegatedAccessAreShown() throws Exception
+    {
+        when(this.mcpService.getDelegationProblems())
+            .thenReturn(List.of("The AI user [xwiki:XWiki.MCPAgent] does not exist: create it."));
+
+        Document page = renderHTMLPage(SHEET);
+
+        Element error = page.selectFirst(".box.errormessage");
+        assertNotNull(error, "No error box");
+        assertEquals("AI.MCP.Code.delegation.problems", error.selectFirst("p").text());
+        assertEquals("The AI user [xwiki:XWiki.MCPAgent] does not exist: create it.", error.selectFirst("li").text());
     }
 }

@@ -25,6 +25,7 @@ import java.util.Date;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 
 import javax.inject.Named;
 
@@ -32,6 +33,8 @@ import org.apache.commons.lang3.StringUtils;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.RegisterExtension;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
 import org.xwiki.bridge.DocumentAccessBridge;
 import org.xwiki.contrib.llm.mcp.MCPAccessDeniedException;
 import org.xwiki.contrib.llm.mcp.MCPDocumentAccess;
@@ -499,6 +502,18 @@ class MCPQueryObjectsToolTest extends AbstractMCPToolTest
         assertTrue(result.isError(), "expected an error result");
         assertEquals("Error: 'offset' must be >= 0.",
             ((McpSchema.TextContent) result.content().get(0)).text());
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = { "XWiki.OAuth2.TokenClass", "XWiki.XWikiUsers" })
+    void objectsOfAClassHoldingCredentialsOrPersonalDataAreNeverReturned(String className) throws Exception
+    {
+        when(this.documentAccess.resolveAndAuthorize(className, Right.VIEW, new WikiReference(WIKI)))
+            .thenReturn(parseRef(className, new WikiReference(WIKI)));
+
+        assertEquals("Objects of class \"" + className + "\" hold credentials or personal data, which are not "
+            + "available through MCP.", callText(Map.of("class", className)));
+        assertTrue(this.statements.isEmpty(), "No object may be queried");
     }
 
     @Test

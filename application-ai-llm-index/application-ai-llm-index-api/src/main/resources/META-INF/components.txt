@@ -46,3 +46,4 @@ org.xwiki.contrib.llm.EmbeddingsUtils
 org.xwiki.contrib.llm.IndexTaskConsumer
 org.xwiki.contrib.llm.internal.mcp.MCPSearchCollectionsTool
 org.xwiki.contrib.llm.internal.mcp.MCPListCollectionsTool
+org.xwiki.contrib.llm.internal.mcp.MCPDelegatedCollections

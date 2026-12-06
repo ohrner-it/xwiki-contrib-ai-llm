@@ -317,7 +317,8 @@ class MCPWriteDocumentToolTest extends AbstractMCPWriteToolTest
         assertTrue(text.contains("retry"), text);
         // The refusal points the agent at the diff of what changed since its stale read, keyed on the
         // very base_version it sent.
-        assertTrue(text.contains("See what changed with get_history (from=1.0)"), text);
+        assertTrue(text.contains("Re-read it with get_document and retry. Where the wiki allows the content of "
+            + "earlier revisions, get_history (from=1.0) shows what changed."), text);
         assertEquals(OLD_BODY, loadDocument(oldcore).getContent());
         assertEquals(currentVersion, loadDocument(oldcore).getVersion());
     }

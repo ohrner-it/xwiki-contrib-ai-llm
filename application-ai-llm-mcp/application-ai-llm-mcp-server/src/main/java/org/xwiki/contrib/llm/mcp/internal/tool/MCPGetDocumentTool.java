@@ -42,6 +42,7 @@ import org.xwiki.contrib.llm.mcp.MCPSourceText;
 import org.xwiki.contrib.llm.mcp.MCPTool;
 import org.xwiki.contrib.llm.mcp.MCPToolSupport;
 import org.xwiki.contrib.llm.mcp.MCPWikiReach;
+import org.xwiki.contrib.llm.mcp.internal.delegation.DelegationContext;
 import org.xwiki.contrib.llm.mcp.internal.server.MCPServerConfiguration;
 import org.xwiki.model.reference.DocumentReference;
 import org.xwiki.model.reference.EntityReferenceSerializer;
@@ -372,6 +373,9 @@ public class MCPGetDocumentTool implements MCPTool
      * Separator between the empty-body provenance note and the class note when both apply.
      */
     private static final String NOTE_SEPARATOR = " ";
+
+    @Inject
+    private DelegationContext delegationContext;
 
     @Inject
     private Logger logger;
@@ -842,7 +846,9 @@ public class MCPGetDocumentTool implements MCPTool
             // Render the title too (it may itself be a macro/translation), so the header is consistent with the
             // executed body instead of showing the raw title source.
             String renderedTitle = StringUtils.trim(xdoc.getRenderedTitle(Syntax.PLAIN_1_0, xcontext));
-            String renderedContent = xdoc.displayDocument(targetSyntax, xcontext);
+            // A delegated request renders in XWiki's restricted mode unless its rendering mode lets scripts run.
+            String renderedContent = xdoc.displayDocument(targetSyntax, this.delegationContext.isRenderingRestricted(),
+                xcontext);
             return new RenderedDocument(renderedTitle, renderedContent);
         } catch (Exception e) {
             this.logger.warn("MCP get_document tool failed to render [{}]: [{}]", MCPTextGuards.fragment(reference),

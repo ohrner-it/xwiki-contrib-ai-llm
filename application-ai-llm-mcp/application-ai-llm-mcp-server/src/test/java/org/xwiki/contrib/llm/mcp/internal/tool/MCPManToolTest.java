@@ -23,6 +23,7 @@ import java.lang.reflect.Field;
 import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
+import java.util.Optional;
 import java.util.Set;
 
 import javax.inject.Provider;
@@ -33,6 +34,8 @@ import org.junit.jupiter.api.extension.RegisterExtension;
 import org.xwiki.component.manager.ComponentLookupException;
 import org.xwiki.component.manager.ComponentManager;
 import org.xwiki.contrib.llm.mcp.MCPTool;
+import org.xwiki.contrib.llm.mcp.internal.delegation.DelegationContext;
+import org.xwiki.contrib.llm.mcp.internal.delegation.DelegationPrincipal;
 import org.xwiki.contrib.llm.mcp.internal.server.MCPServerConfiguration;
 import org.xwiki.model.reference.DocumentReference;
 import org.xwiki.test.LogLevel;
@@ -93,6 +96,9 @@ class MCPManToolTest extends AbstractMCPToolTest
 
     @MockComponent
     private Provider<XWikiContext> contextProvider;
+
+    @MockComponent
+    private DelegationContext delegationContext;
 
     private XWikiContext xcontext;
 
@@ -258,6 +264,24 @@ class MCPManToolTest extends AbstractMCPToolTest
         assertTrue(text.contains("No manual entry for \"write_document\""), text);
         assertTrue(text.contains("man, query_documents"), text);
         assertEquals(text.indexOf(WRITE_DOCUMENT), text.lastIndexOf(WRITE_DOCUMENT), text);
+    }
+
+    @Test
+    void aDelegatedRequestOnBehalfOfTheGuestUserSeesNoAuthoringTool(MockitoComponentManager componentManager)
+        throws Exception
+    {
+        // A delegated request runs as the AI user, on behalf of the guest user.
+        when(this.xcontext.getUserReference()).thenReturn(new DocumentReference("xwiki", "XWiki", "MCPAgent"));
+        when(this.delegationContext.getPrincipal()).thenReturn(Optional.of(DelegationPrincipal.guest()));
+        registerTool(componentManager, QUERY_DOCUMENTS, "Search pages.", "Search pages and more.",
+            "Search & Navigation", true, Map.of(), List.of(), null);
+        MCPTool writeTool = registerTool(componentManager, WRITE_DOCUMENT, "Write a page.",
+            "Write a page and more.", "Authoring", true, Map.of(), List.of(), null);
+        when(writeTool.isWrite()).thenReturn(true);
+
+        String catalog = callMan(this.manTool, null);
+        assertTrue(catalog.contains(QUERY_DOCUMENTS), catalog);
+        assertFalse(catalog.contains(WRITE_DOCUMENT), catalog);
     }
 
     @Test

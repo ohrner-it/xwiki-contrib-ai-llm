@@ -23,6 +23,7 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
+import java.util.Set;
 
 import javax.inject.Named;
 
@@ -1185,6 +1186,14 @@ class MCPWriteObjectToolTest extends AbstractMCPWriteToolTest
         assertSensitiveClassRefused(oldcore, USERS_CLASS_REFERENCE, "XWiki.XWikiUsers", "active");
     }
 
+    @Test
+    void theConfigurationOfAnAIServerIsRefusedAndNothingSaved(MockitoOldcore oldcore) throws Exception
+    {
+        // A changed URL would send the traffic of the AI server elsewhere.
+        assertSensitiveClassRefused(oldcore, new DocumentReference("xwiki", List.of("AI", "Code"), "AIConfigClass"),
+            "AI.Code.AIConfigClass", "url");
+    }
+
     private void assertSensitiveClassRefused(MockitoOldcore oldcore, DocumentReference classReference,
         String localName, String field) throws Exception
     {
@@ -1200,7 +1209,7 @@ class MCPWriteObjectToolTest extends AbstractMCPWriteToolTest
         assertEquals(Boolean.TRUE, result.isError());
         String text = textOf(result);
         assertTrue(text.contains("objects of this class define access rights, group membership, "
-            + "user accounts or wiki configuration"), text);
+            + "user accounts, credentials or configuration"), text);
         // The version is unchanged and the object never landed, so the tool saved nothing (the setup's
         // own document save is the only save that ran).
         assertEquals(versionBefore, currentVersion(oldcore));

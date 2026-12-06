@@ -311,7 +311,7 @@ public class MCPEditDocumentTool implements MCPTool
             NOTES
                 Copy old_string verbatim from get_document output, without the line-number prefix.
                 If old_string is not found, the document changed since you read it - re-read and retry
-                (get_history's diff mode shows what changed since a version you read).
+                (where the wiki allows earlier revisions, get_history's diff mode shows what changed).
                 When editing, match the document's existing syntax (shown by get_document). New documents
                 use XWiki syntax: "= Heading =", "[[Label>>Target]]" - NOT "# Heading" or "[label](url)".
                 To append to a large page, anchor on the tail: old_string = the exact final line(s) of

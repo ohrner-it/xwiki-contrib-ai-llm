@@ -30,6 +30,7 @@ import javax.inject.Singleton;
 
 import org.apache.commons.lang3.StringUtils;
 import org.xwiki.component.annotation.Component;
+import org.xwiki.contrib.llm.mcp.internal.server.MCPServerConfiguration;
 import org.xwiki.diff.DiffException;
 import org.xwiki.diff.DiffManager;
 import org.xwiki.diff.DiffResult;
@@ -67,6 +68,9 @@ public class MCPHistorySupport
      * Separates the metadata fields of a revision row.
      */
     private static final String FIELD_SEPARATOR = "  ";
+
+    @Inject
+    private MCPServerConfiguration mcpConfig;
 
     @Inject
     private Provider<XWikiContext> contextProvider;
@@ -135,15 +139,23 @@ public class MCPHistorySupport
 
     /**
      * Loads one historical revision of a document. The reference may carry a locale: translations have
-     * their own histories, and the provider loads the addressed row's revision.
+     * their own histories, and the provider loads the addressed row's revision, but only where the MCP configuration
+     * of the wiki allows the content of earlier revisions ({@link MCPServerConfiguration#isOldRevisionsAllowed}).
      *
      * @param reference the (possibly locale-carrying) document reference
      * @param version the revision to load, already validated as a {@code major.minor} version string
      * @return the revision, or {@code null} when the document has no such revision
      * @throws XWikiException when loading the revision fails
+     * @throws IllegalArgumentException with the agent-facing refusal when the wiki does not allow the content of
+     *     earlier revisions
      */
     public XWikiDocument loadRevision(DocumentReference reference, String version) throws XWikiException
     {
+        if (!this.mcpConfig.isOldRevisionsAllowed(this.contextProvider.get().getWikiId())) {
+            throw new IllegalArgumentException("The content of earlier revisions is not available through this "
+                + "endpoint; the revision list is, without 'version', 'from' and 'to'. After a version conflict, "
+                + "re-read the current content with get_document.");
+        }
         return this.revisionProvider.getRevision(reference, version);
     }
 

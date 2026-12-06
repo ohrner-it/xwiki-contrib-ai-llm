@@ -45,6 +45,8 @@ import org.xwiki.component.annotation.Component;
 import org.xwiki.component.manager.ComponentLookupException;
 import org.xwiki.component.manager.ComponentManager;
 import org.xwiki.contrib.llm.mcp.MCPTool;
+import org.xwiki.contrib.llm.mcp.internal.delegation.DelegationConfiguration;
+import org.xwiki.contrib.llm.mcp.internal.delegation.DelegationSelfTest;
 import org.xwiki.contrib.llm.mcp.internal.server.MCPServerConfiguration;
 import org.xwiki.contrib.llm.mcp.internal.server.OIDCProviderStatus;
 import org.xwiki.model.reference.DocumentReference;
@@ -76,6 +78,12 @@ public class MCPFarmScriptService implements ScriptService
 
     @Inject
     private MCPServerConfiguration mcpConfig;
+
+    @Inject
+    private DelegationConfiguration delegationConfiguration;
+
+    @Inject
+    private Provider<DelegationSelfTest> delegationSelfTest;
 
     @Inject
     private OIDCProviderStatus oidcProviderStatus;
@@ -160,11 +168,39 @@ public class MCPFarmScriptService implements ScriptService
     }
 
     /**
+     * @return the reference of the AI user as whom the MCP endpoints run each request when delegated access is
+     *     configured in {@code xwiki.properties}, or {@code null} without delegated access
+     * @since 1.0.2
+     */
+    public DocumentReference getDelegationAgentUser()
+    {
+        return this.delegationConfiguration.isRequested() ? this.delegationConfiguration.getAgentUser() : null;
+    }
+
+    /**
+     * Tells why delegated access refuses every request: the problems its self-test finds (see
+     * {@link DelegationSelfTest}). Only administrators of the main wiki get them, as they name configuration
+     * details.
+     *
+     * @return the problems, each a sentence saying what to fix; empty when delegated access is not configured, works,
+     *     or the current user is no administrator of the main wiki
+     * @since 1.0.2
+     */
+    public List<String> getDelegationProblems()
+    {
+        WikiReference mainWiki = new WikiReference(this.wikiDescriptorManager.getMainWikiId());
+        if (!this.delegationConfiguration.isRequested() || !this.authorization.hasAccess(Right.ADMIN, mainWiki)) {
+            return List.of();
+        }
+        return this.delegationSelfTest.get().check();
+    }
+
+    /**
      * Composes the externally reachable MCP endpoint URL of the given wiki, ready to paste into an MCP client
-     * configuration. The base is the server URL the platform advertises for the wiki (its descriptor
-     * alias, or for the main wiki the configured {@code xwiki.home}) when available, the
-     * current request's server URL otherwise. Read-only; no rights gate, consistent with
-     * {@link #isEnabled(String)}.
+     * configuration: the delegated endpoint when delegated access is configured, the other one otherwise. The
+     * base is the server URL the platform advertises for the wiki (its descriptor alias, or for the main wiki the
+     * configured {@code xwiki.home}) when available, the current request's server URL otherwise. Read-only; no
+     * rights gate, consistent with {@link #isEnabled(String)}.
      *
      * @param wikiId the wiki whose MCP endpoint URL to compose
      * @return the endpoint URL, or {@code null} when it cannot be composed - the URL is a display nicety, so
@@ -189,10 +225,10 @@ public class MCPFarmScriptService implements ScriptService
             if (!"/".equals(webAppPath)) {
                 url.append(webAppPath);
             }
-            // The endpoint path below mirrors MCPResource's @Path("/wikis/{wikiName}/aiLLM/mcp"), which is
-            // the source of truth for it.
-            url.append("rest").append("/wikis/")
-                .append(URLEncoder.encode(wikiId, StandardCharsets.UTF_8)).append("/aiLLM/mcp");
+            // The endpoint paths below mirror the @Path of MCPResource and DelegatedMCPResource, which are the
+            // source of truth for them; with delegated access configured, only the delegated endpoint is served.
+            url.append("rest").append("/wikis/").append(URLEncoder.encode(wikiId, StandardCharsets.UTF_8))
+                .append(this.delegationConfiguration.isRequested() ? "/aiLLM/delegated/mcp" : "/aiLLM/mcp");
             return url.toString();
         } catch (MalformedURLException e) {
             this.logger.debug("Could not compose the MCP endpoint URL for wiki [{}]", wikiId, e);

@@ -32,6 +32,8 @@ import org.junit.jupiter.api.Test;
 import org.mockito.Mock;
 import org.xwiki.component.manager.ComponentManager;
 import org.xwiki.contrib.llm.mcp.MCPTool;
+import org.xwiki.contrib.llm.mcp.internal.delegation.DelegationConfiguration;
+import org.xwiki.contrib.llm.mcp.internal.delegation.DelegationSelfTest;
 import org.xwiki.contrib.llm.mcp.internal.server.MCPServerConfiguration;
 import org.xwiki.contrib.llm.mcp.internal.server.OIDCProviderStatus;
 import org.xwiki.model.reference.DocumentReference;
@@ -101,6 +103,15 @@ class MCPFarmScriptServiceTest
 
     @MockComponent
     private Provider<XWikiContext> xcontextProvider;
+
+    @MockComponent
+    private DelegationConfiguration delegationConfiguration;
+
+    @MockComponent
+    private Provider<DelegationSelfTest> delegationSelfTestProvider;
+
+    @MockComponent
+    private DelegationSelfTest delegationSelfTest;
 
     @Mock
     private XWikiContext xcontext;
@@ -259,6 +270,43 @@ class MCPFarmScriptServiceTest
         assertEquals(EXPECTED_SERVER_URL, this.service.getServerUrl(SECOND_WIKI));
         // The wiki's advertised base is preferred: the request URL factory is only a null fallback.
         verify(this.urlFactory, never()).getServerURL(any());
+    }
+
+    @Test
+    void getServerUrlNamesTheDelegatedEndpointWhenDelegatedAccessIsConfigured() throws Exception
+    {
+        serverUrlContext(WEB_APP_PATH);
+        when(this.xwiki.getServerURL(SECOND_WIKI, this.xcontext)).thenReturn(new URL(BASE_URL));
+        when(this.delegationConfiguration.isRequested()).thenReturn(true);
+
+        assertEquals("http://host:8080/xwiki/rest/wikis/second/aiLLM/delegated/mcp",
+            this.service.getServerUrl(SECOND_WIKI));
+    }
+
+    @Test
+    void theAIUserIsNamedOnlyWithDelegatedAccess()
+    {
+        DocumentReference agent = new DocumentReference("xwiki", "XWiki", "MCPAgent");
+        when(this.delegationConfiguration.getAgentUser()).thenReturn(agent);
+        assertNull(this.service.getDelegationAgentUser());
+
+        when(this.delegationConfiguration.isRequested()).thenReturn(true);
+        assertEquals(agent, this.service.getDelegationAgentUser());
+    }
+
+    @Test
+    void theProblemsOfDelegatedAccessAreShownToAdministratorsOfTheMainWikiOnly()
+    {
+        when(this.wikiDescriptorManager.getMainWikiId()).thenReturn("xwiki");
+        when(this.delegationSelfTestProvider.get()).thenReturn(this.delegationSelfTest);
+        when(this.delegationSelfTest.check()).thenReturn(List.of("The AI user does not exist."));
+        assertEquals(List.of(), this.service.getDelegationProblems());
+
+        when(this.delegationConfiguration.isRequested()).thenReturn(true);
+        assertEquals(List.of(), this.service.getDelegationProblems());
+
+        when(this.authorization.hasAccess(Right.ADMIN, new WikiReference("xwiki"))).thenReturn(true);
+        assertEquals(List.of("The AI user does not exist."), this.service.getDelegationProblems());
     }
 
     @Test

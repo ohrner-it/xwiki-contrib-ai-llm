@@ -38,6 +38,7 @@ import org.xwiki.contrib.llm.mcp.MCPSourceText;
 import org.xwiki.contrib.llm.mcp.MCPTool;
 import org.xwiki.contrib.llm.mcp.MCPToolSupport;
 import org.xwiki.contrib.llm.mcp.MCPWikiReach;
+import org.xwiki.contrib.llm.mcp.internal.access.MCPCountDisclosure;
 import org.xwiki.contrib.llm.mcp.internal.access.MCPRowQuery;
 import org.xwiki.model.reference.DocumentReference;
 import org.xwiki.model.reference.EntityReferenceSerializer;
@@ -65,9 +66,10 @@ import io.modelcontextprotocol.spec.McpSchema;
  * (space filter plus view right) and denied rows are dropped, and the honesty note tells the agent the
  * remaining counts are upper bounds.</p>
  *
- * <p>An unauthenticated (guest) caller gets no instance counts at all: an unfiltered count tells an anonymous
- * party how many objects of a class exist in documents it cannot view. The catalog then lists class names
- * only and the single-class view carries no {@code Instances:} line (the count query is not even run).</p>
+ * <p>A caller from whom counts are withheld ({@link MCPCountDisclosure}: a guest caller or a delegated request)
+ * gets no instance counts at all: an unfiltered count tells the caller how many objects of a class exist in
+ * documents it cannot view. The catalog then lists class names only and the single-class view carries no
+ * {@code Instances:} line (the count query is not even run).</p>
  *
  * <p>Class names, field names, pretty names, list values and validation texts are wiki-authored and therefore
  * untrusted; every such fragment is stripped of the newline/control family before landing in the
@@ -142,7 +144,7 @@ public class MCPGetSchemaTool implements MCPTool
 
     /**
      * The catalog footer sentences that hold for every caller. On their own they are the whole footer of the
-     * guest catalog, which carries no counts and therefore no upper-bound caveat.
+     * count-free catalog, which carries no counts and therefore no upper-bound caveat.
      */
     private static final String CATALOG_USAGE_NOTES =
         "Only classes with at least one instance are listed." + NEW_LINE
@@ -170,8 +172,8 @@ public class MCPGetSchemaTool implements MCPTool
             counts: only classes with at least one instance appear, and the counts are upper
             bounds (they include instances the current user may not view). With
             class="<reference>", it shows that class's field definitions. Unauthenticated
-            callers get no instance counts: the catalog lists class names only and the class
-            view has no Instances line.
+            callers and delegated requests get no instance counts: the catalog lists class names
+            only and the class view has no Instances line.
 
             A class is an XWiki page holding field definitions (an XClass); its instances are
             objects attached to other pages. Class pages are conventionally hidden pages, so
@@ -273,6 +275,9 @@ public class MCPGetSchemaTool implements MCPTool
     private DocumentAccessBridge documentAccessBridge;
 
     @Inject
+    private MCPCountDisclosure countDisclosure;
+
+    @Inject
     @Named("local")
     private EntityReferenceSerializer<String> localSerializer;
 
@@ -332,14 +337,15 @@ public class MCPGetSchemaTool implements MCPTool
         try {
             String classReference = PARAMS.parser().string(args, CLASS_PARAM);
             String wikiParam = PARAMS.parser().string(args, WIKI_PARAM);
-            // Resolved once per call: a guest (no current user) gets the count-free variants of both modes.
-            boolean guest = this.documentAccessBridge.getCurrentUserReference() == null;
+            // Resolved once per call: a caller from whom counts are withheld gets the count-free variants of both
+            // modes.
+            boolean countsWithheld = this.countDisclosure.isWithheld();
             try {
                 String targetWiki = this.wikiReach.resolveSingleWiki(wikiParam);
                 if (classReference == null) {
-                    return MCPToolSupport.result(renderCatalog(targetWiki, guest));
+                    return MCPToolSupport.result(renderCatalog(targetWiki, countsWithheld));
                 }
-                return describeClass(classReference, targetWiki, guest);
+                return describeClass(classReference, targetWiki, countsWithheld);
             } catch (MCPAccessDeniedException e) {
                 return MCPToolSupport.errorResult(e.getMessage());
             }
@@ -361,16 +367,16 @@ public class MCPGetSchemaTool implements MCPTool
      * so such a row is kept when that location authorizes.
      *
      * <p>The counts are aggregates taken before any rights check on the counted instances, so printing them
-     * would tell an anonymous caller how many objects of a class exist in documents it cannot view. A guest
-     * caller therefore gets the class names only, and a footer without the upper-bound caveat that has
-     * nothing left to qualify.</p>
+     * would tell the caller how many objects of a class exist in documents it cannot view. A caller from whom
+     * counts are withheld therefore gets the class names only, and a footer without the upper-bound caveat that
+     * has nothing left to qualify.</p>
      *
      * @param targetWiki the resolved wiki id the call operates on
-     * @param guest whether the caller is unauthenticated
+     * @param countsWithheld whether counts are withheld from the caller
      * @return the rendered catalog text
      * @throws QueryException if the catalog query fails
      */
-    private String renderCatalog(String targetWiki, boolean guest) throws QueryException
+    private String renderCatalog(String targetWiki, boolean countsWithheld) throws QueryException
     {
         List<Object[]> rows =
             this.rowQuery.rows(CATALOG_QUERY, targetWiki, Map.of(), MCPRowQuery.MAX_FETCH_PER_QUERY);
@@ -382,7 +388,7 @@ public class MCPGetSchemaTool implements MCPTool
                 continue;
             }
             lines.add(INDENT + MCPToolSupport.stripLineBreaks(className)
-                + (guest ? "" : countSuffix(((Number) columns[1]).longValue())));
+                + (countsWithheld ? "" : countSuffix(((Number) columns[1]).longValue())));
         }
         if (lines.isEmpty()) {
             return "No classes with instances found in wiki " + QUOTE + targetWiki + QUOTE + PERIOD;
@@ -391,7 +397,7 @@ public class MCPGetSchemaTool implements MCPTool
         // budget cut - a truncated catalog needs its "upper bounds"/"may be incomplete" caveats the most.
         StringBuilder catalog = new StringBuilder(MCPSourceText.budgeted("CLASSES with instances in wiki " + QUOTE
             + targetWiki + QUOTE + ":" + DOUBLE_NEW_LINE + String.join(NEW_LINE, lines)));
-        catalog.append(DOUBLE_NEW_LINE).append(guest ? CATALOG_USAGE_NOTES : CATALOG_FOOTER);
+        catalog.append(DOUBLE_NEW_LINE).append(countsWithheld ? CATALOG_USAGE_NOTES : CATALOG_FOOTER);
         if (rows.size() >= MCPRowQuery.MAX_FETCH_PER_QUERY) {
             catalog.append(NEW_LINE).append(CATALOG_CEILING_NOTE);
         }
@@ -408,19 +414,20 @@ public class MCPGetSchemaTool implements MCPTool
      * a missing document or one that defines no fields, counts its instances and renders the header plus
      * the {@link MCPSchemaText} block.
      *
-     * <p>The instance count is not rights-filtered, so it would tell an anonymous caller how many objects of
-     * the class exist in documents it cannot view. For a guest caller the count query is not run and the
-     * {@code Instances:} line is omitted.</p>
+     * <p>The instance count is not rights-filtered, so it would tell the caller how many objects of the class
+     * exist in documents it cannot view. For a caller from whom counts are withheld the count query is not run
+     * and the {@code Instances:} line is omitted.</p>
      *
      * @param classReference the raw {@code class} argument
      * @param targetWiki the resolved wiki id the call operates on
-     * @param guest whether the caller is unauthenticated
+     * @param countsWithheld whether counts are withheld from the caller
      * @return the tool result
      * @throws MCPAccessDeniedException when the reference fails the reach gate, the rights check or the
      *     space filter, or contradicts the {@code wiki} parameter with an explicit wiki prefix
      * @throws QueryException if the instance-count query fails
      */
-    private McpSchema.CallToolResult describeClass(String classReference, String targetWiki, boolean guest)
+    private McpSchema.CallToolResult describeClass(String classReference, String targetWiki,
+        boolean countsWithheld)
         throws MCPAccessDeniedException, QueryException
     {
         DocumentReference ref =
@@ -439,7 +446,7 @@ public class MCPGetSchemaTool implements MCPTool
         }
         String localClassName = this.localSerializer.serialize(ref);
         String header = "CLASS " + MCPToolSupport.stripLineBreaks(localClassName);
-        if (!guest) {
+        if (!countsWithheld) {
             header += NEW_LINE + "Instances: " + countInstances(targetWiki, localClassName)
                 + " (upper bound; rights apply when reading them)";
         }

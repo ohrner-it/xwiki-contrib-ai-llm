@@ -147,6 +147,38 @@
             <artifactId>xwiki-platform-oldcore</artifactId>
             <version>${platform.version}</version>
         </dependency>
+        <!-- Delegated access: switching asynchronous rendering off and refusing older rendering cache entries in a
+             delegated request. -->
+        <dependency>
+            <groupId>org.xwiki.platform</groupId>
+            <artifactId>xwiki-platform-rendering-async-api</artifactId>
+            <version>${platform.version}</version>
+        </dependency>
+        <dependency>
+            <groupId>org.xwiki.commons</groupId>
+            <artifactId>xwiki-commons-cache-api</artifactId>
+            <version>${commons.version}</version>
+        </dependency>
+        <!-- Delegated access: a save that would need more than the AI user may grant is refused. -->
+        <dependency>
+            <groupId>org.xwiki.platform</groupId>
+            <artifactId>xwiki-platform-security-requiredrights-api</artifactId>
+            <version>${platform.version}</version>
+        </dependency>
+        <!-- The analyzers of the required rights API, which the check of delegated saves needs. -->
+        <dependency>
+            <groupId>org.xwiki.platform</groupId>
+            <artifactId>xwiki-platform-security-requiredrights-default</artifactId>
+            <version>${platform.version}</version>
+            <scope>runtime</scope>
+        </dependency>
+        <!-- The Solr query language, which query_documents uses. -->
+        <dependency>
+            <groupId>org.xwiki.platform</groupId>
+            <artifactId>xwiki-platform-search-solr-query</artifactId>
+            <version>${platform.version}</version>
+            <scope>runtime</scope>
+        </dependency>
         <!-- UserReference resolver and serializer: the query_documents author filter normalizes to the form the
              Solr author field stores, and the MCP configuration page authorship reads the effective author. -->
         <dependency>

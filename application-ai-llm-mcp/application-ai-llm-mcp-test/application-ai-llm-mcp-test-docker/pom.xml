@@ -67,6 +67,28 @@
       <version>${project.version}</version>
       <scope>test</scope>
     </dependency>
+    <!-- Scripts in the pages of the delegation tests: the minimal distribution of the tests has no Velocity macro. -->
+    <dependency>
+      <groupId>org.xwiki.platform</groupId>
+      <artifactId>xwiki-platform-rendering-macro-velocity</artifactId>
+      <version>${platform.version}</version>
+      <scope>runtime</scope>
+    </dependency>
+    <!-- Routes the audit logger of delegated access to a file in the delegation tests, as the documented logging
+         configuration does. -->
+    <dependency>
+      <groupId>org.xwiki.platform</groupId>
+      <artifactId>xwiki-platform-rendering-macro-groovy</artifactId>
+      <version>${platform.version}</version>
+      <scope>runtime</scope>
+    </dependency>
+    <!-- Added to WEB-INF/lib by the delegation tests (see delegation.AllIT), which take its version from here. -->
+    <dependency>
+      <groupId>org.xwiki.contrib.llm</groupId>
+      <artifactId>application-ai-llm-mcp-delegation</artifactId>
+      <version>${project.version}</version>
+      <scope>test</scope>
+    </dependency>
     <dependency>
       <groupId>org.xwiki.platform</groupId>
       <artifactId>xwiki-platform-test-docker</artifactId>

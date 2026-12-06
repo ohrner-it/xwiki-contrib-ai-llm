@@ -47,6 +47,9 @@ import org.xwiki.stability.Unstable;
  * {@code WWW-Authenticate} header that points to that metadata document so that MCP clients can discover the
  * OIDC Provider as the required authorization server. Otherwise the {@code 401} carries no such header.</p>
  *
+ * <p>When delegated access is configured in {@code xwiki.properties}, every method answers {@code 404}: the
+ * delegated endpoint ({@link DelegatedMCPResource}) is served instead.</p>
+ *
  * @version $Id$
  * @since 0.8
  */

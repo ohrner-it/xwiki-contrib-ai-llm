@@ -42,6 +42,7 @@ import org.xwiki.contrib.llm.mcp.MCPReachAwareParams;
 import org.xwiki.contrib.llm.mcp.MCPTool;
 import org.xwiki.contrib.llm.mcp.MCPToolSupport;
 import org.xwiki.contrib.llm.mcp.MCPWikiReach;
+import org.xwiki.contrib.llm.mcp.internal.access.MCPCountDisclosure;
 import org.xwiki.model.reference.DocumentReferenceResolver;
 import org.xwiki.query.Query;
 import org.xwiki.query.QueryException;
@@ -266,6 +267,9 @@ public class MCPQueryDocumentsTool implements MCPTool
     private DocumentAccessBridge documentAccessBridge;
 
     @Inject
+    private MCPCountDisclosure countDisclosure;
+
+    @Inject
     @Named("current")
     private DocumentReferenceResolver<String> referenceResolver;
 
@@ -348,8 +352,9 @@ public class MCPQueryDocumentsTool implements MCPTool
         return """
             NOTES
                 The total is an upper bound: it can include documents you are not allowed to view, so
-                later pages may contain fewer results than expected. Unauthenticated callers get no
-                match counts: the footer only reports the viewable documents shown and a continue offset.
+                later pages may contain fewer results than expected. Unauthenticated callers and
+                delegated requests get no match counts: the footer only reports the viewable documents
+                shown and a continue offset.
 
                 Each result's Language: line names its content language; a "(translation)" suffix marks
                 a translation row - read or edit it with its locale (get_document / edit_document
@@ -433,6 +438,9 @@ public class MCPQueryDocumentsTool implements MCPTool
         query.setLimit(request.limit());
         query.setOffset(request.offset());
         query.bindValue("qf", QF_WEIGHTS);
+        // No field may be named in the query: a fielded query on object values would test values the caller may not
+        // read through the object tools, such as those of classes holding credentials.
+        query.bindValue("uf", "-*");
         query.bindValue(TIME_ALLOWED_KEY, TIME_ALLOWED_MS);
 
         bindSort(query, request.sort(), browse);
@@ -538,11 +546,11 @@ public class MCPQueryDocumentsTool implements MCPTool
     }
 
     /**
-     * Formats the rights-filtered result page followed by its count/paging footer. Whether the caller is a
-     * guest (no current user) is resolved once here: Solr's match count is taken before the rights
-     * post-filter, so reporting it would tell an anonymous caller whether, and how often, a term occurs in
-     * content it cannot view. Guest callers therefore get the count-free variants of the empty-page message
-     * and of the footer.
+     * Formats the rights-filtered result page followed by its count/paging footer. Whether counts are withheld
+     * from the caller ({@link MCPCountDisclosure}) is resolved once here: Solr's match count is taken before the
+     * rights post-filter, so reporting it would tell the caller whether, and how often, a term occurs in content
+     * it cannot view. Guest callers and delegated requests therefore get the count-free variants of the
+     * empty-page message and of the footer.
      *
      * @param response the query response, possibly {@code null}
      * @param request the parsed search request
@@ -551,10 +559,10 @@ public class MCPQueryDocumentsTool implements MCPTool
      */
     private String formatResults(QueryResponse response, SearchRequest request)
     {
-        boolean guest = this.documentAccessBridge.getCurrentUserReference() == null;
+        boolean countsWithheld = this.countDisclosure.isWithheld();
         List<SolrDocument> documents = response != null ? response.getResults() : null;
         if (CollectionUtils.isEmpty(documents)) {
-            return emptyResultsMessage(response, request, guest);
+            return emptyResultsMessage(response, request, countsWithheld);
         }
 
         Map<String, Map<String, List<String>>> highlighting = response.getHighlighting();
@@ -569,8 +577,8 @@ public class MCPQueryDocumentsTool implements MCPTool
             appendDocument(sb, documents.get(i), highlighting, showScore);
         }
         String body = sb.toString().trim() + DOUBLE_NEW_LINE;
-        if (guest) {
-            return body + buildGuestFooter(documents.size(), request);
+        if (countsWithheld) {
+            return body + buildCountFreeFooter(documents.size(), request);
         }
         // numFound can never be smaller than the returned page in a real Solr response; the floor only
         // guards against a degenerate executor.
@@ -583,22 +591,22 @@ public class MCPQueryDocumentsTool implements MCPTool
      * stepped past the last result, or a continue hint when the rights post-filter emptied a page that
      * is within range (raw matches exist but none on this page are viewable).
      *
-     * <p>A guest caller always gets the plain not-found message. The paging error and the continue hint
-     * both derive from Solr's match count, which is taken before the rights post-filter: either one would
-     * tell an anonymous caller whether, and how often, a term occurs in content it cannot view. For a guest
-     * "nothing matches" and "matches exist but none are viewable" are therefore indistinguishable.</p>
+     * <p>A caller from whom counts are withheld always gets the plain not-found message. The paging error and
+     * the continue hint both derive from Solr's match count, which is taken before the rights post-filter:
+     * either one would tell the caller whether, and how often, a term occurs in content it cannot view. For such
+     * a caller "nothing matches" and "matches exist but none are viewable" are therefore indistinguishable.</p>
      *
      * @param response the query response, possibly {@code null}
      * @param request the parsed search request
-     * @param guest whether the caller is unauthenticated
+     * @param countsWithheld whether counts are withheld from the caller
      * @return the agent-facing message
-     * @throws IllegalArgumentException when the offset is beyond the last result and the caller is not a guest
+     * @throws IllegalArgumentException when the offset is beyond the last result and counts are not withheld
      */
-    private String emptyResultsMessage(QueryResponse response, SearchRequest request, boolean guest)
+    private String emptyResultsMessage(QueryResponse response, SearchRequest request, boolean countsWithheld)
     {
         long total = response != null && response.getResults() != null
             ? response.getResults().getNumFound() : 0;
-        if (!guest && total > 0) {
+        if (!countsWithheld && total > 0) {
             if (request.offset() >= total) {
                 throw new IllegalArgumentException("offset " + request.offset()
                     + " is beyond the last result (" + total + " total matches). Use an offset below "
@@ -642,17 +650,17 @@ public class MCPQueryDocumentsTool implements MCPTool
     }
 
     /**
-     * Builds the trailing paging line for a guest (unauthenticated) caller. Solr's match count is taken
+     * Builds the trailing paging line for a caller from whom counts are withheld. Solr's match count is taken
      * before the rights post-filter, so printing it - or letting the presence of the continue hint or of the
-     * limit-capped note depend on it - would tell an anonymous caller whether, and how often, a term occurs
-     * in content it cannot view. This variant only reports the viewable documents of this page and always
+     * limit-capped note depend on it - would tell the caller whether, and how often, a term occurs in content
+     * it cannot view. This variant only reports the viewable documents of this page and always
      * offers the next offset, stepping by {@code limit} like {@link #buildFooter(long, int, SearchRequest)}.
      *
      * @param shown the number of documents in this page after the rights post-filter
      * @param request the parsed search request
      * @return the footer line
      */
-    private String buildGuestFooter(int shown, SearchRequest request)
+    private String buildCountFreeFooter(int shown, SearchRequest request)
     {
         long nextOffset = (long) request.offset() + request.limit();
         String footer = "Showing " + shown + (shown == 1 ? " viewable document" : " viewable documents")

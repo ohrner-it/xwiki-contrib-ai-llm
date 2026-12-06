@@ -19,18 +19,26 @@
  */
 package org.xwiki.contrib.llm.mcp.test.ui;
 
+import java.util.List;
+import java.util.Map;
+
 import org.junit.jupiter.api.Order;
 import org.junit.jupiter.api.Test;
 import org.xwiki.contrib.llm.mcp.test.po.MCPAdministrationSectionPage;
 import org.xwiki.model.reference.DocumentReference;
+import org.xwiki.model.reference.SpaceReference;
+import org.xwiki.model.reference.WikiReference;
+import org.xwiki.rest.model.jaxb.Page;
 import org.xwiki.test.docker.junit5.TestReference;
 import org.xwiki.test.docker.junit5.UITest;
 import org.xwiki.test.ui.TestUtils;
 
 import static org.hamcrest.MatcherAssert.assertThat;
+import static org.hamcrest.Matchers.containsString;
 import static org.hamcrest.Matchers.hasItem;
 import static org.hamcrest.Matchers.not;
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 /**
@@ -47,11 +55,19 @@ class MCPIT
 
     private static final String WRITE_TOOL = "write_document";
 
+    private static final String EDIT_TOOL = "edit_document";
+
     private static final String ADMIN_USER = "McpAdmin";
 
     private static final String PROJECT_USER = "McpProjectMember";
 
     private static final String TEAM_USER = "McpTeamMember";
+
+    private static String content(TestUtils setup, DocumentReference reference) throws Exception
+    {
+        Page page = setup.rest().get(reference);
+        return page.getContent();
+    }
 
     @Test
     @Order(1)
@@ -140,5 +156,35 @@ class MCPIT
         assertEquals(403, notPilot.status());
         assertEquals("The MCP server of this wiki does not serve this account. Ask the wiki administrator for "
             + "access.", notPilot.body());
+    }
+
+    @Test
+    @Order(4)
+    void pagesWithScriptsAreChangedOnlyThroughTheToolsWithScript(TestUtils setup) throws Exception
+    {
+        setup.loginAsSuperAdmin();
+        setup.setRightsOnSpace(new SpaceReference("Scripts", new WikiReference("xwiki")), "", "XWiki." + USER,
+            "script", true);
+        DocumentReference scriptPage = new DocumentReference("xwiki", "Scripts", "Page");
+        String scriptContent = "Before.\n\n{{velocity}}1{{/velocity}}";
+        setup.rest().savePage(scriptPage, scriptContent, "Scripts");
+        MCPAdministrationSectionPage.gotoPage().setToolEnabled(EDIT_TOOL, true)
+            .setToolEnabled(EDIT_TOOL + "_with_script", true).clickSave();
+        MCPClient client = new MCPClient(setup.rest().getBaseURL(), "xwiki");
+        Map<String, Object> edit = Map.of("reference", "Scripts.Page",
+            "edits", List.of(Map.of("old_string", "Before.", "new_string", "After.")));
+
+        // So that changing a script is always a call of its own, which the MCP client can ask to confirm.
+        assertThat(client.callTool(USER, PASSWORD, EDIT_TOOL, edit).toolText(),
+            containsString("only write_document_with_script"));
+        assertEquals(scriptContent, content(setup, scriptPage));
+        assertThat(client.callTool(USER, PASSWORD, WRITE_TOOL,
+            Map.of("reference", "Scripts.New", "content", "{{velocity}}1{{/velocity}}")).toolText(),
+            containsString("only write_document_with_script"));
+        assertFalse(setup.rest().exists(new DocumentReference("xwiki", "Scripts", "New")));
+
+        MCPClient.Answer edited = client.callTool(USER, PASSWORD, EDIT_TOOL + "_with_script", edit);
+        assertFalse(edited.isToolError(), edited.body());
+        assertEquals("After.\n\n{{velocity}}1{{/velocity}}", content(setup, scriptPage));
     }
 }

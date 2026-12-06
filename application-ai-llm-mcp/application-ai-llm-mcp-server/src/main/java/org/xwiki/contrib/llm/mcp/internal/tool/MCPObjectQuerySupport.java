@@ -27,6 +27,7 @@ import java.util.Date;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 import java.util.stream.Collectors;
 
 import org.apache.commons.lang3.StringUtils;
@@ -92,6 +93,17 @@ final class MCPObjectQuerySupport
      * See {@link #PASSWORD_TYPE}.
      */
     static final String BOOLEAN_TYPE = "Boolean";
+
+    /**
+     * The wiki-local full names of the classes whose objects hold credentials outside Password fields: the clients,
+     * consents and tokens of the OpenID Connect provider and authenticator and of OAuth2. Package-private because
+     * {@link MCPObjectWriteSupport} never writes them either.
+     */
+    static final Set<String> CREDENTIAL_CLASSES = Set.of("XWiki.OIDC.ConsentClass",
+        "XWiki.OIDC.Provider.ClientClass", "XWiki.OIDC.ClientConfigurationClass",
+        "XWiki.OIDC.ClientsConfigurationClass", "XWiki.OIDC.UserClass", "XWiki.OAuth2.TokenClass");
+
+    private static final String USERS_CLASS = "XWiki.XWikiUsers";
 
     private static final String EQUALS_OP = "=";
 
@@ -804,5 +816,17 @@ final class MCPObjectQuerySupport
      */
     private record SortSpec(String entity, String field, String direction)
     {
+    }
+
+    /**
+     * Tells whether the objects of a class are never returned: those holding credentials outside Password fields
+     * ({@link #CREDENTIAL_CLASSES}), which must not reach an AI client, and user accounts, which hold personal data.
+     *
+     * @param localClassName the wiki-local serialized class name
+     * @return whether objects of the class are never returned
+     */
+    static boolean isUnreadableClass(String localClassName)
+    {
+        return CREDENTIAL_CLASSES.contains(localClassName) || USERS_CLASS.equals(localClassName);
     }
 }

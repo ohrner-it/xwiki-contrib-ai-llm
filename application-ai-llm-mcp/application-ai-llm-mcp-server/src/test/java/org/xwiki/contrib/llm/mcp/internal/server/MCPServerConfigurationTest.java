@@ -667,6 +667,28 @@ class MCPServerConfigurationTest
     }
 
     @Test
+    void earlierRevisionsAreRefusedWithoutConfiguration() throws Exception
+    {
+        mockConfigDocument(SUB_WIKI);
+        when(this.configDoc.getXObject(classRef(SUB_WIKI))).thenReturn(null);
+        assertFalse(this.mcpServerConfiguration.isOldRevisionsAllowed(SUB_WIKI));
+
+        // A configuration saved before the setting existed has no value for it.
+        when(this.configDoc.getXObject(classRef(SUB_WIKI))).thenReturn(this.configObject);
+        assertFalse(this.mcpServerConfiguration.isOldRevisionsAllowed(SUB_WIKI));
+    }
+
+    @Test
+    void earlierRevisionsAreAllowedWhenTheConfigurationSaysSo() throws Exception
+    {
+        mockConfigDocument(SUB_WIKI);
+        when(this.configDoc.getXObject(classRef(SUB_WIKI))).thenReturn(this.configObject);
+        when(this.configObject.getIntValue(MCPServerConfiguration.FIELD_ALLOW_OLD_REVISIONS)).thenReturn(1);
+
+        assertTrue(this.mcpServerConfiguration.isOldRevisionsAllowed(SUB_WIKI));
+    }
+
+    @Test
     void isRenderedContentAllowedFailsOpenWhenReadThrows() throws Exception
     {
         when(this.xwiki.getDocument(any(DocumentReference.class), eq(this.context)))

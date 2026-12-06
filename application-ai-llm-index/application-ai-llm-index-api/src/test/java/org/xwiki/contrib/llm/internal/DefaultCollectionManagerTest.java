@@ -61,6 +61,7 @@ import org.xwiki.test.junit5.LogCaptureExtension;
 import org.xwiki.test.junit5.mockito.InjectMockComponents;
 import org.xwiki.test.junit5.mockito.MockComponent;
 import org.xwiki.user.group.GroupManager;
+import org.xwiki.user.group.WikiTarget;
 
 import com.xpn.xwiki.XWikiContext;
 import com.xpn.xwiki.XWikiException;
@@ -710,6 +711,47 @@ class DefaultCollectionManagerTest
         assertEquals(Set.of("document1", "document2"),
             result.stream().map(Context::documentId).collect(Collectors.toSet()));
         verifyNoInteractions(this.oldcore.getMockAuthorizationManager());
+    }
+
+    @Test
+    void hasAccessChecksTheGroupsOfTheGivenUser() throws Exception
+    {
+        DocumentReference alice = new DocumentReference("xwiki", "XWiki", "Alice");
+        DocumentReference bob = new DocumentReference("xwiki", "XWiki", "Bob");
+        DocumentReference projectGroup = new DocumentReference("xwiki", "XWiki", "ProjectGroup");
+        Collection collection = mock(Collection.class);
+        when(collection.getQueryGroups()).thenReturn("XWiki.ProjectGroup, XWiki.OtherGroup");
+        when(this.groupManager.getGroups(alice, WikiTarget.ENTITY_AND_CURRENT, true)).thenReturn(List.of(projectGroup));
+        when(this.groupManager.getGroups(bob, WikiTarget.ENTITY_AND_CURRENT, true)).thenReturn(List.of());
+
+        assertTrue(this.collectionManager.hasAccess(collection, alice));
+        assertFalse(this.collectionManager.hasAccess(collection, bob));
+    }
+
+    @Test
+    void hasAccessGrantsAnyUserACollectionThatAllowsGuests()
+    {
+        DocumentReference bob = new DocumentReference("xwiki", "XWiki", "Bob");
+        Collection collection = mock(Collection.class);
+        when(collection.getAllowGuests()).thenReturn(true);
+
+        assertTrue(this.collectionManager.hasAccess(collection, bob));
+    }
+
+    @Test
+    void aCollectionThatAllowsGuestsHasOnlyTheMembersOfItsQueryGroupsAsMembers() throws Exception
+    {
+        DocumentReference alice = new DocumentReference("xwiki", "XWiki", "Alice");
+        DocumentReference bob = new DocumentReference("xwiki", "XWiki", "Bob");
+        DocumentReference projectGroup = new DocumentReference("xwiki", "XWiki", "ProjectGroup");
+        Collection collection = mock(Collection.class);
+        when(collection.getAllowGuests()).thenReturn(true);
+        when(collection.getQueryGroups()).thenReturn("XWiki.ProjectGroup");
+        when(this.groupManager.getGroups(alice, WikiTarget.ENTITY_AND_CURRENT, true)).thenReturn(List.of(projectGroup));
+        when(this.groupManager.getGroups(bob, WikiTarget.ENTITY_AND_CURRENT, true)).thenReturn(List.of());
+
+        assertTrue(this.collectionManager.isQueryGroupMember(collection, alice));
+        assertFalse(this.collectionManager.isQueryGroupMember(collection, bob));
     }
 
     @Test

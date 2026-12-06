@@ -50,5 +50,20 @@
             <version>${platform.version}</version>
             <scope>test</scope>
         </dependency>
+        <!-- The rendering script service, which escapes values in the notices, in the page tests. -->
+        <dependency>
+            <groupId>org.xwiki.platform</groupId>
+            <artifactId>xwiki-platform-rendering-xwiki</artifactId>
+            <version>${platform.version}</version>
+            <type>test-jar</type>
+            <scope>test</scope>
+        </dependency>
+        <!-- The info macro of the notices of the administration section, in the page tests. -->
+        <dependency>
+            <groupId>org.xwiki.rendering</groupId>
+            <artifactId>xwiki-rendering-macro-message</artifactId>
+            <version>${rendering.version}</version>
+            <scope>test</scope>
+        </dependency>
     </dependencies>
 </project>

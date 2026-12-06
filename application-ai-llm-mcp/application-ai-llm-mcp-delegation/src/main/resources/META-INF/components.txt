@@ -1,0 +1,2 @@
+0:org.xwiki.contrib.llm.mcp.internal.delegation.wrapper.DelegationAuthorizationManager
+org.xwiki.contrib.llm.mcp.internal.delegation.wrapper.DelegationAuthorizationManagerActivator
