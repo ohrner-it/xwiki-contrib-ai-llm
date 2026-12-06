@@ -1,0 +1,13 @@
+{
+  "name": "application-ai-llm-chat-webjar",
+  "private": true,
+  "description": "Unit tests of the chat WebJar of the LLM application.",
+  "license": "LGPL-2.1-or-later",
+  "type": "module",
+  "scripts": {
+    "test": "vitest run"
+  },
+  "devDependencies": {
+    "vitest": "3.2.4"
+  }
+}

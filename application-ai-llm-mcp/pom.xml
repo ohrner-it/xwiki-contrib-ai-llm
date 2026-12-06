@@ -36,4 +36,12 @@
         <module>application-ai-llm-mcp-server</module>
         <module>application-ai-llm-mcp-ui</module>
     </modules>
+    <profiles>
+        <profile>
+            <id>integration-tests</id>
+            <modules>
+                <module>application-ai-llm-mcp-test</module>
+            </modules>
+        </profile>
+    </profiles>
 </project>

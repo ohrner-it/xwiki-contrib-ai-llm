@@ -38,4 +38,12 @@
     <module>application-ai-llm-models-ui</module>
     <module>application-ai-llm-models-internal</module>
   </modules>
+  <profiles>
+    <profile>
+      <id>integration-tests</id>
+      <modules>
+        <module>application-ai-llm-models-test</module>
+      </modules>
+    </profile>
+  </profiles>
 </project>
