@@ -23,6 +23,7 @@ import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 
 import javax.inject.Named;
 import javax.inject.Provider;
@@ -38,7 +39,11 @@ import org.xwiki.contrib.llm.mcp.MCPSourceText;
 import org.xwiki.contrib.llm.mcp.MCPTool;
 import org.xwiki.contrib.llm.mcp.MCPWikiReach;
 import org.xwiki.contrib.llm.mcp.internal.access.DefaultMCPRowQuery;
+import org.xwiki.contrib.llm.mcp.internal.access.MCPCountDisclosure;
 import org.xwiki.contrib.llm.mcp.internal.access.MCPSpaceFilter;
+import org.xwiki.contrib.llm.mcp.internal.delegation.DelegationConfiguration;
+import org.xwiki.contrib.llm.mcp.internal.delegation.DelegationContext;
+import org.xwiki.contrib.llm.mcp.internal.delegation.DelegationToolRules;
 import org.xwiki.model.reference.DocumentReference;
 import org.xwiki.model.reference.DocumentReferenceResolver;
 import org.xwiki.model.reference.EntityReference;
@@ -87,7 +92,7 @@ import static org.mockito.Mockito.when;
  * @version $Id$
  */
 @ComponentTest
-@ComponentList(DefaultMCPRowQuery.class)
+@ComponentList({ DefaultMCPRowQuery.class, MCPCountDisclosure.class, DelegationToolRules.class })
 class MCPGetSchemaToolTest extends AbstractMCPToolTest
 {
     private static final String WIKI = "xwiki";
@@ -107,10 +112,16 @@ class MCPGetSchemaToolTest extends AbstractMCPToolTest
     private MCPGetSchemaTool tool;
 
     @MockComponent
+    private DelegationConfiguration delegationConfiguration;
+
+    @MockComponent
     private QueryManager queryManager;
 
     @MockComponent
     private DocumentAccessBridge documentAccessBridge;
+
+    @MockComponent
+    private DelegationContext delegationContext;
 
     @MockComponent
     @Named("current")
@@ -318,6 +329,24 @@ class MCPGetSchemaToolTest extends AbstractMCPToolTest
             "The catalog hit the 2000-row fetch ceiling: classes beyond it are not listed."), output);
         assertTrue(output.contains("Counts are upper bounds"), output);
         assertTrue(output.contains("Output truncated at the ~6000-token cap."), output);
+    }
+
+    @Test
+    void aDelegatedRequestGetsTheCatalogOfItsReadableClassesWithoutCounts()
+    {
+        when(this.delegationContext.isDelegatedRequest()).thenReturn(true);
+        when(this.delegationConfiguration.getReadableClasses()).thenReturn(Set.of(BLOG_CLASS, USERS_CLASS));
+        this.catalogRows.add(new Object[] {BLOG_CLASS, 12L});
+        this.catalogRows.add(new Object[] {HIDDEN_CLASS, 5L});
+        // Listed, but never reached by a delegated request.
+        this.catalogRows.add(new Object[] {USERS_CLASS, 1L});
+
+        String output = callText(Map.of());
+
+        assertEquals("CLASSES with instances in wiki \"xwiki\":\n\n"
+            + "  Blog.BlogPostClass\n\n"
+            + "Only classes with at least one instance are listed.\n"
+            + "Use get_schema class=\"<reference>\" for a class's field definitions.", output);
     }
 
     @Test
@@ -664,7 +693,7 @@ class MCPGetSchemaToolTest extends AbstractMCPToolTest
     }
 
     @Test
-    void manPageTellsThatUnauthenticatedCallersGetNoInstanceCounts()
+    void manPageTellsWhichCallersGetNoInstanceCounts()
     {
         // The sentence sits in the NOTES shared by both man-page variants.
         for (boolean reach : List.of(true, false)) {
@@ -673,8 +702,8 @@ class MCPGetSchemaToolTest extends AbstractMCPToolTest
             String manPage = this.tool.getManPage();
             assertTrue(manPage.contains("""
                     Unauthenticated
-                        callers get no instance counts: the catalog lists class names only and the class
-                        view has no Instances line.
+                        callers and delegated requests get no instance counts: the catalog lists class names
+                        only and the class view has no Instances line.
                     """.stripTrailing()), manPage);
         }
     }

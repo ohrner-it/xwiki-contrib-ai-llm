@@ -40,6 +40,7 @@ import org.xwiki.contrib.llm.mcp.MCPTool;
 import org.xwiki.contrib.llm.mcp.MCPToolSupport;
 import org.xwiki.contrib.llm.mcp.MCPWikiReach;
 import org.xwiki.contrib.llm.mcp.internal.access.MCPRowQuery;
+import org.xwiki.contrib.llm.mcp.internal.delegation.DelegationToolRules;
 import org.xwiki.model.reference.DocumentReference;
 import org.xwiki.model.reference.EntityReferenceSerializer;
 import org.xwiki.model.reference.WikiReference;
@@ -276,6 +277,9 @@ public class MCPQueryObjectsTool implements MCPTool
     private static final MCPReachAwareParams PARAMS = MCPReachAwareParams.of(MCPQueryObjectsTool::params);
 
     @Inject
+    private DelegationToolRules toolRules;
+
+    @Inject
     private Logger logger;
 
     @Inject
@@ -400,6 +404,10 @@ public class MCPQueryObjectsTool implements MCPTool
         WikiReference wikiRef = new WikiReference(targetWiki);
         DocumentReference classRef =
             this.documentAccess.resolveAndAuthorize(request.classReference(), Right.VIEW, wikiRef);
+        String localClassName = this.localSerializer.serialize(classRef);
+        if (!this.toolRules.isClassReadable(localClassName)) {
+            return MCPToolSupport.errorResult(this.toolRules.getClassRefusal(localClassName));
+        }
         XWikiDocument classDoc = loadDocument(classRef, request.classReference());
         if (classDoc.isNew()) {
             return MCPToolSupport.errorResult(NO_SUCH_DOCUMENT_PREFIX
@@ -418,7 +426,7 @@ public class MCPQueryObjectsTool implements MCPTool
                 this.documentAccess.resolveAndAuthorize(request.document(), Right.VIEW, wikiRef));
         }
         MCPObjectQuerySupport.CompiledObjectQuery compiled = MCPObjectQuerySupport.compile(classDoc,
-            this.localSerializer.serialize(classRef), request.filters(), request.sort(), documentFullName);
+            localClassName, request.filters(), request.sort(), documentFullName);
         List<Object[]> rows = this.rowQuery.rows(compiled.statement(), targetWiki, compiled.binds(),
             MCPRowQuery.MAX_FETCH_PER_QUERY);
         boolean hitCeiling = rows.size() >= MCPRowQuery.MAX_FETCH_PER_QUERY;
@@ -444,7 +452,8 @@ public class MCPQueryObjectsTool implements MCPTool
      * Runs one document-only call (no {@code class}): resolves and authorizes the document exactly like
      * the class-scoped document restriction, runs the any-class inventory statement through the door,
      * authorizes every fetched row the same way, applies the same paging, and renders the objects grouped
-     * by class - class names and object numbers only, never a field value. The document version shown in
+     * by class - class names and object numbers only, never a field value; a delegated request sees only the
+     * classes it may read ({@link DelegationToolRules#isClassReadable}). The document version shown in
      * the header is the version every listed object was read at (a single document has a single version).
      *
      * @param request the parsed arguments
@@ -466,7 +475,9 @@ public class MCPQueryObjectsTool implements MCPTool
         List<Object[]> rows = this.rowQuery.rows(compiled.statement(), targetWiki, compiled.binds(),
             MCPRowQuery.MAX_FETCH_PER_QUERY);
         boolean hitCeiling = rows.size() >= MCPRowQuery.MAX_FETCH_PER_QUERY;
-        List<Object[]> authorized = authorizedRows(rows, wikiRef);
+        // A delegated request lists only the objects of the classes it may read.
+        List<Object[]> authorized = authorizedRows(rows, wikiRef).stream()
+            .filter(columns -> this.toolRules.isClassReadable((String) columns[2])).toList();
         int total = authorized.size();
         if (total == 0) {
             return emptyInventoryResult(docRef, localDocName, hitCeiling);

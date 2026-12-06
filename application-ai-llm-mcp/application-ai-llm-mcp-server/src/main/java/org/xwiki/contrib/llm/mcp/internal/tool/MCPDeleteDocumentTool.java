@@ -37,6 +37,7 @@ import org.xwiki.contrib.llm.mcp.MCPReachAwareParams;
 import org.xwiki.contrib.llm.mcp.MCPTool;
 import org.xwiki.contrib.llm.mcp.MCPToolSupport;
 import org.xwiki.contrib.llm.mcp.MCPWikiReach;
+import org.xwiki.contrib.llm.mcp.internal.access.MCPCountDisclosure;
 import org.xwiki.model.reference.DocumentReference;
 import org.xwiki.model.reference.EntityReferenceSerializer;
 import org.xwiki.query.Query;
@@ -180,6 +181,9 @@ public class MCPDeleteDocumentTool implements MCPTool
      * no cross-wiki capability is surfaced.
      */
     private static final MCPReachAwareParams PARAMS = MCPReachAwareParams.of(MCPDeleteDocumentTool::params);
+
+    @Inject
+    private MCPCountDisclosure countDisclosure;
 
     @Inject
     private Logger logger;
@@ -513,7 +517,8 @@ public class MCPDeleteDocumentTool implements MCPTool
     /**
      * Builds the refusal for a space home page with children, running the count variant of the children
      * lookup so the message reports the accurate child count (including hidden documents and
-     * translations, matching the platform's own count).
+     * translations, matching the platform's own count); the count is withheld from the callers
+     * {@link MCPCountDisclosure} names, as it includes children they may not view.
      *
      * @param ref the resolved document reference
      * @param reference the original reference string, for the refusal message
@@ -522,6 +527,12 @@ public class MCPDeleteDocumentTool implements MCPTool
      */
     private McpSchema.CallToolResult childRefusal(DocumentReference ref, String reference) throws QueryException
     {
+        if (this.countDisclosure.isWithheld()) {
+            // The count includes children the caller may not view.
+            return MCPToolSupport.errorResult(REFUSING_TO_DELETE + MCPTextGuards.fragment(reference) + QUOTE
+                + ": it is the home page of a space with child pages. Deleting it would orphan them. Delete or move "
+                + "the children first - there is no recursive delete.");
+        }
         Query countQuery = this.queryManager.createQuery(COUNT_STATEMENT, Query.XWQL);
         countQuery.setWiki(ref.getWikiReference().getName());
         bindChildParams(countQuery, ref);
