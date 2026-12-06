@@ -28,12 +28,16 @@ import org.xwiki.bridge.DocumentAccessBridge;
 import org.xwiki.contrib.llm.mcp.MCPDocumentAccess;
 import org.xwiki.contrib.llm.mcp.MCPTool;
 import org.xwiki.contrib.llm.mcp.MCPWikiReach;
+import org.xwiki.contrib.llm.mcp.internal.delegation.DelegationConfiguration;
+import org.xwiki.contrib.llm.mcp.internal.delegation.DelegationContext;
+import org.xwiki.contrib.llm.mcp.internal.delegation.DelegationToolRules;
 import org.xwiki.diff.DiffException;
 import org.xwiki.model.reference.DocumentReference;
 import org.xwiki.model.reference.EntityReferenceSerializer;
 import org.xwiki.model.reference.WikiReference;
 import org.xwiki.security.authorization.Right;
 import org.xwiki.test.LogLevel;
+import org.xwiki.test.annotation.ComponentList;
 import org.xwiki.test.junit5.LogCaptureExtension;
 import org.xwiki.test.junit5.mockito.ComponentTest;
 import org.xwiki.test.junit5.mockito.InjectMockComponents;
@@ -61,6 +65,7 @@ import static org.xwiki.contrib.llm.mcp.internal.tool.MCPToolTestUtils.textOf;
  * @version $Id$
  */
 @ComponentTest
+@ComponentList(DelegationToolRules.class)
 class MCPGetHistoryToolDiffFailureTest extends AbstractMCPToolTest
 {
     private static final String REF = "Sandbox.WebHome";
@@ -72,6 +77,12 @@ class MCPGetHistoryToolDiffFailureTest extends AbstractMCPToolTest
 
     @InjectMockComponents
     private MCPGetHistoryTool tool;
+
+    @MockComponent
+    private DelegationContext delegationContext;
+
+    @MockComponent
+    private DelegationConfiguration delegationConfiguration;
 
     @MockComponent
     private MCPDocumentAccess documentAccess;

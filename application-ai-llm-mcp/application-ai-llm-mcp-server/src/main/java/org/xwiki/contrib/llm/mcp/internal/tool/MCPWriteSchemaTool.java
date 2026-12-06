@@ -36,6 +36,7 @@ import org.xwiki.contrib.llm.mcp.MCPTool;
 import org.xwiki.contrib.llm.mcp.MCPToolSupport;
 import org.xwiki.contrib.llm.mcp.MCPWikiReach;
 import org.xwiki.contrib.llm.mcp.internal.access.MCPRowQuery;
+import org.xwiki.contrib.llm.mcp.internal.delegation.DelegationToolRules;
 import org.xwiki.model.reference.DocumentReference;
 import org.xwiki.model.reference.EntityReferenceSerializer;
 
@@ -144,6 +145,9 @@ public class MCPWriteSchemaTool implements MCPTool
      * no cross-wiki capability is surfaced.
      */
     private static final MCPReachAwareParams PARAMS = MCPReachAwareParams.of(MCPWriteSchemaTool::params);
+
+    @Inject
+    private DelegationToolRules toolRules;
 
     @Inject
     private Logger logger;
@@ -517,6 +521,9 @@ public class MCPWriteSchemaTool implements MCPTool
             return MCPToolSupport.errorResult(REFUSING_PREFIX + "class " + QUOTE + strip(localName) + QUOTE
                 + ": this class defines access rights, group membership, user accounts or wiki "
                 + "configuration. Manage it in the wiki UI.");
+        }
+        if (!this.toolRules.isClassWritable(localName)) {
+            return MCPToolSupport.errorResult(this.toolRules.getClassRefusal(localName));
         }
         return null;
     }
