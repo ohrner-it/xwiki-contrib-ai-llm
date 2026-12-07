@@ -36,18 +36,19 @@ import org.xwiki.security.authorization.Right;
 import com.xpn.xwiki.doc.XWikiDocument;
 
 /**
- * Decides whether a delegated request may save a document. The AI user saves as itself, so it becomes the author
- * whose rights the scripts of the document run with afterwards; a document that needs more than the AI user may
+ * Decides whether a delegated request may save or delete a document. The AI user saves as itself, so it becomes the
+ * author whose rights the scripts of the document run with afterwards; a document that needs more than the AI user may
  * grant would lose rights or break. XWiki's required rights analysis of the document before and after the change
  * decides:
  * <ul>
  *   <li>A document that needs programming or administration right before or after the change is read-only.</li>
- *   <li>A document that needs script right before or after the change can be changed only through the script tool
+ *   <li>A document that needs script right before or after the change can be changed only through the tools with script
  *       ({@link DelegationContext#runAsScriptWrite}), and only where the AI user and the principal both have script
  *       right. An analysis that needs a review (it cannot tell whether script right is needed, or whether script
  *       right is enough) refuses the change, unless the configuration counts such a result as needing script right
  *       ({@link DelegationConfiguration#isAmbiguousAnalysisScript}).</li>
- *   <li>The profile of the AI user is never changed.</li>
+ *   <li>The profile of the AI user is never changed, nor deleted ({@link #checkDeletion}); other deletions follow the
+ *       rights of the AI user and the principal.</li>
  * </ul>
  *
  * @version $Id$
@@ -75,6 +76,9 @@ public class DelegationWriteGuard
         PROGRAMMING
     }
 
+    private static final String AGENT_PROFILE =
+        "The profile of the AI user cannot be changed or deleted through this endpoint.";
+
     @Inject
     private RequiredRightAnalyzer<XWikiDocument> analyzer;
 
@@ -96,7 +100,7 @@ public class DelegationWriteGuard
     public String check(XWikiDocument document)
     {
         if (document.getDocumentReference().equals(this.configuration.getAgentUser())) {
-            return "The profile of the AI user cannot be changed through this endpoint.";
+            return AGENT_PROFILE;
         }
         Need need;
         try {
@@ -112,6 +116,18 @@ public class DelegationWriteGuard
             case SCRIPT -> checkScriptWrite(document);
             default -> null;
         };
+    }
+
+    /**
+     * Checks a deletion of the current delegated request. Deleting creates no script, so it follows the rights of the
+     * AI user and the principal like any deletion; only the profile of the AI user is never deleted.
+     *
+     * @param document the document about to be deleted; only its reference is used
+     * @return the reason to refuse the deletion, or {@code null} when it may proceed
+     */
+    public String checkDeletion(XWikiDocument document)
+    {
+        return document.getDocumentReference().equals(this.configuration.getAgentUser()) ? AGENT_PROFILE : null;
     }
 
     /**
@@ -132,7 +148,9 @@ public class DelegationWriteGuard
     private String checkScriptWrite(XWikiDocument document)
     {
         if (!this.context.isScriptWrite()) {
-            return "This page contains scripts or needs script right: change it with the write_script tool.";
+            return "This page contains scripts or needs script right: only write_document_with_script, "
+                + "edit_document_with_script and write_object_with_script can change it, where both you and the AI "
+                + "user have script right.";
         }
         // Within a script write, the check of the AI user's script right also checks the principal's.
         if (!this.authorization.hasAccess(Right.SCRIPT, this.configuration.getAgentUser(),

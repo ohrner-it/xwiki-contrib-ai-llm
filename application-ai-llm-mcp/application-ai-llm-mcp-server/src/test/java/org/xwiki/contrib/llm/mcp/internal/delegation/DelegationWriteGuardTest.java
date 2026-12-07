@@ -58,7 +58,15 @@ class DelegationWriteGuardTest
         + "through this endpoint. Ask a user with that right to change it.";
 
     private static final String USE_SCRIPT_TOOL =
-        "This page contains scripts or needs script right: change it with the write_script tool.";
+        "This page contains scripts or needs script right: only write_document_with_script, "
+            + "edit_document_with_script and write_object_with_script can change it, where both you and the AI user "
+            + "have script right.";
+
+    private static final String AGENT_PROFILE =
+        "The profile of the AI user cannot be changed or deleted through this endpoint.";
+
+    private static final String NOT_ANALYZED =
+        "The rights this page needs could not be analyzed, so it cannot be changed through this endpoint.";
 
     private static final String UNCLEAR = "It cannot be determined whether this page needs script right, so it "
         + "cannot be changed through this endpoint. Ask a user with script right to change it.";
@@ -110,7 +118,7 @@ class DelegationWriteGuardTest
     {
         when(this.after.getDocumentReference()).thenReturn(AGENT);
 
-        assertEquals("The profile of the AI user cannot be changed through this endpoint.", this.guard.check(this.after));
+        assertEquals(AGENT_PROFILE, this.guard.check(this.after));
     }
 
     @Test
@@ -192,7 +200,22 @@ class DelegationWriteGuardTest
     {
         when(this.analyzer.analyze(this.after)).thenThrow(new RequiredRightsException("broken", null));
 
-        assertEquals("The rights this page needs could not be analyzed, so it cannot be changed through this "
-            + "endpoint.", this.guard.check(this.after));
+        assertEquals(NOT_ANALYZED, this.guard.check(this.after));
+    }
+
+    @Test
+    void aDocumentNeedingProgrammingRightMayBeDeletedAsDeletingCreatesNoScript() throws Exception
+    {
+        needs(this.after, RequiredRight.PROGRAM);
+
+        assertNull(this.guard.checkDeletion(this.after));
+    }
+
+    @Test
+    void theProfileOfTheAIUserIsNeverDeleted()
+    {
+        when(this.after.getDocumentReference()).thenReturn(AGENT);
+
+        assertEquals(AGENT_PROFILE, this.guard.checkDeletion(this.after));
     }
 }

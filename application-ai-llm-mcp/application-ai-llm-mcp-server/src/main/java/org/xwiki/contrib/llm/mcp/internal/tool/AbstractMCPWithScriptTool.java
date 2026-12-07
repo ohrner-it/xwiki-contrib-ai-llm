@@ -20,10 +20,7 @@
 package org.xwiki.contrib.llm.mcp.internal.tool;
 
 import javax.inject.Inject;
-import javax.inject.Named;
-import javax.inject.Singleton;
 
-import org.xwiki.component.annotation.Component;
 import org.xwiki.contrib.llm.mcp.MCPTool;
 import org.xwiki.contrib.llm.mcp.internal.delegation.DelegationConfiguration;
 import org.xwiki.contrib.llm.mcp.internal.delegation.DelegationContext;
@@ -31,43 +28,44 @@ import org.xwiki.contrib.llm.mcp.internal.delegation.DelegationContext;
 import io.modelcontextprotocol.spec.McpSchema;
 
 /**
- * The only tool of delegated access that may change a document containing scripts or needing script right. It is
- * {@code write_document} run as a script write ({@link DelegationContext#runAsScriptWrite}): the save is allowed only
- * where the AI user and the principal both have script right, and documents needing programming right stay
- * read-only. Keeping these rare, risky changes in a tool of their own lets users keep the confirmation of their MCP
- * client for this tool only. Offered only when delegated access is configured.
+ * A tool of delegated access that changes documents containing scripts or needing script right: it runs another write
+ * tool, its base tool, as a script write ({@link DelegationContext#runAsScriptWrite}), under its own name and with the
+ * parameters of the base tool. The save is allowed only where the AI user and the principal both have script right,
+ * and documents needing programming right stay read-only. Keeping these rare, risky changes in tools of their own lets
+ * users keep the confirmation of their MCP client for these tools only. Offered only when delegated access is
+ * configured.
  *
  * @version $Id$
  * @since 1.0.2
  */
-@Component
-@Named(MCPWriteScriptTool.TOOL_ID)
-@Singleton
-public class MCPWriteScriptTool implements MCPTool
+public abstract class AbstractMCPWithScriptTool implements MCPTool
 {
-    /**
-     * The stable tool identifier. Used as the XWiki component hint.
-     */
-    public static final String TOOL_ID = "write_script";
-
-    @Inject
-    @Named(MCPWriteDocumentTool.TOOL_ID)
-    private MCPTool writeDocument;
-
     @Inject
     private DelegationContext delegationContext;
 
     @Inject
     private DelegationConfiguration delegationConfiguration;
 
+    /**
+     * @return the tool this one runs as a script write
+     */
+    protected abstract MCPTool getBaseTool();
+
+    /**
+     * @return the stable identifier of this tool
+     */
+    protected abstract String getToolId();
+
+    /**
+     * @return the description of the tool for the agent
+     */
+    protected abstract String getDescription();
+
     @Override
     public McpSchema.Tool getToolDefinition()
     {
-        return McpSchema.Tool.builder(TOOL_ID, this.writeDocument.getToolDefinition().inputSchema())
-            .description("Like write_document, for a document that contains scripts (e.g. Velocity) or needs script "
-                + "right: create it or replace its full content. Allowed only where both you and the AI user have "
-                + "script right; documents needing programming right cannot be changed. Use write_document or "
-                + "edit_document for everything else.")
+        return McpSchema.Tool.builder(getToolId(), getBaseTool().getToolDefinition().inputSchema())
+            .description(getDescription())
             .build();
     }
 
@@ -86,18 +84,23 @@ public class MCPWriteScriptTool implements MCPTool
     @Override
     public String getCategory()
     {
-        return "Authoring";
+        return getBaseTool().getCategory();
     }
 
     @Override
-    public String getSummary()
+    public String getManPage()
     {
-        return "Create or replace a document that contains scripts.";
+        String baseManPage = getBaseTool().getManPage();
+        if (baseManPage == null) {
+            return null;
+        }
+        return "The notes below are those of " + getBaseTool().getToolDefinition().name()
+            + " and apply to this tool as well.\n\n" + baseManPage;
     }
 
     @Override
     public McpSchema.CallToolResult execute(McpSchema.CallToolRequest request)
     {
-        return this.delegationContext.runAsScriptWrite(() -> this.writeDocument.execute(request));
+        return this.delegationContext.runAsScriptWrite(() -> getBaseTool().execute(request));
     }
 }

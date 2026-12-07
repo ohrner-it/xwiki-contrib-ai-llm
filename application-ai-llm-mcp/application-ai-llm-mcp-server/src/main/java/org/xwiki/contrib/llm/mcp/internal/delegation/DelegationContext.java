@@ -66,7 +66,7 @@ public class DelegationContext
     static final String PROBE_PROPERTY = "mcp.delegation.selfTestProbe";
 
     /**
-     * The execution context property marking a save through the script tool, for which script right is checked
+     * The execution context property marking a save through a tool with script, for which script right is checked
      * instead of refused.
      */
     static final String SCRIPT_WRITE_PROPERTY = "mcp.delegation.scriptWrite";
@@ -181,7 +181,7 @@ public class DelegationContext
     }
 
     /**
-     * Runs an action as a write through the script tool: until it returns, a check of script right is answered with
+     * Runs an action as a write through a tool with script: until it returns, a check of script right is answered with
      * the script right of the AI user and of the principal instead of being refused (see
      * {@link DelegationAccessPolicy}), and a save may change content that needs script right (see
      * {@link DelegationWriteGuard}).
@@ -202,7 +202,7 @@ public class DelegationContext
     }
 
     /**
-     * @return whether the current thread runs a write through the script tool (see {@link #runAsScriptWrite})
+     * @return whether the current thread runs a write through a tool with script (see {@link #runAsScriptWrite})
      */
     public boolean isScriptWrite()
     {
@@ -211,8 +211,8 @@ public class DelegationContext
     }
 
     /**
-     * Records why a save of the current request was refused, so that the tool call can report the reason instead of
-     * a generic save failure (see {@link #takeSaveRefusal()}).
+     * Records why a save or deletion of the current request was refused, so that the tool call can report the reason
+     * instead of a generic failure (see {@link #takeSaveRefusal()}).
      *
      * @param reason the reason, a sentence for the agent
      */

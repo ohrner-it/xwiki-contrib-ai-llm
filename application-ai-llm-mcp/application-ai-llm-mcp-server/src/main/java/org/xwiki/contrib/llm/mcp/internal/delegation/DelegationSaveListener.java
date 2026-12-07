@@ -30,6 +30,7 @@ import javax.inject.Singleton;
 import org.apache.commons.lang3.StringUtils;
 import org.slf4j.Logger;
 import org.xwiki.bridge.event.DocumentCreatingEvent;
+import org.xwiki.bridge.event.DocumentDeletingEvent;
 import org.xwiki.bridge.event.DocumentUpdatingEvent;
 import org.xwiki.component.annotation.Component;
 import org.xwiki.model.reference.DocumentReference;
@@ -44,13 +45,13 @@ import com.xpn.xwiki.doc.XWikiDocument;
 import com.xpn.xwiki.objects.BaseObject;
 
 /**
- * Completes every save of a delegated request, whichever tool or API makes it. The AI user saves as itself, so it is
- * the content author and the effective metadata author, and scripts it writes run with its rights, not with the
- * principal's; this listener:
+ * Checks every save and deletion of a delegated request, whichever tool or API makes it, and completes every save. The
+ * AI user saves as itself, so it is the content author and the effective metadata author, and scripts it writes run
+ * with its rights, not with the principal's; this listener:
  * <ul>
  *   <li>refuses the save when {@link DelegationWriteGuard} does, or when the save cannot be checked, by cancelling
  *       the event, and records the reason for the tool call to report ({@link DelegationContext#recordSaveRefusal});
- *       </li>
+ *       refuses a deletion only for the profile of the AI user ({@link DelegationWriteGuard#checkDeletion});</li>
  *   <li>makes the principal the original metadata author, whom the history and the activity stream show;</li>
  *   <li>starts the version comment with {@value #MARKER}, whatever the client sent, so that the history tells
  *       changes made by the AI apart;</li>
@@ -102,7 +103,7 @@ public class DelegationSaveListener extends AbstractEventListener
      */
     public DelegationSaveListener()
     {
-        super(NAME, List.of(new DocumentCreatingEvent(), new DocumentUpdatingEvent()));
+        super(NAME, List.of(new DocumentCreatingEvent(), new DocumentUpdatingEvent(), new DocumentDeletingEvent()));
     }
 
     @Override
@@ -113,12 +114,16 @@ public class DelegationSaveListener extends AbstractEventListener
         try {
             Optional<DelegationPrincipal> principal = this.context.getPrincipal();
             if (this.context.isDelegatedRequest() && principal.isPresent()) {
-                complete((XWikiDocument) source, principal.get(), (CancelableEvent) event);
+                if (event instanceof DocumentDeletingEvent) {
+                    checkDeletion((XWikiDocument) source, (CancelableEvent) event);
+                } else {
+                    complete((XWikiDocument) source, principal.get(), (CancelableEvent) event);
+                }
             }
         } catch (RuntimeException e) {
-            this.logger.error("Refused the save of [{}] by a delegated MCP request, as it could not be checked.",
+            this.logger.error("Refused the change of [{}] by a delegated MCP request, as it could not be checked.",
                 ((XWikiDocument) source).getDocumentReference(), e);
-            refuse((CancelableEvent) event, "The save could not be checked, so it was refused.");
+            refuse((CancelableEvent) event, "The change could not be checked, so it was refused.");
         }
     }
 
@@ -137,6 +142,17 @@ public class DelegationSaveListener extends AbstractEventListener
         if (user != null) {
             document.getAuthors().setOriginalMetadataAuthor(this.userResolver.resolve(user));
             setCommentAuthors(document, user);
+        }
+    }
+
+    /**
+     * @param document the blank document XWiki sends for a deletion, with the reference of the deleted document
+     */
+    private void checkDeletion(XWikiDocument document, CancelableEvent event)
+    {
+        String refusal = this.writeGuard.get().checkDeletion(document);
+        if (refusal != null) {
+            refuse(event, refusal);
         }
     }
 

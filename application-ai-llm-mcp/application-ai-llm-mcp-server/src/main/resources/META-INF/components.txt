@@ -44,5 +44,7 @@ org.xwiki.contrib.llm.mcp.internal.delegation.DelegationAuditLog
 org.xwiki.contrib.llm.mcp.internal.delegation.DelegationToolRules
 org.xwiki.contrib.llm.mcp.internal.delegation.DelegationWriteGuard
 org.xwiki.contrib.llm.mcp.internal.delegation.DelegationSaveListener
-org.xwiki.contrib.llm.mcp.internal.tool.MCPWriteScriptTool
+org.xwiki.contrib.llm.mcp.internal.tool.MCPWriteDocumentWithScriptTool
+org.xwiki.contrib.llm.mcp.internal.tool.MCPEditDocumentWithScriptTool
+org.xwiki.contrib.llm.mcp.internal.tool.MCPWriteObjectWithScriptTool
 org.xwiki.contrib.llm.mcp.internal.delegation.DefaultMCPDelegation

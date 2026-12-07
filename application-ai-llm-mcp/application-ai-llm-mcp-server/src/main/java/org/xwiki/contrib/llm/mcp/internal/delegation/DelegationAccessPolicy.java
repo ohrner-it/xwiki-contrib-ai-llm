@@ -40,7 +40,7 @@ import org.xwiki.security.authorization.Right;
  *   <li>When the current user is the AI user: without principal, every check is refused (a thread that lost the
  *       principal must not act with the AI user's rights alone); programming right is refused to every user, and
  *       script right too unless the rendering mode is {@code programming}, or the check is the one of the AI user or
- *       of the principal during a save through the script tool ({@link DelegationContext#runAsScriptWrite}); a check
+ *       of the principal during a save through a tool with script ({@link DelegationContext#runAsScriptWrite}); a check
  *       of the AI user's own rights needs the right for the principal as well. Checks for other users, such as the
  *       script right of a page's author, are left to XWiki.</li>
  *   <li>When the current user is not the AI user and the request goes to an MCP endpoint the safety net covers (by
@@ -139,7 +139,7 @@ public class DelegationAccessPolicy
     }
 
     /**
-     * A save through the script tool checks the script right of the AI user and of the principal; XWiki checks the
+     * A save through a tool with script checks the script right of the AI user and of the principal; XWiki checks the
      * principal's itself as well for a page that enforces required rights.
      */
     private boolean isScriptWriteCheck(DocumentReference user, boolean agentChecked, DelegationPrincipal principal)

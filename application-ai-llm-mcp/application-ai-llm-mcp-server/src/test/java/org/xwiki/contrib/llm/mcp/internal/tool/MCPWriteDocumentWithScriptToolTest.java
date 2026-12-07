@@ -37,6 +37,7 @@ import io.modelcontextprotocol.spec.McpSchema;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
@@ -45,17 +46,17 @@ import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
 /**
- * Tests for {@link MCPWriteScriptTool}.
+ * Tests for {@link MCPWriteDocumentWithScriptTool}.
  *
  * @version $Id$
  */
 @ComponentTest
-class MCPWriteScriptToolTest
+class MCPWriteDocumentWithScriptToolTest
 {
     private static final Map<String, Object> SCHEMA = Map.of("type", "object", "properties", Map.of());
 
     @InjectMockComponents
-    private MCPWriteScriptTool tool;
+    private MCPWriteDocumentWithScriptTool tool;
 
     @MockComponent
     @Named(MCPWriteDocumentTool.TOOL_ID)
@@ -79,9 +80,32 @@ class MCPWriteScriptToolTest
     {
         McpSchema.Tool definition = this.tool.getToolDefinition();
 
-        assertEquals("write_script", definition.name());
+        assertEquals("write_document_with_script", definition.name());
         assertEquals(SCHEMA, definition.inputSchema());
         assertTrue(this.tool.isWrite());
+    }
+
+    @Test
+    void itTakesTheCategoryOfWriteDocument()
+    {
+        when(this.writeDocument.getCategory()).thenReturn("Authoring");
+
+        assertEquals("Authoring", this.tool.getCategory());
+    }
+
+    @Test
+    void itPointsToTheManPageOfWriteDocument()
+    {
+        when(this.writeDocument.getManPage()).thenReturn("How to write.");
+
+        assertEquals("The notes below are those of write_document and apply to this tool as well.\n\n"
+            + "How to write.", this.tool.getManPage());
+    }
+
+    @Test
+    void itHasNoManPageWhenWriteDocumentHasNone()
+    {
+        assertNull(this.tool.getManPage());
     }
 
     @Test
@@ -96,8 +120,8 @@ class MCPWriteScriptToolTest
     @Test
     void itRunsWriteDocumentAsAScriptWrite()
     {
-        McpSchema.CallToolRequest request = McpSchema.CallToolRequest.builder("write_script").arguments(Map.of())
-            .build();
+        McpSchema.CallToolRequest request = McpSchema.CallToolRequest.builder("write_document_with_script")
+            .arguments(Map.of()).build();
         McpSchema.CallToolResult result = McpSchema.CallToolResult.builder().addTextContent("Saved.").build();
         when(this.writeDocument.execute(request)).thenReturn(result);
         McpSchema.CallToolResult[] duringScriptWrite = new McpSchema.CallToolResult[1];
@@ -115,8 +139,8 @@ class MCPWriteScriptToolTest
     @Test
     void nothingIsWrittenOutsideTheScriptWrite()
     {
-        McpSchema.CallToolRequest request = McpSchema.CallToolRequest.builder("write_script").arguments(Map.of())
-            .build();
+        McpSchema.CallToolRequest request = McpSchema.CallToolRequest.builder("write_document_with_script")
+            .arguments(Map.of()).build();
 
         this.tool.execute(request);
 
