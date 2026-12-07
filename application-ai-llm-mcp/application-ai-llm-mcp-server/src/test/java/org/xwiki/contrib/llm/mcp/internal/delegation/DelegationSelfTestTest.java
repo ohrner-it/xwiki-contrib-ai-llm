@@ -254,11 +254,14 @@ class DelegationSelfTestTest
     }
 
     @Test
-    void anAuditLogThatCannotBeWrittenIsAProblem()
+    void anAuditLoggerNotLoggingAtInfoIsAProblemOnEveryCheckEvenWhileAPassedResultIsKept()
     {
-        when(this.auditLog.checkWritable()).thenReturn("The audit log cannot be written.");
+        assertEquals(List.of(), this.selfTest.check());
 
-        assertProblems(List.of("The audit log cannot be written."));
+        // Turned off at runtime, e.g. in the logging administration: the next request is refused at once.
+        when(this.auditLog.checkEnabled()).thenReturn("The audit logger does not log at INFO level.");
+
+        assertEquals(List.of("The audit logger does not log at INFO level."), this.selfTest.check());
     }
 
     @Test

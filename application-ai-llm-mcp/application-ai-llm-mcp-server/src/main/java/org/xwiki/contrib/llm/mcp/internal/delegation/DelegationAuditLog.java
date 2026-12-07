@@ -19,13 +19,6 @@
  */
 package org.xwiki.contrib.llm.mcp.internal.delegation;
 
-import java.io.IOException;
-import java.nio.charset.StandardCharsets;
-import java.nio.file.FileAlreadyExistsException;
-import java.nio.file.Files;
-import java.nio.file.Path;
-import java.nio.file.StandardOpenOption;
-import java.nio.file.attribute.PosixFilePermissions;
 import java.time.Clock;
 import java.time.Instant;
 import java.util.ArrayList;
@@ -35,29 +28,31 @@ import java.util.Map;
 import java.util.Set;
 
 import javax.inject.Inject;
-import javax.inject.Provider;
 import javax.inject.Singleton;
 
 import org.apache.commons.lang3.StringUtils;
 import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 import org.xwiki.component.annotation.Component;
 import org.xwiki.model.reference.EntityReferenceSerializer;
 
+import com.fasterxml.jackson.core.JsonProcessingException;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.fasterxml.jackson.databind.node.ArrayNode;
 import com.fasterxml.jackson.databind.node.ObjectNode;
 
 /**
- * The audit log of delegated MCP access: one line per tool call, in a file outside the wiki
- * ({@link DelegationConfiguration#getAuditLog()}), which no MCP tool can read. Each line is a JSON object with the
- * time, the principal ({@code guest} for the guest user), the AI user, the tool, the references the call named, the
- * outcome and the duration. It records no content: of the arguments, only those naming wikis, pages, classes,
- * objects, attachments, versions or collections, each cut to {@value #MAX_VALUE_LENGTH} characters.
+ * The audit log of delegated MCP access: one line per tool call, logged at INFO level to the logger
+ * {@value #LOGGER_NAME}, which the logging configuration of XWiki can route to a file of its own, out of the general
+ * log; no MCP tool can read the logs. Each line is a JSON object with the time, the principal ({@code guest} for the
+ * guest user), the AI user, the tool, the references the call named, the outcome and the duration. It records no
+ * content: of the arguments, only those naming wikis, pages, classes, objects, attachments, versions or collections,
+ * each cut to {@value #MAX_VALUE_LENGTH} characters.
  *
- * <p>The file is created readable and writable by its owner only, where the file system supports it. A line that
- * cannot be written is logged as an error and drops the result of the self-test; until a line can be written again,
- * the self-test reports the log as not writable, so that the delegated endpoint refuses every request. The line is
- * written after the tool call: a call during which the log fails is carried out unaudited.</p>
+ * <p>While the logger does not log at INFO level, also when its level is changed at runtime in the logging
+ * administration of XWiki, delegated access refuses every request ({@link #checkEnabled()}): turning the audit off
+ * turns delegated access off. Whether the logging configuration writes a line successfully cannot be seen from here.
+ * The line is logged after the tool call.</p>
  *
  * @version $Id$
  * @since 1.0.2
@@ -66,6 +61,11 @@ import com.fasterxml.jackson.databind.node.ObjectNode;
 @Singleton
 public class DelegationAuditLog
 {
+    /**
+     * The name of the logger the audit lines are logged to.
+     */
+    public static final String LOGGER_NAME = "org.xwiki.contrib.llm.mcp.delegation.audit";
+
     private static final int MAX_VALUE_LENGTH = 500;
 
     private static final String GUEST = "guest";
@@ -76,6 +76,8 @@ public class DelegationAuditLog
 
     private static final Set<String> REFERENCE_ARGUMENTS = Set.of("reference", REFERENCES, "root", "wiki", "space",
         "class", "object", "attachment", "filename", "target", "source", "collections", "version");
+
+    private static final Logger AUDIT = LoggerFactory.getLogger(LOGGER_NAME);
 
     private static final ObjectMapper OBJECT_MAPPER = new ObjectMapper();
 
@@ -91,22 +93,9 @@ public class DelegationAuditLog
     @Inject
     private EntityReferenceSerializer<String> serializer;
 
-    // A provider, as the self-test depends on this log.
-    @Inject
-    private Provider<DelegationSelfTest> selfTest;
-
     private Clock clock = Clock.systemUTC();
 
-    private volatile boolean writeFailed;
-
-    /**
-     * @return the name of the principal of the current request as the audit log records it: the serialized user
-     *     reference, {@code guest} for the guest user, or an empty string outside a delegated request
-     */
-    public String getPrincipalName()
-    {
-        return this.context.getPrincipal().map(this::toName).orElse("");
-    }
+    private volatile boolean disabledReported;
 
     /**
      * Records a tool call of the current delegated request.
@@ -127,42 +116,41 @@ public class DelegationAuditLog
         line.put("outcome", outcome);
         line.put("durationMs", durationMs);
         try {
-            append(OBJECT_MAPPER.writeValueAsString(line));
-            this.writeFailed = false;
-        } catch (IOException e) {
-            this.writeFailed = true;
-            this.logger.error("Failed to write the audit log of delegated MCP access [{}]: the next request checks "
-                + "it again and is refused if it still cannot be written.", this.configuration.getAuditLog(), e);
-            this.selfTest.get().invalidate();
+            AUDIT.info(OBJECT_MAPPER.writeValueAsString(line));
+        } catch (JsonProcessingException e) {
+            this.logger.error("Failed to serialize the audit line of delegated MCP access for the tool [{}].", tool, e);
         }
     }
 
     /**
-     * Checks that the audit log can be written: the file exists and is writable, or can be created. After a failed
-     * write, a line recording the check itself has to be written, so that a full disk is noticed as well.
+     * Checks that the audit logger logs at INFO level. The first check that finds it disabled logs an error, so that
+     * the reason why delegated access refuses every request is in the log once.
      *
-     * @return the problem, a sentence saying what to fix, or {@code null} when the log can be written
+     * @return the problem, a sentence saying what to fix, or {@code null} when the audit lines are logged
      */
-    String checkWritable()
+    String checkEnabled()
     {
-        Path file = this.configuration.getAuditLog();
-        String problem = String.format("The audit log [%s] cannot be written: create its directory, let the user "
-            + "running XWiki write to it, and make sure there is space left.", file);
-        if (this.writeFailed) {
-            try {
-                ObjectNode line = OBJECT_MAPPER.createObjectNode();
-                line.put(TIME, Instant.now(this.clock).toString());
-                line.put("event", "writable again");
-                append(OBJECT_MAPPER.writeValueAsString(line));
-                this.writeFailed = false;
-            } catch (IOException e) {
-                return problem;
-            }
+        if (AUDIT.isInfoEnabled()) {
+            this.disabledReported = false;
+            return null;
         }
-        Path directory = file.toAbsolutePath().getParent();
-        boolean writable = Files.exists(file) ? Files.isWritable(file)
-            : directory != null && Files.isDirectory(directory) && Files.isWritable(directory);
-        return writable ? null : problem;
+        String problem = String.format("The audit logger [%s] does not log at INFO level, so delegated MCP access "
+            + "refuses every request: set its level to INFO (Administration > Logging, or the logging configuration "
+            + "of XWiki).", LOGGER_NAME);
+        if (!this.disabledReported) {
+            this.disabledReported = true;
+            this.logger.error(problem);
+        }
+        return problem;
+    }
+
+    /**
+     * @return the name of the principal of the current request: the serialized user reference, {@code guest} for the
+     *     guest user, or an empty string outside a delegated request
+     */
+    private String getPrincipalName()
+    {
+        return this.context.getPrincipal().map(this::toName).orElse("");
     }
 
     private String toName(DelegationPrincipal principal)
@@ -195,28 +183,5 @@ public class DelegationAuditLog
             values.add(String.valueOf(value));
         }
         return values;
-    }
-
-    private synchronized void append(String line) throws IOException
-    {
-        Path file = this.configuration.getAuditLog();
-        if (!Files.exists(file)) {
-            createOwnerOnly(file);
-        }
-        Files.writeString(file, line + '\n', StandardCharsets.UTF_8, StandardOpenOption.APPEND);
-    }
-
-    private void createOwnerOnly(Path file) throws IOException
-    {
-        try {
-            if (file.getFileSystem().supportedFileAttributeViews().contains("posix")) {
-                Files.createFile(file,
-                    PosixFilePermissions.asFileAttribute(PosixFilePermissions.fromString("rw-------")));
-            } else {
-                Files.createFile(file);
-            }
-        } catch (FileAlreadyExistsException e) {
-            // Created in the meantime, by another XWiki instance sharing the file: append to it.
-        }
     }
 }

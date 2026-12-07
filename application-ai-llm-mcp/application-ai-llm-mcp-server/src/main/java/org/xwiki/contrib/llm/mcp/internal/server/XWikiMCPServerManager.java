@@ -383,8 +383,10 @@ public class XWikiMCPServerManager implements Disposable
      * Emits the per-call audit line at INFO: the tool, the acting user, the outcome ({@code ok} for a
      * normal result, {@code error} for a result the tool itself flagged as an error, {@code refused} when
      * the middleware refused an authoring tool to a guest caller without running it, {@code failed} for
-     * an unexpected exception or a {@code null} result) and the call duration. A delegated request names its
-     * principal too, and is also recorded in the audit log of delegated access ({@link DelegationAuditLog}).
+     * an unexpected exception or a {@code null} result) and the call duration. A delegated request is recorded in
+     * the audit log of delegated access ({@link DelegationAuditLog}) instead, which names its principal: its own
+     * logger, which the logging configuration can route out of the general log, carries the usage data of the
+     * principal.
      *
      * @param toolName the tool name
      * @param request the tool call request, whose reference arguments the audit log of delegated access records
@@ -395,8 +397,6 @@ public class XWikiMCPServerManager implements Disposable
     {
         long durationMs = (System.nanoTime() - startNanos) / 1_000_000L;
         if (this.delegationContext.isDelegatedRequest()) {
-            this.logger.info("MCP tool call: tool=[{}] user=[{}] onBehalfOf=[{}] outcome=[{}] duration=[{}ms]",
-                toolName, currentUser(), this.delegationAuditLog.getPrincipalName(), outcome, durationMs);
             this.delegationAuditLog.record(toolName, request.arguments(), outcome, durationMs);
         } else {
             this.logger.info("MCP tool call: tool=[{}] user=[{}] outcome=[{}] duration=[{}ms]",

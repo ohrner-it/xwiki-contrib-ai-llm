@@ -19,8 +19,6 @@
  */
 package org.xwiki.contrib.llm.mcp.internal.delegation;
 
-import java.nio.file.InvalidPathException;
-import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.Collection;
 import java.util.LinkedHashSet;
@@ -87,8 +85,6 @@ public class DelegationConfiguration
 
     private static final String AGENT_USER = PREFIX + "agentUser";
 
-    private static final String AUDIT_LOG = PREFIX + "auditLog";
-
     private static final String RENDERING_MODE = PREFIX + "renderingMode";
 
     private static final String ENABLED_TOOLS = PREFIX + "enabledTools";
@@ -131,11 +127,10 @@ public class DelegationConfiguration
     /**
      * The settings, read from {@code xwiki.properties} on first use.
      */
-    private record Settings(boolean requested, DocumentReference agentUser, Path auditLog,
-        RenderingMode renderingMode, Set<String> enabledTools, Set<String> readableClasses,
-        Set<String> writableClasses, Set<String> publicCollections, boolean oldRevisionsAllowed,
-        boolean ambiguousAnalysisScript, List<Pattern> mcpPathPatterns,
-        List<String> problems)
+    private record Settings(boolean requested, DocumentReference agentUser, RenderingMode renderingMode,
+        Set<String> enabledTools, Set<String> readableClasses, Set<String> writableClasses,
+        Set<String> publicCollections, boolean oldRevisionsAllowed, boolean ambiguousAnalysisScript,
+        List<Pattern> mcpPathPatterns, List<String> problems)
     {
     }
 
@@ -175,14 +170,6 @@ public class DelegationConfiguration
     public DocumentReference getAgentUser()
     {
         return getSettings().agentUser();
-    }
-
-    /**
-     * @return the audit log file of delegated requests, or {@code null} when it is not configured or invalid
-     */
-    public Path getAuditLog()
-    {
-        return getSettings().auditLog();
     }
 
     /**
@@ -287,35 +274,14 @@ public class DelegationConfiguration
             }
         }
 
-        Path auditLog = readAuditLog(problems);
         RenderingMode renderingMode = readRenderingMode(problems);
         List<Pattern> mcpPathPatterns = readPatterns(problems);
 
-        return new Settings(requested, agentUser, auditLog, renderingMode,
+        return new Settings(requested, agentUser, renderingMode,
             getSet(ENABLED_TOOLS, DEFAULT_ENABLED_TOOLS), getSet(READABLE_CLASSES, DEFAULT_READABLE_CLASSES),
             getSet(WRITABLE_CLASSES, DEFAULT_WRITABLE_CLASSES), getSet(PUBLIC_COLLECTIONS, List.of()),
             getBoolean(ALLOW_OLD_REVISIONS), getBoolean(AMBIGUOUS_AS_SCRIPT), mcpPathPatterns,
             requested ? List.copyOf(problems) : List.of());
-    }
-
-    private Path readAuditLog(List<String> problems)
-    {
-        String value = getString(AUDIT_LOG);
-        if (value.isEmpty()) {
-            problems.add(String.format("[%s] is missing: set it to the absolute path of the audit log file.",
-                AUDIT_LOG));
-            return null;
-        }
-        try {
-            Path path = Path.of(value);
-            if (path.isAbsolute()) {
-                return path;
-            }
-        } catch (InvalidPathException e) {
-            // Reported below like a relative path.
-        }
-        problems.add(String.format("[%s] must be an absolute path, not [%s].", AUDIT_LOG, value));
-        return null;
     }
 
     private RenderingMode readRenderingMode(List<String> problems)

@@ -19,11 +19,6 @@
  */
 package org.xwiki.contrib.llm.mcp.internal.delegation;
 
-import java.io.File;
-import java.nio.charset.StandardCharsets;
-import java.nio.file.Files;
-import java.nio.file.Path;
-import java.nio.file.attribute.PosixFilePermissions;
 import java.time.Clock;
 import java.time.Instant;
 import java.time.ZoneOffset;
@@ -32,17 +27,16 @@ import java.util.List;
 import java.util.Map;
 import java.util.Optional;
 
-import javax.inject.Provider;
-
+import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.RegisterExtension;
+import org.slf4j.LoggerFactory;
 import org.xwiki.component.util.ReflectionUtils;
 import org.xwiki.model.reference.DocumentReference;
 import org.xwiki.model.reference.EntityReferenceSerializer;
 import org.xwiki.test.LogLevel;
 import org.xwiki.test.junit5.LogCaptureExtension;
-import org.xwiki.test.junit5.XWikiTempDir;
 import org.xwiki.test.junit5.mockito.ComponentTest;
 import org.xwiki.test.junit5.mockito.InjectMockComponents;
 import org.xwiki.test.junit5.mockito.MockComponent;
@@ -50,13 +44,18 @@ import org.xwiki.test.junit5.mockito.MockComponent;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 
+import ch.qos.logback.classic.Level;
+import ch.qos.logback.classic.Logger;
+import ch.qos.logback.classic.spi.ILoggingEvent;
+import ch.qos.logback.core.read.ListAppender;
+
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertNull;
-import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
 /**
- * Tests for {@link DelegationAuditLog}.
+ * Tests for {@link DelegationAuditLog}, reading the lines from an appender of the audit logger, as a logging
+ * configuration routing them to a file of their own would.
  *
  * @version $Id$
  */
@@ -69,11 +68,12 @@ class DelegationAuditLogTest
 
     private static final ObjectMapper OBJECT_MAPPER = new ObjectMapper();
 
+    private static final String NOT_AT_INFO = "The audit logger [org.xwiki.contrib.llm.mcp.delegation.audit] does not "
+        + "log at INFO level, so delegated MCP access refuses every request: set its level to INFO (Administration "
+        + "> Logging, or the logging configuration of XWiki).";
+
     @RegisterExtension
     private LogCaptureExtension logCapture = new LogCaptureExtension(LogLevel.ERROR);
-
-    @XWikiTempDir
-    private File tempDir;
 
     @InjectMockComponents
     private DelegationAuditLog auditLog;
@@ -87,33 +87,43 @@ class DelegationAuditLogTest
     @MockComponent
     private EntityReferenceSerializer<String> serializer;
 
-    @MockComponent
-    private Provider<DelegationSelfTest> selfTestProvider;
+    private Logger auditLogger;
 
-    @MockComponent
-    private DelegationSelfTest selfTest;
-
-    private Path file;
+    private ListAppender<ILoggingEvent> appender;
 
     @BeforeEach
     void setUp() throws Exception
     {
-        this.file = this.tempDir.toPath().resolve("mcp-delegation.log");
-        when(this.configuration.getAuditLog()).thenReturn(this.file);
         when(this.configuration.getAgentUser()).thenReturn(AGENT);
         when(this.serializer.serialize(AGENT)).thenReturn("xwiki:XWiki.MCPAgent");
         when(this.serializer.serialize(ALICE)).thenReturn("xwiki:XWiki.Alice");
         when(this.context.getPrincipal()).thenReturn(Optional.of(new DelegationPrincipal(ALICE)));
-        when(this.selfTestProvider.get()).thenReturn(this.selfTest);
         ReflectionUtils.setFieldValue(this.auditLog, "clock",
             Clock.fixed(Instant.parse("2026-12-06T03:00:00Z"), ZoneOffset.UTC));
+
+        this.auditLogger = (Logger) LoggerFactory.getLogger(DelegationAuditLog.LOGGER_NAME);
+        this.appender = new ListAppender<>();
+        this.appender.start();
+        this.auditLogger.addAppender(this.appender);
+        this.auditLogger.setLevel(Level.INFO);
+        // The capture of the test framework, on the root logger, would otherwise get the lines as unexpected output.
+        this.auditLogger.setAdditive(false);
     }
 
-    private List<JsonNode> readLines() throws Exception
+    @AfterEach
+    void tearDown()
     {
-        return Files.readAllLines(this.file, StandardCharsets.UTF_8).stream().map(line -> {
+        this.auditLogger.detachAppender(this.appender);
+        this.auditLogger.setLevel(null);
+        this.auditLogger.setAdditive(true);
+    }
+
+    private List<JsonNode> readLines()
+    {
+        return this.appender.list.stream().map(event -> {
+            assertEquals(Level.INFO, event.getLevel());
             try {
-                return OBJECT_MAPPER.readTree(line);
+                return OBJECT_MAPPER.readTree(event.getFormattedMessage());
             } catch (Exception e) {
                 throw new IllegalStateException(e);
             }
@@ -144,18 +154,17 @@ class DelegationAuditLogTest
     }
 
     @Test
-    void theGuestPrincipalIsNamedGuest() throws Exception
+    void theGuestPrincipalIsNamedGuest()
     {
         when(this.context.getPrincipal()).thenReturn(Optional.of(DelegationPrincipal.guest()));
 
         this.auditLog.record("get_document", Map.of("reference", "Main.WebHome"), "ok", 1);
 
         assertEquals("guest", readLines().get(0).get("principal").asText());
-        assertEquals("guest", this.auditLog.getPrincipalName());
     }
 
     @Test
-    void longReferencesAreCut() throws Exception
+    void longReferencesAreCut()
     {
         this.auditLog.record("get_document", Map.of("reference", "x".repeat(600)), "ok", 1);
 
@@ -163,64 +172,25 @@ class DelegationAuditLogTest
     }
 
     @Test
-    void theFileIsCreatedReadableByItsOwnerOnly() throws Exception
+    void theAuditLoggerLoggingAtInfoIsNoProblem()
     {
-        this.auditLog.record("man", Map.of(), "ok", 1);
-
-        assertEquals(PosixFilePermissions.fromString("rw-------"), Files.getPosixFilePermissions(this.file));
+        assertNull(this.auditLog.checkEnabled());
     }
 
     @Test
-    void aLineThatCannotBeWrittenIsLoggedAndDropsTheSelfTestResult()
+    void theAuditLoggerNotLoggingAtInfoIsAProblemLoggedOnceUntilItLogsAgain()
     {
-        Path unwritable = this.tempDir.toPath().resolve("missing-directory").resolve("mcp-delegation.log");
-        when(this.configuration.getAuditLog()).thenReturn(unwritable);
+        this.auditLogger.setLevel(Level.WARN);
 
-        this.auditLog.record("man", Map.of(), "ok", 1);
+        assertEquals(NOT_AT_INFO, this.auditLog.checkEnabled());
+        assertEquals(NOT_AT_INFO, this.auditLog.checkEnabled());
+        assertEquals(NOT_AT_INFO, this.logCapture.getMessage(0));
+        assertEquals(1, this.logCapture.size());
 
-        verify(this.selfTest).invalidate();
-        assertEquals(String.format("Failed to write the audit log of delegated MCP access [%s]: the next request "
-            + "checks it again and is refused if it still cannot be written.", unwritable),
-            this.logCapture.getMessage(0));
-    }
-
-    @Test
-    void checkWritable() throws Exception
-    {
-        assertNull(this.auditLog.checkWritable());
-
-        Files.writeString(this.file, "");
-        assertNull(this.auditLog.checkWritable());
-
-        Path unwritable = this.tempDir.toPath().resolve("missing-directory").resolve("mcp-delegation.log");
-        when(this.configuration.getAuditLog()).thenReturn(unwritable);
-        assertEquals(String.format("The audit log [%s] cannot be written: create its directory, let the user "
-            + "running XWiki write to it, and make sure there is space left.", unwritable),
-            this.auditLog.checkWritable());
-    }
-
-    @Test
-    void afterAFailedWriteTheLogCountsAsNotWritableUntilALineCanBeWrittenAgain() throws Exception
-    {
-        Path missingDirectory = this.tempDir.toPath().resolve("later");
-        Path file = missingDirectory.resolve("mcp-delegation.log");
-        when(this.configuration.getAuditLog()).thenReturn(file);
-        this.auditLog.record("man", Map.of(), "ok", 1);
-        this.logCapture.getMessage(0);
-
-        // The directory exists again, but no line could be written yet: checking writes one.
-        Files.createDirectory(missingDirectory);
-        assertNull(this.auditLog.checkWritable());
-
-        assertEquals(1, Files.readAllLines(file).size());
-        assertEquals("writable again", OBJECT_MAPPER.readTree(Files.readAllLines(file).get(0)).get("event").asText());
-    }
-
-    @Test
-    void noPrincipalNameOutsideADelegatedRequest()
-    {
-        when(this.context.getPrincipal()).thenReturn(Optional.empty());
-
-        assertEquals("", this.auditLog.getPrincipalName());
+        this.auditLogger.setLevel(Level.INFO);
+        assertNull(this.auditLog.checkEnabled());
+        this.auditLogger.setLevel(Level.OFF);
+        assertEquals(NOT_AT_INFO, this.auditLog.checkEnabled());
+        assertEquals(NOT_AT_INFO, this.logCapture.getMessage(1));
     }
 }

@@ -38,6 +38,7 @@ import org.xwiki.model.reference.SpaceReference;
 import org.xwiki.model.reference.WikiReference;
 import org.xwiki.rendering.syntax.Syntax;
 import org.xwiki.test.docker.junit5.UITest;
+import org.xwiki.test.integration.junit.LogCaptureConfiguration;
 import org.xwiki.test.ui.TestUtils;
 
 import static org.hamcrest.MatcherAssert.assertThat;
@@ -64,8 +65,11 @@ class DelegationIT
 {
     static final String AGENT = "MCPAgent";
 
-    // Read by the test as well: works with the servlet engine running on the host (the default of the tests).
-    static final String AUDIT_LOG = "/tmp/xwiki-mcp-delegation-it-audit.log";
+    // Written by the appender set up in setUpRightsAndPages and read by the test: works with the servlet engine running
+    // on the host (the default of the tests).
+    private static final String AUDIT_LOG = "/tmp/xwiki-mcp-delegation-it-audit.log";
+
+    private static final String AUDIT_LOGGER = "org.xwiki.contrib.llm.mcp.delegation.audit";
 
     private static final String ALICE = "Alice";
 
@@ -108,8 +112,23 @@ class DelegationIT
     @BeforeAll
     static void setUpRightsAndPages(TestUtils setup) throws Exception
     {
-        Files.deleteIfExists(Path.of(AUDIT_LOG));
         setup.loginAsSuperAdmin();
+        // What the documented logging configuration does: the audit lines, and only they, go to a file of their own.
+        assertEquals("configured", setup.executeWikiPlain("{{groovy}}import ch.qos.logback.classic.Logger\n"
+            + "import ch.qos.logback.classic.encoder.PatternLayoutEncoder\n"
+            + "import ch.qos.logback.core.FileAppender\n"
+            + "def context = org.slf4j.LoggerFactory.getILoggerFactory()\n"
+            + "def encoder = new PatternLayoutEncoder(context: context, pattern: '%msg%n')\n"
+            + "encoder.start()\n"
+            + "def appender = new FileAppender(name: 'mcpDelegationAudit', context: context, file: '" + AUDIT_LOG
+            + "', append: false, "
+            + "encoder: encoder)\n"
+            + "appender.start()\n"
+            + "Logger audit = context.getLogger('" + AUDIT_LOGGER + "')\n"
+            + "audit.addAppender(appender)\n"
+            + "audit.additive = false\n"
+            + "audit.level = ch.qos.logback.classic.Level.INFO\n"
+            + "print 'configured'{{/groovy}}", Syntax.XWIKI_2_1).trim());
         setup.createUser(AGENT, PASSWORD, null);
         setup.createUser(ALICE, PASSWORD, null);
         setup.createUser(BOB, PASSWORD, null);
@@ -334,5 +353,33 @@ class DelegationIT
         MCPAdministrationSectionPage.gotoPage().setRefuseAdministrators(false).clickSave();
         assertEquals(200, delegated.listTools(CAROL, PASSWORD).status());
         setup.loginAsSuperAdmin();
+    }
+
+    @Test
+    @Order(10)
+    void turningTheAuditOffRefusesEveryDelegatedRequest(TestUtils setup,
+        LogCaptureConfiguration logCaptureConfiguration) throws Exception
+    {
+        logCaptureConfiguration.registerExpected(
+            "The audit logger [" + AUDIT_LOGGER + "] does not log at INFO level");
+        setup.loginAsSuperAdmin();
+
+        setAuditLevel(setup, "WARN");
+        MCPClient.Answer refused;
+        try {
+            refused = delegated.listTools(ALICE, PASSWORD);
+        } finally {
+            setAuditLevel(setup, "INFO");
+        }
+
+        assertEquals(503, refused.status(), refused.body());
+        assertEquals(200, delegated.listTools(ALICE, PASSWORD).status());
+    }
+
+    private static void setAuditLevel(TestUtils setup, String level) throws Exception
+    {
+        // As an administrator does in Administration > Logging.
+        setup.executeWikiPlain("{{groovy}}org.slf4j.LoggerFactory.getILoggerFactory().getLogger('" + AUDIT_LOGGER
+            + "').level = ch.qos.logback.classic.Level." + level + "{{/groovy}}", Syntax.XWIKI_2_1);
     }
 }
