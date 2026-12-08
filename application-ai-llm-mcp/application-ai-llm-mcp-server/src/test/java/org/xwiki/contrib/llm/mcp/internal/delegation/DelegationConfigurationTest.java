@@ -19,7 +19,6 @@
  */
 package org.xwiki.contrib.llm.mcp.internal.delegation;
 
-import java.nio.file.Path;
 import java.util.List;
 import java.util.Set;
 
@@ -57,11 +56,7 @@ class DelegationConfigurationTest
 {
     private static final String AGENT_USER = "mcp.delegation.agentUser";
 
-    private static final String AUDIT_LOG = "mcp.delegation.auditLog";
-
     private static final String RENDERING_MODE = "mcp.delegation.renderingMode";
-
-    private static final String AUDIT_PATH = "/var/log/xwiki/mcp-delegation.log";
 
     @InjectMockComponents
     private DelegationConfiguration configuration;
@@ -85,7 +80,6 @@ class DelegationConfigurationTest
     private void complete()
     {
         this.properties.setProperty(AGENT_USER, "XWiki.MCPAgent");
-        this.properties.setProperty(AUDIT_LOG, AUDIT_PATH);
     }
 
     @Test
@@ -104,8 +98,7 @@ class DelegationConfigurationTest
         this.properties.setProperty(RENDERING_MODE, "strict");
 
         assertTrue(this.configuration.isRequested());
-        assertEquals(List.of("[mcp.delegation.agentUser] is missing: set it to the reference of the AI user.",
-            "[mcp.delegation.auditLog] is missing: set it to the absolute path of the audit log file."),
+        assertEquals(List.of("[mcp.delegation.agentUser] is missing: set it to the reference of the AI user."),
             this.configuration.getProblems());
         assertNull(this.configuration.getAgentUser());
     }
@@ -118,7 +111,6 @@ class DelegationConfigurationTest
         assertTrue(this.configuration.isRequested());
         assertEquals(List.of(), this.configuration.getProblems());
         assertEquals(new DocumentReference("xwiki", "XWiki", "MCPAgent"), this.configuration.getAgentUser());
-        assertEquals(Path.of(AUDIT_PATH), this.configuration.getAuditLog());
         assertEquals(RenderingMode.STRICT, this.configuration.getRenderingMode());
         assertEquals(Set.of("get_document", "query_documents", "get_tree", "get_links", "get_history",
             "get_attachment", "get_schema", "query_objects", "list_wikis", "man"),
@@ -165,12 +157,10 @@ class DelegationConfigurationTest
     void invalidValuesAreProblems()
     {
         this.properties.setProperty(AGENT_USER, "XWiki.MCPAgent");
-        this.properties.setProperty(AUDIT_LOG, "relative/audit.log");
         this.properties.setProperty(RENDERING_MODE, "lenient");
         this.properties.setProperty("mcp.delegation.mcpPathPatterns", List.of("/rest/wikis/[^/]+/aiLLM/(mcp"));
 
         assertEquals(List.of(
-            "[mcp.delegation.auditLog] must be an absolute path, not [relative/audit.log].",
             "[mcp.delegation.renderingMode] must be one of [strict, programming, off], not [lenient].",
             "[mcp.delegation.mcpPathPatterns] contains the invalid regular expression [/rest/wikis/[^/]+/aiLLM/(mcp].",
             "[mcp.delegation.mcpPathPatterns] must match the path of the MCP endpoint without delegation, such as "

@@ -37,7 +37,9 @@ import org.xwiki.model.reference.LocalDocumentReference;
 import org.xwiki.model.reference.SpaceReference;
 import org.xwiki.model.reference.WikiReference;
 import org.xwiki.rendering.syntax.Syntax;
+import org.xwiki.rest.model.jaxb.Page;
 import org.xwiki.test.docker.junit5.UITest;
+import org.xwiki.test.integration.junit.LogCaptureConfiguration;
 import org.xwiki.test.ui.TestUtils;
 
 import static org.hamcrest.MatcherAssert.assertThat;
@@ -64,8 +66,11 @@ class DelegationIT
 {
     static final String AGENT = "MCPAgent";
 
-    // Read by the test as well: works with the servlet engine running on the host (the default of the tests).
-    static final String AUDIT_LOG = "/tmp/xwiki-mcp-delegation-it-audit.log";
+    // Written by the appender set up in setUpRightsAndPages and read by the test: works with the servlet engine running
+    // on the host (the default of the tests).
+    private static final String AUDIT_LOG = "/tmp/xwiki-mcp-delegation-it-audit.log";
+
+    private static final String AUDIT_LOGGER = "org.xwiki.contrib.llm.mcp.delegation.audit";
 
     private static final String ALICE = "Alice";
 
@@ -81,7 +86,17 @@ class DelegationIT
 
     private static final String WRITE_DOCUMENT = "write_document";
 
-    private static final String WRITE_SCRIPT = "write_script";
+    private static final String WRITE_DOCUMENT_WITH_SCRIPT = "write_document_with_script";
+
+    private static final String EDIT_DOCUMENT = "edit_document";
+
+    private static final String EDIT_DOCUMENT_WITH_SCRIPT = "edit_document_with_script";
+
+    private static final String WRITE_OBJECT = "write_object";
+
+    private static final String WRITE_OBJECT_WITH_SCRIPT = "write_object_with_script";
+
+    private static final String NEEDS_WITH_SCRIPT = "only write_document_with_script";
 
     private static final String REFERENCE = "reference";
 
@@ -108,8 +123,23 @@ class DelegationIT
     @BeforeAll
     static void setUpRightsAndPages(TestUtils setup) throws Exception
     {
-        Files.deleteIfExists(Path.of(AUDIT_LOG));
         setup.loginAsSuperAdmin();
+        // What the documented logging configuration does: the audit lines, and only they, go to a file of their own.
+        assertEquals("configured", setup.executeWikiPlain("{{groovy}}import ch.qos.logback.classic.Logger\n"
+            + "import ch.qos.logback.classic.encoder.PatternLayoutEncoder\n"
+            + "import ch.qos.logback.core.FileAppender\n"
+            + "def context = org.slf4j.LoggerFactory.getILoggerFactory()\n"
+            + "def encoder = new PatternLayoutEncoder(context: context, pattern: '%msg%n')\n"
+            + "encoder.start()\n"
+            + "def appender = new FileAppender(name: 'mcpDelegationAudit', context: context, file: '" + AUDIT_LOG
+            + "', append: false, "
+            + "encoder: encoder)\n"
+            + "appender.start()\n"
+            + "Logger audit = context.getLogger('" + AUDIT_LOGGER + "')\n"
+            + "audit.addAppender(appender)\n"
+            + "audit.additive = false\n"
+            + "audit.level = ch.qos.logback.classic.Level.INFO\n"
+            + "print 'configured'{{/groovy}}", Syntax.XWIKI_2_1).trim());
         setup.createUser(AGENT, PASSWORD, null);
         setup.createUser(ALICE, PASSWORD, null);
         setup.createUser(BOB, PASSWORD, null);
@@ -284,7 +314,7 @@ class DelegationIT
     {
         setup.loginAsSuperAdmin();
         MCPAdministrationSectionPage.gotoPage().setToolEnabled(WRITE_DOCUMENT, true)
-            .setToolEnabled(WRITE_SCRIPT, true).clickSave();
+            .setToolEnabled(WRITE_DOCUMENT_WITH_SCRIPT, true).clickSave();
 
         MCPClient.Answer written = delegated.callTool(ALICE, PASSWORD, WRITE_DOCUMENT,
             Map.of(REFERENCE, "Shared.Written", "content", "Written on behalf of Alice.", "comment", "First draft"));
@@ -295,11 +325,11 @@ class DelegationIT
             + "$written.getRevisionInfo($written.version).author|$written.author|$written.contentAuthor"
             + "|$written.comment{{/velocity}}", Syntax.XWIKI_2_1).trim());
 
-        // A script needs the script tool, and script right of both, which neither Alice nor the AI user has.
+        // A script needs a tool with script, and script right of both, which neither Alice nor the AI user has here.
         Map<String, Object> script = Map.of(REFERENCE, "Shared.Scripted", "content", "{{velocity}}1{{/velocity}}");
         assertThat(delegated.callTool(ALICE, PASSWORD, WRITE_DOCUMENT, script).toolText(),
-            containsString("change it with the write_script tool"));
-        assertThat(delegated.callTool(ALICE, PASSWORD, WRITE_SCRIPT, script).toolText(),
+            containsString(NEEDS_WITH_SCRIPT));
+        assertThat(delegated.callTool(ALICE, PASSWORD, WRITE_DOCUMENT_WITH_SCRIPT, script).toolText(),
             containsString("which the AI user or you do not have"));
 
         // Alice may edit there, the AI user may not.
@@ -334,5 +364,73 @@ class DelegationIT
         MCPAdministrationSectionPage.gotoPage().setRefuseAdministrators(false).clickSave();
         assertEquals(200, delegated.listTools(CAROL, PASSWORD).status());
         setup.loginAsSuperAdmin();
+    }
+
+    @Test
+    @Order(10)
+    void turningTheAuditOffRefusesEveryDelegatedRequest(TestUtils setup,
+        LogCaptureConfiguration logCaptureConfiguration) throws Exception
+    {
+        logCaptureConfiguration.registerExpected(
+            "The audit logger [" + AUDIT_LOGGER + "] does not log at INFO level");
+        setup.loginAsSuperAdmin();
+
+        setAuditLevel(setup, "WARN");
+        MCPClient.Answer refused;
+        try {
+            refused = delegated.listTools(ALICE, PASSWORD);
+        } finally {
+            setAuditLevel(setup, "INFO");
+        }
+
+        assertEquals(503, refused.status(), refused.body());
+        assertEquals(200, delegated.listTools(ALICE, PASSWORD).status());
+    }
+
+    @Test
+    @Order(11)
+    void pagesWithScriptsAreChangedOnlyThroughTheToolsWithScript(TestUtils setup) throws Exception
+    {
+        setup.loginAsSuperAdmin();
+        setup.setRightsOnSpace(new SpaceReference("Scripts", new WikiReference(WIKI)), "XWiki.MCPAgentGroup",
+            "XWiki." + ALICE, "view,edit,script", true);
+        // Writing an object needs the view right on its class for both; an allow rule there closes it to all others.
+        setup.setRights(new DocumentReference(WIKI, "XWiki", "XWikiComments"), "XWiki.MCPAgentGroup",
+            "XWiki." + ALICE, "view", true);
+        // Saved by superadmin, who has script right.
+        setup.rest().savePage(page("Scripts.Page"), "Before.\n\n{{velocity}}1{{/velocity}}", "Scripts");
+        MCPAdministrationSectionPage.gotoPage().setToolEnabled(EDIT_DOCUMENT, true)
+            .setToolEnabled(EDIT_DOCUMENT_WITH_SCRIPT, true).setToolEnabled(WRITE_OBJECT, true)
+            .setToolEnabled(WRITE_OBJECT_WITH_SCRIPT, true).clickSave();
+
+        Map<String, Object> edit = Map.of(REFERENCE, "Scripts.Page",
+            "edits", List.of(Map.of("old_string", "Before.", "new_string", "After.")));
+        assertThat(delegated.callTool(ALICE, PASSWORD, EDIT_DOCUMENT, edit).toolText(),
+            containsString(NEEDS_WITH_SCRIPT));
+        MCPClient.Answer edited = delegated.callTool(ALICE, PASSWORD, EDIT_DOCUMENT_WITH_SCRIPT, edit);
+        assertFalse(edited.isToolError(), edited.body());
+
+        String version = setup.executeWikiPlain("{{velocity}}$xwiki.getDocument('Scripts.Page').version{{/velocity}}",
+            Syntax.XWIKI_2_1).trim();
+        Map<String, Object> comment = Map.of(REFERENCE, "Scripts.Page", "class", "XWiki.XWikiComments",
+            "fields", Map.of("comment", "Noted."), "base_version", version);
+        assertThat(delegated.callTool(ALICE, PASSWORD, WRITE_OBJECT, comment).toolText(),
+            containsString(NEEDS_WITH_SCRIPT));
+        MCPClient.Answer commented = delegated.callTool(ALICE, PASSWORD, WRITE_OBJECT_WITH_SCRIPT, comment);
+        assertFalse(commented.isToolError(), commented.body());
+
+        // The script is kept; the AI user is the author whose script right it runs with now.
+        Page changed = setup.rest().get(page("Scripts.Page"));
+        assertEquals("After.\n\n{{velocity}}1{{/velocity}}", changed.getContent());
+        assertEquals("XWiki.MCPAgent|1", setup.executeWikiPlain(
+            "{{velocity}}#set ($changed = $xwiki.getDocument('Scripts.Page'))$changed.contentAuthor"
+            + "|$changed.getObjects('XWiki.XWikiComments').size(){{/velocity}}", Syntax.XWIKI_2_1).trim());
+    }
+
+    private static void setAuditLevel(TestUtils setup, String level) throws Exception
+    {
+        // As an administrator does in Administration > Logging.
+        setup.executeWikiPlain("{{groovy}}org.slf4j.LoggerFactory.getILoggerFactory().getLogger('" + AUDIT_LOGGER
+            + "').level = ch.qos.logback.classic.Level." + level + "{{/groovy}}", Syntax.XWIKI_2_1);
     }
 }

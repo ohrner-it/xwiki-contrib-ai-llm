@@ -1085,12 +1085,11 @@ class XWikiMCPServerManagerTest
     }
 
     @Test
-    void wrappedHandlerRecordsADelegatedCallInTheAuditLog(MockitoComponentManager componentManager)
+    void wrappedHandlerRecordsADelegatedCallInTheAuditLogOnly(MockitoComponentManager componentManager)
         throws Exception
     {
         when(this.delegationConfiguration.getEnabledTools()).thenReturn(ALL_TEST_TOOL_NAMES);
         delegatedRequest(new DelegationPrincipal(ALICE));
-        when(this.delegationAuditLog.getPrincipalName()).thenReturn("xwiki:XWiki.Alice");
         BiFunction<McpTransportContext, McpSchema.CallToolRequest, McpSchema.CallToolResult> handler =
             registerToolAndCaptureHandler(componentManager, tool -> when(tool.execute(any()))
                 .thenReturn(McpSchema.CallToolResult.builder().addTextContent("fine").build()));
@@ -1099,8 +1098,9 @@ class XWikiMCPServerManagerTest
         handler.apply(null, McpSchema.CallToolRequest.builder("wrapped_tool").arguments(arguments).build());
 
         verify(this.delegationAuditLog).record(eq("wrapped_tool"), eq(arguments), eq("ok"), anyLong());
-        String audit = this.logCapture.getMessage(0);
-        assertTrue(audit.contains("user=[xwiki:XWiki.MCPAgent] onBehalfOf=[xwiki:XWiki.Alice] outcome=[ok]"), audit);
+        // The usage data of the principal goes through the audit logger only, so that it can be kept out of the
+        // general log.
+        assertEquals(0, this.logCapture.size());
     }
 
     @Test
@@ -1120,7 +1120,7 @@ class XWikiMCPServerManagerTest
 
         assertEquals(Boolean.TRUE, result.isError());
         assertEquals("This page is read-only.", ((McpSchema.TextContent) result.content().get(0)).text());
-        assertTrue(this.logCapture.getMessage(0).contains("outcome=[error]"), this.logCapture.getMessage(0));
+        verify(this.delegationAuditLog).record(eq("wrapped_tool"), any(), eq("error"), anyLong());
     }
 
     @Test

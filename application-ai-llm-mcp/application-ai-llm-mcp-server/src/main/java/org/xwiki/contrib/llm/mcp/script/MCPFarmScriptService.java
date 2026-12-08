@@ -180,7 +180,7 @@ public class MCPFarmScriptService implements ScriptService
     /**
      * Tells why delegated access refuses every request: the problems its self-test finds (see
      * {@link DelegationSelfTest}). Only administrators of the main wiki get them, as they name configuration
-     * details. Running the self-test may write a line to the audit log when it has become writable again.
+     * details.
      *
      * @return the problems, each a sentence saying what to fix; empty when delegated access is not configured, works,
      *     or the current user is no administrator of the main wiki

@@ -30,6 +30,7 @@ import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.RegisterExtension;
 import org.xwiki.bridge.event.DocumentCreatingEvent;
+import org.xwiki.bridge.event.DocumentDeletingEvent;
 import org.xwiki.bridge.event.DocumentUpdatingEvent;
 import org.xwiki.model.document.DocumentAuthors;
 import org.xwiki.model.reference.DocumentReference;
@@ -146,6 +147,58 @@ class DelegationSaveListenerTest
     }
 
     @Test
+    void aDeletionTheGuardRefusesIsCancelledWithItsReason()
+    {
+        when(this.writeGuard.checkDeletion(this.document)).thenReturn("This page cannot be deleted.");
+        DocumentDeletingEvent event = new DocumentDeletingEvent(PAGE);
+
+        this.listener.onEvent(event, this.document, null);
+
+        assertTrue(event.isCanceled());
+        assertEquals("This page cannot be deleted.", event.getReason());
+        verify(this.context).recordSaveRefusal("This page cannot be deleted.");
+        verify(this.writeGuard, never()).check(any());
+    }
+
+    @Test
+    void aDeletionTheGuardAllowsIsLeftAlone()
+    {
+        DocumentDeletingEvent event = new DocumentDeletingEvent(PAGE);
+
+        this.listener.onEvent(event, this.document, null);
+
+        assertFalse(event.isCanceled());
+        verify(this.writeGuard).checkDeletion(this.document);
+        verify(this.document, never()).setComment(any());
+    }
+
+    @Test
+    void aDeletionOutsideADelegatedRequestIsLeftAlone()
+    {
+        when(this.context.isDelegatedRequest()).thenReturn(false);
+        DocumentDeletingEvent event = new DocumentDeletingEvent(PAGE);
+
+        this.listener.onEvent(event, this.document, null);
+
+        assertFalse(event.isCanceled());
+        verify(this.writeGuard, never()).checkDeletion(any());
+    }
+
+    @Test
+    void aDeletionThatCannotBeCheckedIsRefused()
+    {
+        when(this.writeGuard.checkDeletion(this.document)).thenThrow(new IllegalStateException("broken"));
+        DocumentDeletingEvent event = new DocumentDeletingEvent(PAGE);
+
+        this.listener.onEvent(event, this.document, null);
+
+        assertTrue(event.isCanceled());
+        assertEquals("The change could not be checked, so it was refused.", event.getReason());
+        assertEquals("Refused the change of [xwiki:Main.Page] by a delegated MCP request, as it could not be checked.",
+            this.logCapture.getMessage(0));
+    }
+
+    @Test
     void aSaveThatCannotBeCheckedIsRefused()
     {
         when(this.writeGuard.check(this.document)).thenThrow(new IllegalStateException("No analyzer"));
@@ -154,9 +207,9 @@ class DelegationSaveListenerTest
         this.listener.onEvent(event, this.document, null);
 
         assertTrue(event.isCanceled());
-        assertEquals("The save could not be checked, so it was refused.", event.getReason());
-        verify(this.context).recordSaveRefusal("The save could not be checked, so it was refused.");
-        assertEquals("Refused the save of [xwiki:Main.Page] by a delegated MCP request, as it could not be checked.",
+        assertEquals("The change could not be checked, so it was refused.", event.getReason());
+        verify(this.context).recordSaveRefusal("The change could not be checked, so it was refused.");
+        assertEquals("Refused the change of [xwiki:Main.Page] by a delegated MCP request, as it could not be checked.",
             this.logCapture.getMessage(0));
         verify(this.authors, never()).setOriginalMetadataAuthor(any());
     }
@@ -170,7 +223,7 @@ class DelegationSaveListenerTest
         this.listener.onEvent(event, this.document, null);
 
         assertTrue(event.isCanceled());
-        assertEquals("Refused the save of [xwiki:Main.Page] by a delegated MCP request, as it could not be checked.",
+        assertEquals("Refused the change of [xwiki:Main.Page] by a delegated MCP request, as it could not be checked.",
             this.logCapture.getMessage(0));
     }
 

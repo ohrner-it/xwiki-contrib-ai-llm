@@ -52,7 +52,7 @@ import com.xpn.xwiki.doc.XWikiDocument;
 
 /**
  * The self-test of delegated MCP access: the delegated endpoint serves requests only while it
- * passes. It checks that the configuration is complete and valid, that the audit log can be written, that the
+ * passes. It checks that the configuration is complete and valid, that the audit logger logs at INFO level, that the
  * registered authorization manager is the delegation wrapper ({@link DelegationAuthorization}) and overrides every
  * method of {@link AuthorizationManager}, that every rights API of XWiki reaches the wrapper (which fails while
  * XWiki was not restarted after installing it), and that the AI user exists, has none of the rights XWiki grants by
@@ -61,7 +61,8 @@ import com.xpn.xwiki.doc.XWikiDocument;
  *
  * <p>A passed result is kept for {@value #MAX_AGE_MINUTES} minutes, a failed one for a minute, and both are dropped
  * whenever a component is registered or unregistered (see {@link DelegationSelfTestInvalidator}), so the next request
- * runs the test again.</p>
+ * runs the test again. Whether the audit logger logs is checked on every request, as its level can change at any time
+ * ({@link DelegationAuditLog#checkEnabled()}).</p>
  *
  * @version $Id$
  * @since 1.0.2
@@ -142,7 +143,8 @@ public class DelegationSelfTest
 
     /**
      * Returns the problems found by the last run of the test, running it first if it never ran, its result was
-     * dropped, or is older than {@value #MAX_AGE_MINUTES} minutes (a minute for a failed result).
+     * dropped, or is older than {@value #MAX_AGE_MINUTES} minutes (a minute for a failed result); the audit logger is
+     * checked on every call ({@link DelegationAuditLog#checkEnabled()}).
      *
      * @return the problems, each a sentence saying what to fix; empty when the test passes
      */
@@ -163,7 +165,13 @@ public class DelegationSelfTest
             result = new Result(now, problems);
             this.last = result;
         }
-        return result.problems();
+        String auditProblem = this.auditLog.checkEnabled();
+        if (auditProblem == null) {
+            return result.problems();
+        }
+        List<String> problems = new ArrayList<>(result.problems());
+        problems.add(0, auditProblem);
+        return problems;
     }
 
     /**
@@ -204,10 +212,6 @@ public class DelegationSelfTest
         List<String> problems = new ArrayList<>(this.configuration.getProblems());
         if (!problems.isEmpty()) {
             return problems;
-        }
-        String auditLogProblem = this.auditLog.checkWritable();
-        if (auditLogProblem != null) {
-            problems.add(auditLogProblem);
         }
         AuthorizationManager registered = this.authorization.get();
         if (!(registered instanceof DelegationAuthorization)) {

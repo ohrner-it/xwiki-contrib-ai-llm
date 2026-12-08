@@ -33,8 +33,8 @@ import org.xwiki.test.docker.junit5.UITest;
  */
 @UITest(properties = {
     "xwikiPropertiesAdditionalProperties=mcp.delegation.agentUser=XWiki." + DelegationIT.AGENT + "\n"
-        + "mcp.delegation.auditLog=" + DelegationIT.AUDIT_LOG + "\n"
-        + "mcp.delegation.enabledTools=get_document,query_documents,get_history,man,write_document,write_script\n"
+        + "mcp.delegation.enabledTools=get_document,query_documents,get_history,man,write_document,"
+        + "write_document_with_script,edit_document,edit_document_with_script,write_object,write_object_with_script\n"
         // The required rights analysis cannot tell script from programming right in Velocity: count it as script.
         + "mcp.delegation.ambiguousAsScript=true"
 }, extraJARs = {
