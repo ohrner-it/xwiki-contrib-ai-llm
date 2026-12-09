@@ -34,7 +34,6 @@ import org.xwiki.contrib.llm.mcp.MCPReachAwareParams;
 import org.xwiki.contrib.llm.mcp.MCPTool;
 import org.xwiki.contrib.llm.mcp.MCPToolSupport;
 import org.xwiki.contrib.llm.mcp.MCPWikiReach;
-import org.xwiki.contrib.llm.mcp.internal.delegation.DelegationToolRules;
 import org.xwiki.model.reference.DocumentReference;
 import org.xwiki.model.reference.EntityReferenceSerializer;
 
@@ -99,9 +98,6 @@ public class MCPDeleteObjectTool implements MCPTool
      * no cross-wiki capability is surfaced.
      */
     private static final MCPReachAwareParams PARAMS = MCPReachAwareParams.of(MCPDeleteObjectTool::params);
-
-    @Inject
-    private DelegationToolRules toolRules;
 
     @Inject
     private Logger logger;
@@ -206,14 +202,14 @@ public class MCPDeleteObjectTool implements MCPTool
                              delete_object reference="Blog.MyPost", class="XWiki.XWikiComments",
                              object=1, base_version="4.2"
                 Conflict:    a "Version conflict" result means the document changed since you
-                             read it - get_history (diff mode) shows what changed; re-read it
-                             and retry if you still intend the removal.
+                             read it - re-read it and retry if you still intend the removal
+                             (get_history's diff mode shows what changed, where allowed).
 
             SEE ALSO
                 man query_objects    Find objects, their numbers ("object N") and field values.
                 man write_object     Create an object or set fields on an existing one.
                 man get_schema       The classes of the wiki and each class's fields and types.
-                man get_history      See what changed after a version conflict.
+                man get_history      See what changed after a version conflict (where allowed).
                 man                  (no argument) List all tools and reference pages.
             """;
     }
@@ -269,7 +265,7 @@ public class MCPDeleteObjectTool implements MCPTool
                     + QUOTE + " does not exist; there is no object to delete.");
             }
             McpSchema.CallToolResult refusal = MCPObjectWriteSupport.sensitiveRefusal(xcontext, ref,
-                classRef, this.serializer, this.localSerializer, this.toolRules,
+                classRef, this.serializer, this.localSerializer,
                 () -> MCPWriteSupport.safeDocumentUrl(this.documentAccessBridge, this.logger, ref, null));
             if (refusal != null) {
                 return refusal;

@@ -264,6 +264,17 @@ class MCPQueryDocumentsToolTest extends AbstractMCPToolTest
     }
 
     @Test
+    void noFieldMayBeNamedInTheQuery() throws QueryException
+    {
+        Query query = stubQuery(List.of());
+
+        // Otherwise "property.Some.Class.field:value" would test values the caller may not read.
+        this.tool.execute(request("query_documents", Map.of("query", "property.XWiki.OAuth2.TokenClass.token:a*")));
+
+        verify(query).bindValue("uf", "-*");
+    }
+
+    @Test
     void timeAllowedIsBound() throws QueryException
     {
         Query query = stubQuery(List.of());

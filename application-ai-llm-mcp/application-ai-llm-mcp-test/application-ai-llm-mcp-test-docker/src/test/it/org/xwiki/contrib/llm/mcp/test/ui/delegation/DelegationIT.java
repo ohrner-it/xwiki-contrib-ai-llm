@@ -39,7 +39,6 @@ import org.xwiki.model.reference.WikiReference;
 import org.xwiki.rendering.syntax.Syntax;
 import org.xwiki.rest.model.jaxb.Page;
 import org.xwiki.test.docker.junit5.UITest;
-import org.xwiki.test.integration.junit.LogCaptureConfiguration;
 import org.xwiki.test.ui.TestUtils;
 
 import static org.hamcrest.MatcherAssert.assertThat;
@@ -96,6 +95,10 @@ class DelegationIT
 
     private static final String WRITE_OBJECT_WITH_SCRIPT = "write_object_with_script";
 
+    private static final String GET_HISTORY = "get_history";
+
+    private static final String DELETE_DOCUMENT = "delete_document";
+
     private static final String NEEDS_WITH_SCRIPT = "only write_document_with_script";
 
     private static final String REFERENCE = "reference";
@@ -107,6 +110,10 @@ class DelegationIT
     private static final String AGENT_PAGE = "AgentOnly.Page";
 
     private static final String NO_RULES_PAGE = "NoRules.Page";
+
+    private static final String SCRIPT_PAGE = "Scripts.Page";
+
+    private static final String PLAIN_PAGE = "Scripts.Plain";
 
     private static final String SHARED_KEYWORD = "zebrashared";
 
@@ -179,6 +186,12 @@ class DelegationIT
     {
         String[] parts = fullName.split("\\.");
         return new DocumentReference(WIKI, parts[0], parts[1]);
+    }
+
+    private static String content(TestUtils setup, DocumentReference reference) throws Exception
+    {
+        Page page = setup.rest().get(reference);
+        return page.getContent();
     }
 
     private static MCPClient.Answer read(String user, String reference) throws Exception
@@ -368,23 +381,16 @@ class DelegationIT
 
     @Test
     @Order(10)
-    void turningTheAuditOffRefusesEveryDelegatedRequest(TestUtils setup,
-        LogCaptureConfiguration logCaptureConfiguration) throws Exception
+    void theContentOfEarlierRevisionsIsRefusedByDefault() throws Exception
     {
-        logCaptureConfiguration.registerExpected(
-            "The audit logger [" + AUDIT_LOGGER + "] does not log at INFO level");
-        setup.loginAsSuperAdmin();
+        Map<String, Object> earlier = Map.of(REFERENCE, SHARED_PAGE, "version", "1.1");
 
-        setAuditLevel(setup, "WARN");
-        MCPClient.Answer refused;
-        try {
-            refused = delegated.listTools(ALICE, PASSWORD);
-        } finally {
-            setAuditLevel(setup, "INFO");
-        }
-
-        assertEquals(503, refused.status(), refused.body());
-        assertEquals(200, delegated.listTools(ALICE, PASSWORD).status());
+        assertThat(delegated.callTool(ALICE, PASSWORD, GET_HISTORY, earlier).toolText(),
+            containsString("The content of earlier revisions is not available through this endpoint"));
+        // The list of revisions, with their comments, is.
+        MCPClient.Answer revisions = delegated.callTool(ALICE, PASSWORD, GET_HISTORY, Map.of(REFERENCE, SHARED_PAGE));
+        assertFalse(revisions.isToolError(), revisions.body());
+        assertThat(revisions.toolText(), containsString("1.1"));
     }
 
     @Test
@@ -398,39 +404,83 @@ class DelegationIT
         setup.setRights(new DocumentReference(WIKI, "XWiki", "XWikiComments"), "XWiki.MCPAgentGroup",
             "XWiki." + ALICE, "view", true);
         // Saved by superadmin, who has script right.
-        setup.rest().savePage(page("Scripts.Page"), "Before.\n\n{{velocity}}1{{/velocity}}", "Scripts");
+        String scriptContent = "Before.\n\n{{velocity}}1{{/velocity}}";
+        setup.rest().savePage(page(SCRIPT_PAGE), scriptContent, "Scripts");
+        setup.rest().savePage(page(PLAIN_PAGE), "Plain text.", "Plain");
         MCPAdministrationSectionPage.gotoPage().setToolEnabled(EDIT_DOCUMENT, true)
             .setToolEnabled(EDIT_DOCUMENT_WITH_SCRIPT, true).setToolEnabled(WRITE_OBJECT, true)
             .setToolEnabled(WRITE_OBJECT_WITH_SCRIPT, true).clickSave();
 
-        Map<String, Object> edit = Map.of(REFERENCE, "Scripts.Page",
+        // The normal tools change no script page, and add no script to a page or as a new page.
+        Map<String, Object> edit = Map.of(REFERENCE, SCRIPT_PAGE,
             "edits", List.of(Map.of("old_string", "Before.", "new_string", "After.")));
         assertThat(delegated.callTool(ALICE, PASSWORD, EDIT_DOCUMENT, edit).toolText(),
             containsString(NEEDS_WITH_SCRIPT));
+        assertEquals(scriptContent, content(setup, page(SCRIPT_PAGE)));
+        Map<String, Object> addScript = Map.of(REFERENCE, PLAIN_PAGE,
+            "edits", List.of(Map.of("old_string", "Plain text.", "new_string", "{{velocity}}1{{/velocity}}")));
+        assertThat(delegated.callTool(ALICE, PASSWORD, EDIT_DOCUMENT, addScript).toolText(),
+            containsString(NEEDS_WITH_SCRIPT));
+        assertEquals("Plain text.", content(setup, page(PLAIN_PAGE)));
+        assertThat(delegated.callTool(ALICE, PASSWORD, WRITE_DOCUMENT,
+            Map.of(REFERENCE, "Scripts.New", "content", "{{velocity}}1{{/velocity}}")).toolText(),
+            containsString(NEEDS_WITH_SCRIPT));
+        assertFalse(setup.rest().exists(page("Scripts.New")));
+
+        // A comment leaves the content and its author as they are, so it needs no tool with script.
+        String version = setup.executeWikiPlain("{{velocity}}$xwiki.getDocument('" + SCRIPT_PAGE
+            + "').version{{/velocity}}", Syntax.XWIKI_2_1).trim();
+        MCPClient.Answer commented = delegated.callTool(ALICE, PASSWORD, WRITE_OBJECT, Map.of(REFERENCE,
+            SCRIPT_PAGE, "class", "XWiki.XWikiComments", "fields", Map.of("comment", "Noted."), "base_version",
+            version));
+        assertFalse(commented.isToolError(), commented.body());
+        assertEquals("XWiki.superadmin|1", setup.executeWikiPlain("{{velocity}}#set ($page = $xwiki.getDocument('"
+            + SCRIPT_PAGE + "'))$page.contentAuthor|$page.getObjects('XWiki.XWikiComments').size(){{/velocity}}",
+            Syntax.XWIKI_2_1).trim());
+
+        // The tool with script changes the Velocity page, where both have script right.
         MCPClient.Answer edited = delegated.callTool(ALICE, PASSWORD, EDIT_DOCUMENT_WITH_SCRIPT, edit);
         assertFalse(edited.isToolError(), edited.body());
-
-        String version = setup.executeWikiPlain("{{velocity}}$xwiki.getDocument('Scripts.Page').version{{/velocity}}",
-            Syntax.XWIKI_2_1).trim();
-        Map<String, Object> comment = Map.of(REFERENCE, "Scripts.Page", "class", "XWiki.XWikiComments",
-            "fields", Map.of("comment", "Noted."), "base_version", version);
-        assertThat(delegated.callTool(ALICE, PASSWORD, WRITE_OBJECT, comment).toolText(),
-            containsString(NEEDS_WITH_SCRIPT));
-        MCPClient.Answer commented = delegated.callTool(ALICE, PASSWORD, WRITE_OBJECT_WITH_SCRIPT, comment);
-        assertFalse(commented.isToolError(), commented.body());
-
-        // The script is kept; the AI user is the author whose script right it runs with now.
-        Page changed = setup.rest().get(page("Scripts.Page"));
-        assertEquals("After.\n\n{{velocity}}1{{/velocity}}", changed.getContent());
-        assertEquals("XWiki.MCPAgent|1", setup.executeWikiPlain(
-            "{{velocity}}#set ($changed = $xwiki.getDocument('Scripts.Page'))$changed.contentAuthor"
-            + "|$changed.getObjects('XWiki.XWikiComments').size(){{/velocity}}", Syntax.XWIKI_2_1).trim());
+        assertEquals("After.\n\n{{velocity}}1{{/velocity}}", content(setup, page(SCRIPT_PAGE)));
+        // The AI user is the author whose script right the script runs with now.
+        assertEquals("XWiki.MCPAgent", setup.executeWikiPlain("{{velocity}}$xwiki.getDocument('" + SCRIPT_PAGE
+            + "').contentAuthor{{/velocity}}", Syntax.XWIKI_2_1).trim());
     }
 
-    private static void setAuditLevel(TestUtils setup, String level) throws Exception
+    @Test
+    @Order(12)
+    void deletingNeedsTheDeleteRightOfTheAIUserAndOfTheCaller(TestUtils setup) throws Exception
     {
-        // As an administrator does in Administration > Logging.
-        setup.executeWikiPlain("{{groovy}}org.slf4j.LoggerFactory.getILoggerFactory().getLogger('" + AUDIT_LOGGER
-            + "').level = ch.qos.logback.classic.Level." + level + "{{/groovy}}", Syntax.XWIKI_2_1);
+        setup.loginAsSuperAdmin();
+        WikiReference wiki = new WikiReference(WIKI);
+        SpaceReference agentDeletes = new SpaceReference("AgentDeletes", wiki);
+        SpaceReference aliceDeletes = new SpaceReference("AliceDeletes", wiki);
+        for (SpaceReference space : List.of(agentDeletes, aliceDeletes)) {
+            setup.setRightsOnSpace(space, "XWiki.MCPAgentGroup", "XWiki." + ALICE, "view,edit", true);
+        }
+        setup.setRightsOnSpace(agentDeletes, "XWiki.MCPAgentGroup", "", "delete", true);
+        setup.setRightsOnSpace(aliceDeletes, "", "XWiki." + ALICE, "delete", true);
+        setup.rest().savePage(page("AgentDeletes.Page"), "To be deleted.", "Deletable");
+        setup.rest().savePage(page("AliceDeletes.Page"), "To be deleted.", "Deletable");
+        MCPAdministrationSectionPage.gotoPage().setToolEnabled(DELETE_DOCUMENT, true).clickSave();
+
+        // The AI user may delete there, Alice may not; and the other way round.
+        for (String reference : List.of("AgentDeletes.Page", "AliceDeletes.Page")) {
+            assertThat(delete(setup, reference).toolText(), containsString("You do not have permission to delete"));
+            assertTrue(setup.rest().exists(page(reference)));
+        }
+
+        setup.setRightsOnSpace(agentDeletes, "", "XWiki." + ALICE, "delete", true);
+        MCPClient.Answer deleted = delete(setup, "AgentDeletes.Page");
+        assertFalse(deleted.isToolError(), deleted.body());
+        assertFalse(setup.rest().exists(page("AgentDeletes.Page")));
+    }
+
+    private static MCPClient.Answer delete(TestUtils setup, String reference) throws Exception
+    {
+        String version = setup.executeWikiPlain("{{velocity}}$xwiki.getDocument('" + reference
+            + "').version{{/velocity}}", Syntax.XWIKI_2_1).trim();
+        return delegated.callTool(ALICE, PASSWORD, DELETE_DOCUMENT, Map.of(REFERENCE, reference, "base_version",
+            version));
     }
 }

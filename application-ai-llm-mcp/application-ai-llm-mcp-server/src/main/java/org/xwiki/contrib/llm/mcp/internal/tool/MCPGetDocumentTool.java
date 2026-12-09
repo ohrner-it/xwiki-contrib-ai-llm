@@ -42,7 +42,7 @@ import org.xwiki.contrib.llm.mcp.MCPSourceText;
 import org.xwiki.contrib.llm.mcp.MCPTool;
 import org.xwiki.contrib.llm.mcp.MCPToolSupport;
 import org.xwiki.contrib.llm.mcp.MCPWikiReach;
-import org.xwiki.contrib.llm.mcp.internal.delegation.DelegationToolRules;
+import org.xwiki.contrib.llm.mcp.internal.delegation.DelegationContext;
 import org.xwiki.contrib.llm.mcp.internal.server.MCPServerConfiguration;
 import org.xwiki.model.reference.DocumentReference;
 import org.xwiki.model.reference.EntityReferenceSerializer;
@@ -375,7 +375,7 @@ public class MCPGetDocumentTool implements MCPTool
     private static final String NOTE_SEPARATOR = " ";
 
     @Inject
-    private DelegationToolRules toolRules;
+    private DelegationContext delegationContext;
 
     @Inject
     private Logger logger;
@@ -600,7 +600,8 @@ public class MCPGetDocumentTool implements MCPTool
         // flag, since rendered mode is a capability of the endpoint being used, not of the wiki the document
         // happens to live in. Refuse clearly rather than silently returning the raw source, so the agent
         // re-requests with rendered=false.
-        if (renderedSyntax != null && !isRenderingAllowed()) {
+        if (renderedSyntax != null
+            && !this.mcpConfig.isRenderedContentAllowed(this.contextProvider.get().getWikiId())) {
             return MCPToolSupport.errorResult(RENDERED_DISABLED_ERROR);
         }
 
@@ -846,7 +847,7 @@ public class MCPGetDocumentTool implements MCPTool
             // executed body instead of showing the raw title source.
             String renderedTitle = StringUtils.trim(xdoc.getRenderedTitle(Syntax.PLAIN_1_0, xcontext));
             // A delegated request renders in XWiki's restricted mode unless its rendering mode lets scripts run.
-            String renderedContent = xdoc.displayDocument(targetSyntax, this.toolRules.isRenderingRestricted(),
+            String renderedContent = xdoc.displayDocument(targetSyntax, this.delegationContext.isRenderingRestricted(),
                 xcontext);
             return new RenderedDocument(renderedTitle, renderedContent);
         } catch (Exception e) {
@@ -1075,7 +1076,7 @@ public class MCPGetDocumentTool implements MCPTool
         }
         // Only advise the rendered view when this wiki actually allows it; otherwise the advice
         // dead-ends in the rendered-disabled refusal.
-        boolean renderingAllowed = isRenderingAllowed();
+        boolean renderingAllowed = this.mcpConfig.isRenderedContentAllowed(this.contextProvider.get().getWikiId());
         return String.format(SOURCE_SHEET_NOTE, sheetName)
             + (renderingAllowed ? SOURCE_NOTE_RENDERED_ADVICE : SOURCE_NOTE_NO_RENDER_TAIL);
     }
@@ -1342,22 +1343,10 @@ public class MCPGetDocumentTool implements MCPTool
      */
     private String sparseOutlineHint()
     {
-        if (!isRenderingAllowed()) {
+        if (!this.mcpConfig.isRenderedContentAllowed(this.contextProvider.get().getWikiId())) {
             return "";
         }
         return NEW_LINE + SPARSE_OUTLINE_HINT;
-    }
-
-    /**
-     * Tells whether rendered content may be returned: the endpoint allows it, and the current request is not a
-     * delegated request whose rendering mode refuses it.
-     *
-     * @return whether rendered content may be returned
-     */
-    private boolean isRenderingAllowed()
-    {
-        return this.mcpConfig.isRenderedContentAllowed(this.contextProvider.get().getWikiId())
-            && !this.toolRules.isRenderingRefused();
     }
 
     private String syntaxIdOf(Syntax syntax)

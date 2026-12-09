@@ -750,6 +750,22 @@ class DefaultCollectionManagerTest
     }
 
     @Test
+    void aCollectionThatAllowsGuestsHasOnlyTheMembersOfItsQueryGroupsAsMembers() throws Exception
+    {
+        DocumentReference alice = new DocumentReference("xwiki", "XWiki", "Alice");
+        DocumentReference bob = new DocumentReference("xwiki", "XWiki", "Bob");
+        DocumentReference projectGroup = new DocumentReference("xwiki", "XWiki", "ProjectGroup");
+        Collection collection = mock(Collection.class);
+        when(collection.getAllowGuests()).thenReturn(true);
+        when(collection.getQueryGroups()).thenReturn("XWiki.ProjectGroup");
+        when(this.groupManager.getGroups(alice, WikiTarget.ENTITY_AND_CURRENT, true)).thenReturn(List.of(projectGroup));
+        when(this.groupManager.getGroups(bob, WikiTarget.ENTITY_AND_CURRENT, true)).thenReturn(List.of());
+
+        assertTrue(this.collectionManager.isQueryGroupMember(collection, alice));
+        assertFalse(this.collectionManager.isQueryGroupMember(collection, bob));
+    }
+
+    @Test
     void filterCollectionBasedOnUserAccessLogsARequestedNameWithoutLineBreaks() throws Exception
     {
         XWikiContext context = this.oldcore.getXWikiContext();

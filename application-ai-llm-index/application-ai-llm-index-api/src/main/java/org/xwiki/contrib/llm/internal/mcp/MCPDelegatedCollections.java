@@ -27,6 +27,7 @@ import javax.inject.Singleton;
 
 import org.apache.commons.lang3.exception.ExceptionUtils;
 import org.slf4j.Logger;
+import org.xwiki.bridge.DocumentAccessBridge;
 import org.xwiki.component.annotation.Component;
 import org.xwiki.contrib.llm.Collection;
 import org.xwiki.contrib.llm.CollectionManager;
@@ -39,8 +40,9 @@ import org.xwiki.model.reference.DocumentReference;
  * Limits the collections a delegated MCP request reaches (see {@link MCPDelegation}). The collection manager already
  * admits only the collections the current user, the AI user, may query; a delegated request additionally needs a
  * collection the principal may query, and either indexes wiki pages, whose view right is checked for each result
- * (for the AI user and the principal), or is listed in the delegation configuration. Outside a delegated request the
- * list is left as it is.
+ * (for the AI user and the principal), or has the AI user in its query groups: a collection that allows guests is
+ * not open to the AI user for that, as a right granted to all users does not reach it either. Outside a delegated
+ * request the list is left as it is.
  *
  * @version $Id$
  * @since 1.0.2
@@ -58,6 +60,9 @@ public class MCPDelegatedCollections
     @Inject
     private CollectionManager collectionManager;
 
+    @Inject
+    private DocumentAccessBridge documentAccessBridge;
+
     /**
      * @param collectionIds the ids of the collections the request asks for
      * @return the ids of those the request may reach, in the same order
@@ -68,13 +73,14 @@ public class MCPDelegatedCollections
             return collectionIds;
         }
         DocumentReference principal = this.delegation.getPrincipalUser().orElse(null);
+        DocumentReference agentUser = this.documentAccessBridge.getCurrentUserReference();
         List<String> reachable = new ArrayList<>();
         for (String collectionId : collectionIds) {
             try {
                 Collection collection = this.collectionManager.getCollection(collectionId);
                 if (collection != null && this.collectionManager.hasAccess(collection, principal)
                     && (XWikiDocumentStore.NAME.equals(collection.getDocumentStoreHint())
-                        || this.delegation.isUnprotectedCollectionAllowed(collectionId)))
+                        || this.collectionManager.isQueryGroupMember(collection, agentUser)))
                 {
                     reachable.add(collectionId);
                 }

@@ -25,11 +25,11 @@ import java.util.stream.Stream;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
-import org.junit.jupiter.params.provider.EnumSource;
 import org.junit.jupiter.params.provider.MethodSource;
 import org.xwiki.contrib.llm.mcp.internal.delegation.DelegationAccessPolicy.Decision;
 import org.xwiki.contrib.llm.mcp.internal.delegation.DelegationAccessPolicy.Verdict;
 import org.xwiki.contrib.llm.mcp.internal.delegation.DelegationConfiguration.RenderingMode;
+import org.xwiki.contrib.llm.mcp.internal.server.MCPCallContext;
 import org.xwiki.model.reference.DocumentReference;
 import org.xwiki.security.authorization.Right;
 import org.xwiki.test.junit5.mockito.ComponentTest;
@@ -67,6 +67,9 @@ class DelegationAccessPolicyTest
 
     @MockComponent
     private DelegationContext context;
+
+    @MockComponent
+    private MCPCallContext callContext;
 
     @BeforeEach
     void setUp()
@@ -153,11 +156,10 @@ class DelegationAccessPolicyTest
         assertEquals(PASS, this.policy.decide(Right.ADMIN, AUTHOR));
     }
 
-    @ParameterizedTest
-    @EnumSource(value = RenderingMode.class, names = { "STRICT", "OFF" })
-    void scriptAndProgrammingRightAreRefusedToEveryAuthorUnlessTheModeIsProgramming(RenderingMode mode)
+    @Test
+    void scriptAndProgrammingRightAreRefusedToEveryAuthorInTheStrictMode()
     {
-        when(this.configuration.getRenderingMode()).thenReturn(mode);
+        when(this.configuration.getRenderingMode()).thenReturn(RenderingMode.STRICT);
         delegatedRequest(ON_BEHALF_OF_ALICE);
 
         assertEquals(DENY, this.policy.decide(Right.SCRIPT, AUTHOR));
@@ -180,7 +182,7 @@ class DelegationAccessPolicyTest
     void aScriptWriteChecksTheScriptRightOfTheAIUserAndThePrincipalInsteadOfRefusingIt()
     {
         delegatedRequest(ON_BEHALF_OF_ALICE);
-        when(this.context.isScriptWrite()).thenReturn(true);
+        when(this.callContext.isScriptWrite()).thenReturn(true);
 
         assertEquals(new Decision(Verdict.INTERSECT, ON_BEHALF_OF_ALICE), this.policy.decide(Right.SCRIPT, AGENT));
         // XWiki checks the principal's script right itself for a page that enforces required rights.
@@ -200,31 +202,17 @@ class DelegationAccessPolicyTest
     }
 
     @Test
-    void anotherCurrentUserIsRefusedTheirOwnChecksOnAnMCPEndpoint()
+    void anotherCurrentUserIsLeftToXWiki()
     {
         when(this.context.getCurrentUser()).thenReturn(ALICE);
-        when(this.context.isMCPRequest()).thenReturn(true);
-
-        assertEquals(DENY, this.policy.decide(Right.VIEW, ALICE));
-        // Checks for other users, e.g. the trust check of the MCP configuration's author, still work.
-        assertEquals(PASS, this.policy.decide(Right.ADMIN, AUTHOR));
-    }
-
-    @Test
-    void theGuestIsRefusedTheirOwnChecksOnAnMCPEndpoint()
-    {
-        when(this.context.isMCPRequest()).thenReturn(true);
-
-        assertEquals(DENY, this.policy.decide(Right.VIEW, null));
-    }
-
-    @Test
-    void anotherCurrentUserIsLeftToXWikiOutsideMCPEndpoints()
-    {
-        when(this.context.getCurrentUser()).thenReturn(ALICE);
-        when(this.context.isMCPRequest()).thenReturn(false);
 
         assertEquals(PASS, this.policy.decide(Right.VIEW, ALICE));
         assertEquals(PASS, this.policy.decide(Right.VIEW, AGENT));
+    }
+
+    @Test
+    void theGuestIsLeftToXWiki()
+    {
+        assertEquals(PASS, this.policy.decide(Right.VIEW, null));
     }
 }

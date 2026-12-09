@@ -25,12 +25,13 @@ import java.util.List;
 import java.util.Map;
 import java.util.Set;
 import java.util.function.Supplier;
+import java.util.stream.Collectors;
+import java.util.stream.Stream;
 
 import org.apache.commons.lang3.StringUtils;
 import org.xwiki.contrib.llm.mcp.MCPAccessDeniedException;
 import org.xwiki.contrib.llm.mcp.MCPDocumentAccess;
 import org.xwiki.contrib.llm.mcp.MCPToolSupport;
-import org.xwiki.contrib.llm.mcp.internal.delegation.DelegationToolRules;
 import org.xwiki.model.reference.DocumentReference;
 import org.xwiki.model.reference.EntityReferenceSerializer;
 import org.xwiki.security.authorization.Right;
@@ -81,17 +82,25 @@ final class MCPObjectWriteSupport
 {
     /**
      * The wiki-local full names of the classes whose objects ARE access rights, group membership, user
-     * accounts or wiki configuration - each an indirect route to the privileges the tool must not grant:
-     * page-level rights objects ({@code XWiki.XWikiRights} - a page's local rights live as objects on
+     * accounts, credentials or configuration - each an indirect route to the privileges the tool must not
+     * grant: page-level rights objects ({@code XWiki.XWikiRights} - a page's local rights live as objects on
      * that very page, so the sensitive-document denylist alone cannot protect them), wiki-level rights
      * objects ({@code XWiki.XWikiGlobalRights}), group membership objects ({@code XWiki.XWikiGroups} - a
      * membership is an object on the group document, so a write could add an account to a privileged
      * group), user account objects ({@code XWiki.XWikiUsers} - a write could provision an account or
-     * flip its active/email fields), wiki descriptor objects ({@code XWiki.XWikiServerClass}) and the MCP
-     * server's own configuration objects (which would let an agent reconfigure its own endpoint).
+     * flip its active/email fields), wiki descriptor objects ({@code XWiki.XWikiServerClass}), the MCP
+     * server's own configuration objects (which would let an agent reconfigure its own endpoint), the
+     * required rights a page enforces, the preferences, skins and administration sections of a wiki, the
+     * clients, consents and tokens of the OpenID Connect provider and authenticator and of OAuth2, the mail
+     * and AI server configurations (a changed host or URL redirects their traffic), and scheduler jobs, whose
+     * script XWiki's required rights analysis does not see.
      */
-    private static final Set<String> SENSITIVE_CLASSES = Set.of("XWiki.XWikiRights", "XWiki.XWikiGlobalRights",
-        "XWiki.XWikiGroups", "XWiki.XWikiUsers", "XWiki.XWikiServerClass", "AI.MCP.Code.MCPServerConfigClass");
+    private static final Set<String> SENSITIVE_CLASSES = Stream.concat(Stream.of("XWiki.XWikiRights",
+        "XWiki.XWikiGlobalRights", "XWiki.XWikiGroups", "XWiki.XWikiUsers", "XWiki.XWikiServerClass",
+        "AI.MCP.Code.MCPServerConfigClass", "XWiki.RequiredRightClass", "XWiki.XWikiPreferences",
+        "XWiki.ConfigurableClass", "XWiki.XWikiSkins", "XWiki.XWikiSkinFileOverrideClass", "Mail.SendMailConfigClass",
+        "Mail.GeneralMailConfigClass", "AI.Code.AIConfigClass", "XWiki.SchedulerJobClass"),
+        MCPObjectQuerySupport.CREDENTIAL_CLASSES.stream()).collect(Collectors.toUnmodifiableSet());
 
     private static final String QUOTE = "\"";
 
@@ -144,8 +153,7 @@ final class MCPObjectWriteSupport
      * Builds the refusal shared by the object-writing tools, or returns {@code null} when the write may
      * proceed: first the sensitive-document denylist ({@link MCPWriteSupport#isSensitiveDocument} - the
      * decision is made from the reference alone, never from content), then the sensitive-class denylist
-     * ({@link #SENSITIVE_CLASSES}, compared on the wiki-local serialized class name), then, for a delegated
-     * request, the classes it may write ({@link DelegationToolRules#isClassWritable}). The document's
+     * ({@link #SENSITIVE_CLASSES}, compared on the wiki-local serialized class name). The document's
      * manual-change URL is built only when the document check fires, never on the common allowed path.
      *
      * @param xcontext the XWiki context, switched to the target wiki
@@ -153,15 +161,13 @@ final class MCPObjectWriteSupport
      * @param classRef the resolved class reference
      * @param serializer the calling tool's canonical reference serializer
      * @param localSerializer the calling tool's wiki-local reference serializer
-     * @param toolRules the limits of delegated requests
      * @param documentUrl supplies the target document's view URL for the manual-change pointer, called
      *     only when the document is denylisted; may yield {@code null} when no URL could be built
      * @return the refusal result, or {@code null} when the write may proceed
      */
     static McpSchema.CallToolResult sensitiveRefusal(XWikiContext xcontext, DocumentReference ref,
         DocumentReference classRef, EntityReferenceSerializer<String> serializer,
-        EntityReferenceSerializer<String> localSerializer, DelegationToolRules toolRules,
-        Supplier<String> documentUrl)
+        EntityReferenceSerializer<String> localSerializer, Supplier<String> documentUrl)
     {
         if (MCPWriteSupport.isSensitiveDocument(xcontext, ref, localSerializer)) {
             String url = documentUrl.get();
@@ -174,11 +180,8 @@ final class MCPObjectWriteSupport
         if (isSensitiveClass(localClassName)) {
             return MCPToolSupport.errorResult("Refusing to change objects of class " + QUOTE
                 + MCPTextGuards.fragment(localClassName) + QUOTE
-                + ": objects of this class define access rights, group membership, user accounts or wiki "
+                + ": objects of this class define access rights, group membership, user accounts, credentials or "
                 + "configuration. Manage them in the wiki UI.");
-        }
-        if (!toolRules.isClassWritable(localClassName)) {
-            return MCPToolSupport.errorResult(toolRules.getClassRefusal(localClassName));
         }
         return null;
     }
@@ -187,7 +190,7 @@ final class MCPObjectWriteSupport
      * Decides the sensitive-class denylist ({@link #SENSITIVE_CLASSES}) from the wiki-local serialized
      * class name alone. Shared with {@code write_schema}, which refuses to redefine these classes at the
      * schema level for the same reason the object-writing tools refuse to write their objects: their
-     * definitions govern access rights, group membership, user accounts or wiki configuration.
+     * definitions govern access rights, group membership, user accounts, credentials or configuration.
      *
      * @param localClassName the wiki-local serialized class name
      * @return whether the class is denylisted

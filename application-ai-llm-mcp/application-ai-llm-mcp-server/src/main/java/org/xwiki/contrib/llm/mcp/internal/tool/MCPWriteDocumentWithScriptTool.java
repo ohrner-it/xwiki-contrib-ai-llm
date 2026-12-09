@@ -63,9 +63,8 @@ public class MCPWriteDocumentWithScriptTool extends AbstractMCPWithScriptTool
     protected String getDescription()
     {
         return "Like write_document, for a document that contains scripts (e.g. Velocity) or needs script right, "
-            + "before or after the change: create it or replace its full content. Allowed only where both you and the "
-            + "AI user have script right; documents needing programming right cannot be changed. Use write_document "
-            + "for other documents.";
+            + "before or after the change: create it or replace its full content. " + ALLOWED + " Use "
+            + "write_document for other documents.";
     }
 
     @Override

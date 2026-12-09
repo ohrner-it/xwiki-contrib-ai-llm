@@ -39,10 +39,7 @@ import org.xwiki.contrib.llm.mcp.MCPAccessDeniedException;
 import org.xwiki.contrib.llm.mcp.MCPDocumentAccess;
 import org.xwiki.contrib.llm.mcp.MCPTool;
 import org.xwiki.contrib.llm.mcp.MCPWikiReach;
-import org.xwiki.contrib.llm.mcp.internal.delegation.DelegationConfiguration.RenderingMode;
-import org.xwiki.contrib.llm.mcp.internal.delegation.DelegationConfiguration;
 import org.xwiki.contrib.llm.mcp.internal.delegation.DelegationContext;
-import org.xwiki.contrib.llm.mcp.internal.delegation.DelegationToolRules;
 import org.xwiki.contrib.llm.mcp.internal.server.MCPServerConfiguration;
 import org.xwiki.model.reference.DocumentReference;
 import org.xwiki.model.reference.EntityReferenceSerializer;
@@ -93,7 +90,7 @@ import static org.xwiki.contrib.llm.mcp.internal.tool.MCPToolTestUtils.textOf;
  */
 @ComponentTest
 @DefaultHTMLCleanerComponentList
-@ComponentList({ MCPTranslationSupport.class, DelegationToolRules.class })
+@ComponentList(MCPTranslationSupport.class)
 class MCPGetDocumentToolTest extends AbstractMCPToolTest
 {
     private static final String REFERENCE_KEY = "reference";
@@ -124,9 +121,6 @@ class MCPGetDocumentToolTest extends AbstractMCPToolTest
 
     @MockComponent
     private DelegationContext delegationContext;
-
-    @MockComponent
-    private DelegationConfiguration delegationConfiguration;
 
     @MockComponent
     private MCPDocumentAccess documentAccess;
@@ -251,7 +245,7 @@ class MCPGetDocumentToolTest extends AbstractMCPToolTest
     }
 
     @Test
-    void aDelegatedRequestRendersInRestrictedModeUnlessItsModeLetsScriptsRun() throws Exception
+    void contentIsRenderedInRestrictedModeWhenTheDelegationSaysSo() throws Exception
     {
         stubDoc("{{velocity}}opaque source{{/velocity}}", MARKDOWN_SYNTAX);
         XWikiContext xcontext = mock(XWikiContext.class);
@@ -262,29 +256,12 @@ class MCPGetDocumentToolTest extends AbstractMCPToolTest
         when(xwiki.getDocument(this.documentReference, xcontext)).thenReturn(xdoc);
         when(xdoc.displayDocument(Syntax.PLAIN_1_0, true, xcontext)).thenReturn("Restricted view.");
         when(xdoc.displayDocument(Syntax.PLAIN_1_0, false, xcontext)).thenReturn("Scripted view.");
-        when(this.delegationContext.isDelegatedRequest()).thenReturn(true);
 
-        when(this.delegationConfiguration.getRenderingMode()).thenReturn(RenderingMode.STRICT);
+        when(this.delegationContext.isRenderingRestricted()).thenReturn(true);
         assertTrue(textOf(call(Map.of(REFERENCE_KEY, REF, "rendered", true))).contains("Restricted view."));
 
-        when(this.delegationConfiguration.getRenderingMode()).thenReturn(RenderingMode.PROGRAMMING);
+        when(this.delegationContext.isRenderingRestricted()).thenReturn(false);
         assertTrue(textOf(call(Map.of(REFERENCE_KEY, REF, "rendered", true))).contains("Scripted view."));
-    }
-
-    @Test
-    void aDelegatedRequestWhoseRenderingModeIsOffGetsTheRenderedContentRefusal() throws Exception
-    {
-        stubDoc("{{velocity}}opaque source{{/velocity}}", MARKDOWN_SYNTAX);
-        XWikiContext xcontext = mock(XWikiContext.class);
-        when(this.contextProvider.get()).thenReturn(xcontext);
-        when(xcontext.getWikiId()).thenReturn("xwiki");
-        when(this.delegationContext.isDelegatedRequest()).thenReturn(true);
-        when(this.delegationConfiguration.getRenderingMode()).thenReturn(RenderingMode.OFF);
-
-        McpSchema.CallToolResult result = call(Map.of(REFERENCE_KEY, REF, "rendered", true));
-
-        assertEquals(Boolean.TRUE, result.isError());
-        assertTrue(textOf(result).contains("Rendered content is disabled for this endpoint"), textOf(result));
     }
 
     @Test

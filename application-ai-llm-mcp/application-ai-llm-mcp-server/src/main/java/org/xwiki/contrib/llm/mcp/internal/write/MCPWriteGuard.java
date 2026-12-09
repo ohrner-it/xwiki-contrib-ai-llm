@@ -17,15 +17,17 @@
  * Software Foundation, Inc., 51 Franklin St, Fifth Floor, Boston, MA
  * 02110-1301 USA, or see the FSF site: http://www.fsf.org.
  */
-package org.xwiki.contrib.llm.mcp.internal.delegation;
-
-import java.util.ArrayList;
-import java.util.List;
+package org.xwiki.contrib.llm.mcp.internal.write;
 
 import javax.inject.Inject;
 import javax.inject.Singleton;
 
+import org.xwiki.bridge.DocumentAccessBridge;
 import org.xwiki.component.annotation.Component;
+import org.xwiki.contrib.llm.mcp.internal.delegation.DelegationConfiguration;
+import org.xwiki.contrib.llm.mcp.internal.delegation.DelegationContext;
+import org.xwiki.contrib.llm.mcp.internal.server.MCPCallContext;
+import org.xwiki.model.EntityType;
 import org.xwiki.platform.security.requiredrights.RequiredRight;
 import org.xwiki.platform.security.requiredrights.RequiredRightAnalysisResult;
 import org.xwiki.platform.security.requiredrights.RequiredRightAnalyzer;
@@ -36,27 +38,31 @@ import org.xwiki.security.authorization.Right;
 import com.xpn.xwiki.doc.XWikiDocument;
 
 /**
- * Decides whether a delegated request may save or delete a document. The AI user saves as itself, so it becomes the
- * author whose rights the scripts of the document run with afterwards; a document that needs more than the AI user may
- * grant would lose rights or break. XWiki's required rights analysis of the document before and after the change
- * decides:
+ * Decides whether a save of an MCP tool call may proceed, on the endpoint without delegation and on the delegated one.
+ * The saving user becomes the author whose rights the scripts of the document run with afterwards, so a change that
+ * adds or touches a script is made only on purpose, through a tool with script, and a document that needs more than
+ * script right is never changed through MCP. XWiki's required rights analysis of the document before and after the
+ * change decides:
  * <ul>
  *   <li>A document that needs programming or administration right before or after the change is read-only.</li>
- *   <li>A document that needs script right before or after the change can be changed only through the tools with script
- *       ({@link DelegationContext#runAsScriptWrite}), and only where the AI user and the principal both have script
- *       right. An analysis that needs a review (it cannot tell whether script right is needed, or whether script
- *       right is enough) refuses the change, unless the configuration counts such a result as needing script right
- *       ({@link DelegationConfiguration#isAmbiguousAnalysisScript}).</li>
+ *   <li>A document that needs script right before or after the change can be changed only through the tools with
+ *       script ({@link MCPCallContext#runAsScriptWrite}), and only where the current user has script right; in a
+ *       delegated request, that check is answered for the AI user and the principal together. An analysis that
+ *       cannot tell script from programming right (a script macro such as Velocity, or an analysis that failed)
+ *       counts as needing script right: should the document need programming right after all, the save makes it
+ *       stop working, but grants nothing.</li>
+ *   <li>The content and the title count only when the save changes them, as XWiki changes the content author only
+ *       then; the objects count on every save, which makes the saving user their metadata author.</li>
  *   <li>The profile of the AI user is never changed, nor deleted ({@link #checkDeletion}); other deletions follow the
- *       rights of the AI user and the principal.</li>
+ *       rights.</li>
  * </ul>
  *
  * @version $Id$
  * @since 1.0.2
  */
-@Component(roles = DelegationWriteGuard.class)
+@Component(roles = MCPWriteGuard.class)
 @Singleton
-public class DelegationWriteGuard
+public class MCPWriteGuard
 {
     /**
      * What a document needs, as far as the guard is concerned.
@@ -69,9 +75,6 @@ public class DelegationWriteGuard
         /** Script right. */
         SCRIPT,
 
-        /** Script right according to an analysis that needs a review. */
-        UNCLEAR_SCRIPT,
-
         /** Programming or administration right. */
         PROGRAMMING
     }
@@ -83,23 +86,29 @@ public class DelegationWriteGuard
     private RequiredRightAnalyzer<XWikiDocument> analyzer;
 
     @Inject
-    private DelegationContext context;
+    private MCPCallContext callContext;
 
     @Inject
-    private DelegationConfiguration configuration;
+    private DelegationContext delegationContext;
+
+    @Inject
+    private DelegationConfiguration delegationConfiguration;
 
     @Inject
     private AuthorizationManager authorization;
 
+    @Inject
+    private DocumentAccessBridge documentAccessBridge;
+
     /**
-     * Checks a save of the current delegated request.
+     * Checks a save of the current tool call or delegated request.
      *
      * @param document the document about to be saved, carrying the document before the change as its original
      * @return the reason to refuse the save, or {@code null} when it may proceed
      */
     public String check(XWikiDocument document)
     {
-        if (document.getDocumentReference().equals(this.configuration.getAgentUser())) {
+        if (document.getDocumentReference().equals(this.delegationConfiguration.getAgentUser())) {
             return AGENT_PROFILE;
         }
         Need need;
@@ -109,8 +118,6 @@ public class DelegationWriteGuard
             return "The rights this page needs could not be analyzed, so it cannot be changed through this endpoint.";
         }
         return switch (need) {
-            case UNCLEAR_SCRIPT -> "It cannot be determined whether this page needs script right, so it cannot be "
-                + "changed through this endpoint. Ask a user with script right to change it.";
             case PROGRAMMING -> "This page needs programming or administration right, so it is read-only through "
                 + "this endpoint. Ask a user with that right to change it.";
             case SCRIPT -> checkScriptWrite(document);
@@ -119,57 +126,57 @@ public class DelegationWriteGuard
     }
 
     /**
-     * Checks a deletion of the current delegated request. Deleting creates no script, so it follows the rights of the
-     * AI user and the principal like any deletion; only the profile of the AI user is never deleted.
+     * Checks a deletion of the current delegated request. Deleting creates no script, so it follows the rights like
+     * any deletion; only the profile of the AI user is never deleted.
      *
      * @param document the document about to be deleted; only its reference is used
      * @return the reason to refuse the deletion, or {@code null} when it may proceed
      */
     public String checkDeletion(XWikiDocument document)
     {
-        return document.getDocumentReference().equals(this.configuration.getAgentUser()) ? AGENT_PROFILE : null;
+        return document.getDocumentReference().equals(this.delegationConfiguration.getAgentUser()) ? AGENT_PROFILE
+            : null;
     }
 
     /**
-     * @return what the document needs before or after the change, whichever is more; an analysis needing a review
-     *     counts as needing script right when the configuration says so
+     * @return what the document needs before or after the change, whichever is more
      */
     private Need getNeed(XWikiDocument document) throws RequiredRightsException
     {
+        boolean contentChanged = document.isContentDirty();
         XWikiDocument before = document.getOriginalDocument();
         // A document that did not exist before needed nothing; the document being saved is always analyzed.
-        Need need = max(before == null || before.isNew() ? Need.NOTHING : analyze(before), analyze(document));
-        if (need == Need.UNCLEAR_SCRIPT && this.configuration.isAmbiguousAnalysisScript()) {
-            need = Need.SCRIPT;
-        }
-        return need;
+        Need beforeNeed = before == null || before.isNew() ? Need.NOTHING : analyze(before, contentChanged);
+        return max(beforeNeed, analyze(document, contentChanged));
     }
 
     private String checkScriptWrite(XWikiDocument document)
     {
-        if (!this.context.isScriptWrite()) {
+        boolean delegated = this.delegationContext.isDelegatedRequest();
+        if (!this.callContext.isScriptWrite()) {
             return "This page contains scripts or needs script right: only write_document_with_script, "
-                + "edit_document_with_script and write_object_with_script can change it, where both you and the AI "
-                + "user have script right.";
+                + "edit_document_with_script and write_object_with_script can change it, where "
+                + (delegated ? "both you and the AI user have" : "you have") + " script right.";
         }
-        // Within a script write, the check of the AI user's script right also checks the principal's.
-        if (!this.authorization.hasAccess(Right.SCRIPT, this.configuration.getAgentUser(),
+        if (!this.authorization.hasAccess(Right.SCRIPT, this.documentAccessBridge.getCurrentUserReference(),
             document.getDocumentReference()))
         {
-            return "Changing this page needs script right on it, which the AI user or you do not have.";
+            return "Changing this page needs script right on it, which "
+                + (delegated ? "the AI user or you do" : "you do") + " not have.";
         }
         return null;
     }
 
-    private Need analyze(XWikiDocument document) throws RequiredRightsException
+    private Need analyze(XWikiDocument document, boolean contentChanged) throws RequiredRightsException
     {
-        List<RequiredRight> rights = new ArrayList<>();
-        for (RequiredRightAnalysisResult result : this.analyzer.analyze(document)) {
-            rights.addAll(result.getRequiredRights());
-        }
         Need need = Need.NOTHING;
-        for (RequiredRight right : rights) {
-            need = max(need, toNeed(right));
+        for (RequiredRightAnalysisResult result : this.analyzer.analyze(document)) {
+            // The results of the content and the title are reported on the document itself.
+            if (contentChanged || result.getEntityReference().getType() != EntityType.DOCUMENT) {
+                for (RequiredRight right : result.getRequiredRights()) {
+                    need = max(need, toNeed(right));
+                }
+            }
         }
         return need;
     }
@@ -179,13 +186,13 @@ public class DelegationWriteGuard
         if (right.getRight() == Right.ADMIN) {
             return Need.PROGRAMMING;
         }
-        if (right.getRight() == Right.PROGRAM || right.getRight() == Right.SCRIPT) {
-            // The analysis cannot always tell script from programming right (Velocity), nor whether script right is
-            // needed at all: such a result needs a review, which the configuration may settle as script right.
-            if (right.isManualReviewNeeded()) {
-                return Need.UNCLEAR_SCRIPT;
-            }
-            return right.getRight() == Right.PROGRAM ? Need.PROGRAMMING : Need.SCRIPT;
+        if (right.getRight() == Right.SCRIPT) {
+            return Need.SCRIPT;
+        }
+        if (right.getRight() == Right.PROGRAM) {
+            // A result that needs a review (a script macro such as Velocity, or an analysis that failed) cannot tell
+            // script from programming right.
+            return right.isManualReviewNeeded() ? Need.SCRIPT : Need.PROGRAMMING;
         }
         return Need.NOTHING;
     }

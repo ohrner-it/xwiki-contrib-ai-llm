@@ -41,6 +41,8 @@ import org.xwiki.component.manager.ComponentLookupException;
 import org.xwiki.component.manager.ComponentManager;
 import org.xwiki.contrib.llm.mcp.MCPTool;
 import org.xwiki.contrib.llm.mcp.MCPToolSupport;
+import org.xwiki.contrib.llm.mcp.internal.delegation.DelegationContext;
+import org.xwiki.contrib.llm.mcp.internal.delegation.DelegationPrincipal;
 import org.xwiki.contrib.llm.mcp.internal.server.MCPServerConfiguration;
 import org.xwiki.contrib.llm.mcp.internal.server.XWikiMCPServerManager;
 
@@ -403,6 +405,9 @@ public class MCPManTool implements MCPTool
     @Inject
     private Provider<XWikiContext> contextProvider;
 
+    @Inject
+    private DelegationContext delegationContext;
+
     @Override
     public McpSchema.Tool getToolDefinition()
     {
@@ -478,10 +483,12 @@ public class MCPManTool implements MCPTool
         // only when it is both globally enabled and in the current wiki's configured tool set, so man never
         // advertises (or serves a page for) a tool the endpoint did not actually register on this wiki. The
         // server variant built for unauthenticated (guest) callers registers no authoring tool, so for a guest
-        // caller the tools whose isWrite() is true are left out here as well.
+        // caller, also one on whose behalf a delegated request acts, the tools whose isWrite() is true are left out
+        // here as well.
         XWikiContext context = this.contextProvider.get();
         Set<String> enabledToolIds = this.mcpConfig.getEnabledToolIds(context.getWikiId());
-        boolean guest = context.getUserReference() == null;
+        boolean guest = context.getUserReference() == null
+            || this.delegationContext.getPrincipal().map(DelegationPrincipal::isGuest).orElse(false);
         return tools.stream()
             .filter(MCPTool::isEnabled)
             .filter(tool -> enabledToolIds.contains(tool.getToolDefinition().name()))

@@ -20,7 +20,6 @@
 package org.xwiki.contrib.llm.mcp.internal.delegation;
 
 import java.util.Optional;
-import java.util.Set;
 
 import org.junit.jupiter.api.Test;
 import org.xwiki.model.reference.DocumentReference;
@@ -49,9 +48,6 @@ class DefaultMCPDelegationTest
     @MockComponent
     private DelegationContext context;
 
-    @MockComponent
-    private DelegationConfiguration configuration;
-
     @Test
     void outsideADelegatedRequestThereIsNoPrincipalAndNoLimit()
     {
@@ -59,20 +55,16 @@ class DefaultMCPDelegationTest
 
         assertFalse(this.delegation.isDelegatedRequest());
         assertEquals(Optional.empty(), this.delegation.getPrincipalUser());
-        assertTrue(this.delegation.isUnprotectedCollectionAllowed("uploads"));
     }
 
     @Test
-    void aDelegatedRequestNamesItsPrincipalAndReachesOnlyListedUnprotectedCollections()
+    void aDelegatedRequestNamesItsPrincipal()
     {
         when(this.context.isDelegatedRequest()).thenReturn(true);
         when(this.context.getPrincipal()).thenReturn(Optional.of(new DelegationPrincipal(ALICE)));
-        when(this.configuration.getPublicCollections()).thenReturn(Set.of("handbook"));
 
         assertTrue(this.delegation.isDelegatedRequest());
         assertEquals(Optional.of(ALICE), this.delegation.getPrincipalUser());
-        assertTrue(this.delegation.isUnprotectedCollectionAllowed("handbook"));
-        assertFalse(this.delegation.isUnprotectedCollectionAllowed("uploads"));
     }
 
     @Test

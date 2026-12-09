@@ -27,8 +27,7 @@ import javax.inject.Named;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.xwiki.contrib.llm.mcp.MCPTool;
-import org.xwiki.contrib.llm.mcp.internal.delegation.DelegationConfiguration;
-import org.xwiki.contrib.llm.mcp.internal.delegation.DelegationContext;
+import org.xwiki.contrib.llm.mcp.internal.server.MCPCallContext;
 import org.xwiki.test.junit5.mockito.ComponentTest;
 import org.xwiki.test.junit5.mockito.InjectMockComponents;
 import org.xwiki.test.junit5.mockito.MockComponent;
@@ -36,7 +35,6 @@ import org.xwiki.test.junit5.mockito.MockComponent;
 import io.modelcontextprotocol.spec.McpSchema;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
-import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertTrue;
@@ -63,10 +61,7 @@ class MCPWriteDocumentWithScriptToolTest
     private MCPTool writeDocument;
 
     @MockComponent
-    private DelegationContext delegationContext;
-
-    @MockComponent
-    private DelegationConfiguration delegationConfiguration;
+    private MCPCallContext callContext;
 
     @BeforeEach
     void setUp()
@@ -109,11 +104,8 @@ class MCPWriteDocumentWithScriptToolTest
     }
 
     @Test
-    void itIsOfferedOnlyWithDelegatedAccess()
+    void itIsOfferedWithAndWithoutDelegation()
     {
-        assertFalse(this.tool.isEnabled());
-
-        when(this.delegationConfiguration.isRequested()).thenReturn(true);
         assertTrue(this.tool.isEnabled());
     }
 
@@ -125,7 +117,7 @@ class MCPWriteDocumentWithScriptToolTest
         McpSchema.CallToolResult result = McpSchema.CallToolResult.builder().addTextContent("Saved.").build();
         when(this.writeDocument.execute(request)).thenReturn(result);
         McpSchema.CallToolResult[] duringScriptWrite = new McpSchema.CallToolResult[1];
-        when(this.delegationContext.runAsScriptWrite(any())).thenAnswer(invocation -> {
+        when(this.callContext.runAsScriptWrite(any())).thenAnswer(invocation -> {
             duringScriptWrite[0] = ((Supplier<McpSchema.CallToolResult>) invocation.getArgument(0)).get();
             return duringScriptWrite[0];
         });
@@ -133,7 +125,7 @@ class MCPWriteDocumentWithScriptToolTest
         assertSame(result, this.tool.execute(request));
         // write_document ran inside the script write, not outside it.
         assertSame(result, duringScriptWrite[0]);
-        verify(this.delegationContext).runAsScriptWrite(any());
+        verify(this.callContext).runAsScriptWrite(any());
     }
 
     @Test

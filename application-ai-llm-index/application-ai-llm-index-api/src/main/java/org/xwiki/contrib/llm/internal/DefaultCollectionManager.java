@@ -386,6 +386,12 @@ public class DefaultCollectionManager implements CollectionManager
     }
 
     @Override
+    public boolean isQueryGroupMember(Collection collection, DocumentReference user)
+    {
+        return this.accessChecker.isQueryGroupMember(collection, user);
+    }
+
+    @Override
     public List<String> filterCollectionbasedOnUserAccess(List<String> collections)
     {
         List<String> collectionsUserHasAccessTo = new ArrayList<>();

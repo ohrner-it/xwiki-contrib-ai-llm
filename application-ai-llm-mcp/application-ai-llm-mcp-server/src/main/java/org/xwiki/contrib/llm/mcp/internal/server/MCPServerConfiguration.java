@@ -110,6 +110,8 @@ public class MCPServerConfiguration
 
     static final String FIELD_ALLOW_RENDERED_CONTENT = "allowRenderedContent";
 
+    static final String FIELD_ALLOW_OLD_REVISIONS = "allowOldRevisions";
+
     static final String FIELD_ALLOW_GUEST = "allowGuest";
 
     static final String FIELD_REACH_ENABLED_WIKIS = "reachEnabledWikis";
@@ -378,6 +380,29 @@ public class MCPServerConfiguration
                 + "rendered content: [{}]", wikiId, ExceptionUtils.getRootCauseMessage(e));
             this.logger.debug("MCP allow-rendered-content flag read failure for wiki [{}]", wikiId, e);
             return true;
+        }
+    }
+
+    /**
+     * Returns whether {@code get_history} may return the content of earlier revisions (a revision, or the diff of
+     * two) in the given wiki. Content removed from a page because it must not reach an AI client stays in its
+     * history, so this defaults to off: an unset field, a missing config object and a failed read all resolve to
+     * {@code false}. The list of revisions, with their authors and comments, is always available.
+     *
+     * @param wikiId the wiki to check
+     * @return whether the content of earlier revisions may be returned in the given wiki
+     * @since 1.0.2
+     */
+    public boolean isOldRevisionsAllowed(String wikiId)
+    {
+        try {
+            BaseObject configObject = loadConfiguration(wikiId).object();
+            return configObject != null && configObject.getIntValue(FIELD_ALLOW_OLD_REVISIONS) == 1;
+        } catch (Exception e) {
+            this.logger.warn("Could not read the MCP allow-old-revisions flag for wiki [{}]; refusing the content of "
+                + "earlier revisions: [{}]", wikiId, ExceptionUtils.getRootCauseMessage(e));
+            this.logger.debug("MCP allow-old-revisions flag read failure for wiki [{}]", wikiId, e);
+            return false;
         }
     }
 

@@ -63,8 +63,7 @@ public class MCPEditDocumentWithScriptTool extends AbstractMCPWithScriptTool
     protected String getDescription()
     {
         return "Like edit_document, for a document that contains scripts (e.g. Velocity) or needs script right, "
-            + "before or after the change: change its content by exact string replacement. Allowed only where both "
-            + "you and the AI user have script right; documents needing programming right cannot be changed. Use "
+            + "before or after the change: change its content by exact string replacement. " + ALLOWED + " Use "
             + "edit_document for other documents.";
     }
 

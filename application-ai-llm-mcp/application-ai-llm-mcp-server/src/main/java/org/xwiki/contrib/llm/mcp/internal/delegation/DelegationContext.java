@@ -20,19 +20,13 @@
 package org.xwiki.contrib.llm.mcp.internal.delegation;
 
 import java.util.Optional;
-import java.util.function.Supplier;
 
 import javax.inject.Inject;
 import javax.inject.Provider;
 import javax.inject.Singleton;
 
-import jakarta.servlet.http.HttpServletRequest;
-
-import org.apache.commons.lang3.StringUtils;
 import org.xwiki.cache.CacheControl;
 import org.xwiki.component.annotation.Component;
-import org.xwiki.container.Container;
-import org.xwiki.container.servlet.ServletRequest;
 import org.xwiki.context.Execution;
 import org.xwiki.context.ExecutionContext;
 import org.xwiki.model.reference.DocumentReference;
@@ -65,31 +59,11 @@ public class DelegationContext
      */
     static final String PROBE_PROPERTY = "mcp.delegation.selfTestProbe";
 
-    /**
-     * The execution context property marking a save through a tool with script, for which script right is checked
-     * instead of refused.
-     */
-    static final String SCRIPT_WRITE_PROPERTY = "mcp.delegation.scriptWrite";
-
-    /**
-     * The execution context property holding the reason why the last save of a delegated request was refused.
-     */
-    private static final String SAVE_REFUSAL_PROPERTY = "mcp.delegation.saveRefusal";
-
-    /**
-     * The execution context property remembering whether the request goes to an MCP endpoint, so that the request
-     * path is matched once per request instead of on every rights check.
-     */
-    private static final String MCP_REQUEST_PROPERTY = "mcp.delegation.mcpRequest";
-
     @Inject
     private Execution execution;
 
     @Inject
     private Provider<XWikiContext> xcontextProvider;
-
-    @Inject
-    private Container container;
 
     @Inject
     private DelegationConfiguration configuration;
@@ -156,84 +130,13 @@ public class DelegationContext
     }
 
     /**
-     * @return whether the current request goes to an MCP endpoint the safety net covers (see
-     *     {@link DelegationConfiguration#isMCPPath(String)})
+     * @return whether content is rendered in XWiki's restricted mode for the current request: in a delegated request,
+     *     unless the configuration lets scripts run ({@link DelegationConfiguration.RenderingMode#PROGRAMMING})
      */
-    public boolean isMCPRequest()
+    public boolean isRenderingRestricted()
     {
-        ExecutionContext context = this.execution.getContext();
-        if (context == null) {
-            return false;
-        }
-        if (context.getProperty(MCP_REQUEST_PROPERTY) instanceof Boolean known) {
-            return known;
-        }
-        // The servlet and path info are decoded and free of path parameters, unlike the raw request URI, and JAX-RS
-        // dispatches on the same decoded path.
-        boolean mcpRequest = false;
-        if (this.container.getRequest() instanceof ServletRequest servletRequest) {
-            HttpServletRequest request = servletRequest.getRequest();
-            mcpRequest = this.configuration.isMCPPath(
-                StringUtils.defaultString(request.getServletPath()) + StringUtils.defaultString(request.getPathInfo()));
-        }
-        context.setProperty(MCP_REQUEST_PROPERTY, mcpRequest);
-        return mcpRequest;
-    }
-
-    /**
-     * Runs an action as a write through a tool with script: until it returns, a check of script right is answered with
-     * the script right of the AI user and of the principal instead of being refused (see
-     * {@link DelegationAccessPolicy}), and a save may change content that needs script right (see
-     * {@link DelegationWriteGuard}).
-     *
-     * @param <T> the type of the result
-     * @param action the action
-     * @return the result of the action
-     */
-    public <T> T runAsScriptWrite(Supplier<T> action)
-    {
-        ExecutionContext context = this.execution.getContext();
-        context.setProperty(SCRIPT_WRITE_PROPERTY, Boolean.TRUE);
-        try {
-            return action.get();
-        } finally {
-            context.removeProperty(SCRIPT_WRITE_PROPERTY);
-        }
-    }
-
-    /**
-     * @return whether the current thread runs a write through a tool with script (see {@link #runAsScriptWrite})
-     */
-    public boolean isScriptWrite()
-    {
-        ExecutionContext context = this.execution.getContext();
-        return context != null && Boolean.TRUE.equals(context.getProperty(SCRIPT_WRITE_PROPERTY));
-    }
-
-    /**
-     * Records why a save or deletion of the current request was refused, so that the tool call can report the reason
-     * instead of a generic failure (see {@link #takeSaveRefusal()}).
-     *
-     * @param reason the reason, a sentence for the agent
-     */
-    public void recordSaveRefusal(String reason)
-    {
-        this.execution.getContext().setProperty(SAVE_REFUSAL_PROPERTY, reason);
-    }
-
-    /**
-     * Returns and forgets the reason recorded by {@link #recordSaveRefusal(String)}.
-     *
-     * @return the reason, or empty when no save was refused since the last call
-     */
-    public Optional<String> takeSaveRefusal()
-    {
-        ExecutionContext context = this.execution.getContext();
-        if (context == null || !(context.getProperty(SAVE_REFUSAL_PROPERTY) instanceof String reason)) {
-            return Optional.empty();
-        }
-        context.removeProperty(SAVE_REFUSAL_PROPERTY);
-        return Optional.of(reason);
+        return isDelegatedRequest()
+            && this.configuration.getRenderingMode() != DelegationConfiguration.RenderingMode.PROGRAMMING;
     }
 
     /**

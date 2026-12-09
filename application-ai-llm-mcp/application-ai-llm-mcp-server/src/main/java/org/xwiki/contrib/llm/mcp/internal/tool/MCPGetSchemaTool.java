@@ -40,7 +40,6 @@ import org.xwiki.contrib.llm.mcp.MCPToolSupport;
 import org.xwiki.contrib.llm.mcp.MCPWikiReach;
 import org.xwiki.contrib.llm.mcp.internal.access.MCPCountDisclosure;
 import org.xwiki.contrib.llm.mcp.internal.access.MCPRowQuery;
-import org.xwiki.contrib.llm.mcp.internal.delegation.DelegationToolRules;
 import org.xwiki.model.reference.DocumentReference;
 import org.xwiki.model.reference.EntityReferenceSerializer;
 import org.xwiki.model.reference.WikiReference;
@@ -261,9 +260,6 @@ public class MCPGetSchemaTool implements MCPTool
     private static final MCPReachAwareParams PARAMS = MCPReachAwareParams.of(MCPGetSchemaTool::params);
 
     @Inject
-    private DelegationToolRules toolRules;
-
-    @Inject
     private Logger logger;
 
     @Inject
@@ -388,10 +384,7 @@ public class MCPGetSchemaTool implements MCPTool
         List<String> lines = new ArrayList<>();
         for (Object[] columns : rows) {
             String className = (String) columns[0];
-            // A delegated request lists only the classes it may read.
-            if (!this.toolRules.isClassReadable(className)
-                || this.rowQuery.authorizedDocument(className, wikiRef) == null)
-            {
+            if (this.rowQuery.authorizedDocument(className, wikiRef) == null) {
                 continue;
             }
             lines.add(INDENT + MCPToolSupport.stripLineBreaks(className)
@@ -452,9 +445,6 @@ public class MCPGetSchemaTool implements MCPTool
                 + "classes of this wiki.");
         }
         String localClassName = this.localSerializer.serialize(ref);
-        if (!this.toolRules.isClassReadable(localClassName)) {
-            return MCPToolSupport.errorResult(this.toolRules.getClassRefusal(localClassName));
-        }
         String header = "CLASS " + MCPToolSupport.stripLineBreaks(localClassName);
         if (!countsWithheld) {
             header += NEW_LINE + "Instances: " + countInstances(targetWiki, localClassName)
