@@ -48,13 +48,4 @@ public interface MCPDelegation
      *     request
      */
     Optional<DocumentReference> getPrincipalUser();
-
-    /**
-     * Tells whether a delegated request may reach a collection of the semantic search whose documents are not
-     * authorized through page rights: only when the delegation configuration lists it.
-     *
-     * @param collectionId the id of the collection
-     * @return {@code true} outside a delegated request, and in a delegated request when the collection is listed
-     */
-    boolean isUnprotectedCollectionAllowed(String collectionId);
 }

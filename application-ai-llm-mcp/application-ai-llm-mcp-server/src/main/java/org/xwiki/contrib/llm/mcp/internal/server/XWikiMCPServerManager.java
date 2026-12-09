@@ -25,7 +25,6 @@ import java.util.List;
 import java.util.Map;
 import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
-import java.util.stream.Collectors;
 
 import javax.inject.Inject;
 import javax.inject.Singleton;
@@ -45,7 +44,6 @@ import org.xwiki.component.phase.Disposable;
 import org.xwiki.contrib.llm.mcp.MCPTool;
 import org.xwiki.contrib.llm.mcp.MCPToolSupport;
 import org.xwiki.contrib.llm.mcp.internal.delegation.DelegationAuditLog;
-import org.xwiki.contrib.llm.mcp.internal.delegation.DelegationConfiguration;
 import org.xwiki.contrib.llm.mcp.internal.delegation.DelegationContext;
 import org.xwiki.contrib.llm.mcp.internal.delegation.DelegationPrincipal;
 import org.xwiki.contrib.llm.mcp.internal.tool.MCPManTool;
@@ -68,9 +66,7 @@ import io.modelcontextprotocol.spec.McpSchema;
  * filters by {@link MCPTool#isEnabled()} and the wiki's configured tool set, and registers the enabled tools
  * with the MCP SDK. The guest variant additionally leaves out every authoring tool
  * ({@link MCPTool#isWrite()}), so a guest caller's tool list contains only the tools it can use. A delegated
- * request (see {@link DelegationContext}) is served by variants of their own, which offer only the tools enabled
- * both for the wiki and in the delegation configuration; a delegated request on behalf of the guest user is served
- * by the delegated guest variant.</p>
+ * request (see {@link DelegationContext}) on behalf of the guest user is served by the guest variant.</p>
  *
  * <p>The servers are cached in a {@link ConcurrentHashMap} keyed by {@link ServerKey} (wiki and variant).
  * {@code computeIfAbsent} builds a variant once on its first request; {@link #invalidate(String)} removes and
@@ -103,15 +99,13 @@ public class XWikiMCPServerManager implements Disposable
 
     /**
      * Identifies one cached server: the wiki it serves and the variant, either the one for authenticated
-     * callers or the one for unauthenticated (guest) callers, which registers no authoring tool, each with and
-     * without delegation.
+     * callers or the one for unauthenticated (guest) callers, which registers no authoring tool.
      *
      * @param wikiId the wiki the server serves
      * @param guest whether this is the variant serving guest callers
-     * @param delegated whether this is a variant serving delegated requests
      * @version $Id$
      */
-    private record ServerKey(String wikiId, boolean guest, boolean delegated)
+    private record ServerKey(String wikiId, boolean guest)
     {
     }
 
@@ -161,7 +155,7 @@ public class XWikiMCPServerManager implements Disposable
     private DelegationContext delegationContext;
 
     @Inject
-    private DelegationConfiguration delegationConfiguration;
+    private MCPCallContext callContext;
 
     @Inject
     private DelegationAuditLog delegationAuditLog;
@@ -223,10 +217,6 @@ public class XWikiMCPServerManager implements Disposable
             .capabilities(McpSchema.ServerCapabilities.builder().tools(true).build());
 
         Set<String> enabledToolIds = this.mcpConfig.getEnabledToolIds(wikiId);
-        if (key.delegated()) {
-            Set<String> delegatedToolIds = this.delegationConfiguration.getEnabledTools();
-            enabledToolIds = enabledToolIds.stream().filter(delegatedToolIds::contains).collect(Collectors.toSet());
-        }
         List<String> registeredNames = new ArrayList<>();
         for (MCPTool tool : currentTools) {
             registerTool(builder, tool, registeredNames, enabledToolIds, key.guest());
@@ -251,11 +241,9 @@ public class XWikiMCPServerManager implements Disposable
     public void invalidate(String wikiId)
     {
         for (boolean guest : new boolean[] {false, true}) {
-            for (boolean delegated : new boolean[] {false, true}) {
-                ServerHolder removed = this.servers.remove(new ServerKey(wikiId, guest, delegated));
-                if (removed != null) {
-                    closeQuietly(removed.server());
-                }
+            ServerHolder removed = this.servers.remove(new ServerKey(wikiId, guest));
+            if (removed != null) {
+                closeQuietly(removed.server());
             }
         }
     }
@@ -293,7 +281,7 @@ public class XWikiMCPServerManager implements Disposable
      * this single seam, so per-call cross-cutting concerns are implemented once here rather than in each
      * tool.
      *
-     * <p>It currently does four things. It normalizes a misbehaving tool — an escaping
+     * <p>It normalizes a misbehaving tool — an escaping
      * {@link RuntimeException}, a {@link LinkageError} (realistic for a tool whose extension was
      * reloaded), or a {@code null} result — into a regular MCP error result with a generic message;
      * without this, the failure would surface as a transport-level HTTP 500 carrying the raw exception
@@ -308,9 +296,10 @@ public class XWikiMCPServerManager implements Disposable
      * The check stays here because this seam covers every write tool, including the ones contributed by
      * other extensions, and answers before the tool parses its parameters or checks rights. Both the
      * audit's and the guest rule's user resolution read the request thread's XWiki context, so they rely
-     * on tool handlers running inline on that thread ({@code immediateExecution(true)} below). And when a save of a
-     * delegated request was refused during the call (see {@link DelegationContext#recordSaveRefusal}), the error
-     * result carries the reason of the refusal instead of the tool's generic save failure.</p>
+     * on tool handlers running inline on that thread ({@code immediateExecution(true)} below). And it marks the call as
+     * a tool call while it runs ({@link MCPCallContext#runAsToolCall}), so that its saves are checked; when one was
+     * refused (see {@link MCPCallContext#recordSaveRefusal}), the error result carries the reason of the refusal
+     * instead of the tool's generic save failure.</p>
      *
      * @param toolName the registered tool name, captured at registration time
      * @param tool the tool implementation
@@ -330,10 +319,10 @@ public class XWikiMCPServerManager implements Disposable
                     + "content; the read tools remain available.");
             }
             // A refusal recorded during the call replaces the generic save failure the tool reports for it.
-            this.delegationContext.takeSaveRefusal();
-            McpSchema.CallToolResult result = tool.execute(request);
+            this.callContext.takeSaveRefusal();
+            McpSchema.CallToolResult result = this.callContext.runAsToolCall(() -> tool.execute(request));
             if (result != null && Boolean.TRUE.equals(result.isError())) {
-                result = this.delegationContext.takeSaveRefusal().map(MCPToolSupport::errorResult).orElse(result);
+                result = this.callContext.takeSaveRefusal().map(MCPToolSupport::errorResult).orElse(result);
             }
             if (result == null) {
                 this.logger.error("MCP tool [{}] returned a null result", toolName);
@@ -513,7 +502,7 @@ public class XWikiMCPServerManager implements Disposable
     public void handleRequest(String wikiId, HttpServletRequest request, HttpServletResponse response)
         throws ServletException, IOException
     {
-        ServerKey key = new ServerKey(wikiId, isGuestCaller(), this.delegationContext.isDelegatedRequest());
+        ServerKey key = new ServerKey(wikiId, isGuestCaller());
         ServerHolder holder = this.servers.computeIfAbsent(key, this::buildServer);
         holder.transport().service(request, response);
     }

@@ -6,6 +6,7 @@ org.xwiki.contrib.llm.mcp.internal.server.OIDCProviderStatus
 org.xwiki.contrib.llm.mcp.internal.server.MCPConfigPageAuthorship
 org.xwiki.contrib.llm.mcp.internal.server.MCPConfigPageTemplate
 org.xwiki.contrib.llm.mcp.internal.server.MCPConfigChangeEventListener
+org.xwiki.contrib.llm.mcp.internal.server.MCPCallContext
 org.xwiki.contrib.llm.mcp.internal.access.DefaultMCPSpaceFilter
 org.xwiki.contrib.llm.mcp.internal.access.DefaultMCPDocumentAccess
 org.xwiki.contrib.llm.mcp.internal.access.DefaultMCPDocumentSearch
@@ -41,9 +42,8 @@ org.xwiki.contrib.llm.mcp.internal.delegation.DelegationSelfTest
 org.xwiki.contrib.llm.mcp.internal.delegation.DelegationSelfTestInvalidator
 org.xwiki.contrib.llm.mcp.internal.access.MCPCountDisclosure
 org.xwiki.contrib.llm.mcp.internal.delegation.DelegationAuditLog
-org.xwiki.contrib.llm.mcp.internal.delegation.DelegationToolRules
-org.xwiki.contrib.llm.mcp.internal.delegation.DelegationWriteGuard
-org.xwiki.contrib.llm.mcp.internal.delegation.DelegationSaveListener
+org.xwiki.contrib.llm.mcp.internal.write.MCPWriteGuard
+org.xwiki.contrib.llm.mcp.internal.write.MCPSaveListener
 org.xwiki.contrib.llm.mcp.internal.tool.MCPWriteDocumentWithScriptTool
 org.xwiki.contrib.llm.mcp.internal.tool.MCPEditDocumentWithScriptTool
 org.xwiki.contrib.llm.mcp.internal.tool.MCPWriteObjectWithScriptTool

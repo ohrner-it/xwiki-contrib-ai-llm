@@ -445,6 +445,9 @@ public class MCPQueryDocumentsTool implements MCPTool
         query.setLimit(request.limit());
         query.setOffset(request.offset());
         query.bindValue("qf", QF_WEIGHTS);
+        // No field may be named in the query: a fielded query on object values would test values the caller may not
+        // read through the object tools, such as those of classes holding credentials.
+        query.bindValue("uf", "-*");
         query.bindValue(TIME_ALLOWED_KEY, TIME_ALLOWED_MS);
 
         bindSort(query, request.sort(), browse);

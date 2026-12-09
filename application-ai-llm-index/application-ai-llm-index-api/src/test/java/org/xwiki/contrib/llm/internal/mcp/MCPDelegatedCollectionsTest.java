@@ -25,6 +25,7 @@ import java.util.Optional;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.RegisterExtension;
+import org.xwiki.bridge.DocumentAccessBridge;
 import org.xwiki.contrib.llm.Collection;
 import org.xwiki.contrib.llm.CollectionManager;
 import org.xwiki.contrib.llm.IndexException;
@@ -51,6 +52,8 @@ class MCPDelegatedCollectionsTest
 {
     private static final DocumentReference ALICE = new DocumentReference("xwiki", "XWiki", "Alice");
 
+    private static final DocumentReference AGENT = new DocumentReference("xwiki", "XWiki", "MCPAgent");
+
     @RegisterExtension
     private LogCaptureExtension logCapture = new LogCaptureExtension(LogLevel.WARN);
 
@@ -62,6 +65,9 @@ class MCPDelegatedCollectionsTest
 
     @MockComponent
     private CollectionManager collectionManager;
+
+    @MockComponent
+    private DocumentAccessBridge documentAccessBridge;
 
     private Collection pages;
 
@@ -89,6 +95,7 @@ class MCPDelegatedCollectionsTest
         this.teamPages = collection("teamPages", "xwiki");
         when(this.delegation.isDelegatedRequest()).thenReturn(true);
         when(this.delegation.getPrincipalUser()).thenReturn(Optional.of(ALICE));
+        when(this.documentAccessBridge.getCurrentUserReference()).thenReturn(AGENT);
         when(this.collectionManager.hasAccess(this.pages, ALICE)).thenReturn(true);
         when(this.collectionManager.hasAccess(this.uploads, ALICE)).thenReturn(true);
     }
@@ -109,9 +116,9 @@ class MCPDelegatedCollectionsTest
     }
 
     @Test
-    void anUnprotectedCollectionNeedsToBeListedInTheConfiguration()
+    void anUnprotectedCollectionNeedsTheAIUserInItsQueryGroups()
     {
-        when(this.delegation.isUnprotectedCollectionAllowed("uploads")).thenReturn(true);
+        when(this.collectionManager.isQueryGroupMember(this.uploads, AGENT)).thenReturn(true);
 
         assertEquals(List.of("pages", "uploads"), this.delegatedCollections.filter(List.of("pages", "uploads")));
     }

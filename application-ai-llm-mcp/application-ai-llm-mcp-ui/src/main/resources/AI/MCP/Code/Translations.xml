@@ -56,6 +56,8 @@ AI.MCP.Code.dashboard.reset.button=Reset
 AI.MCP.Code.dashboard.reset.done=The MCP configuration of wiki {0} was reset; it now uses the default settings.
 AI.MCP.Code.dashboard.reset.failed=The MCP configuration of wiki {0} could not be reset; see the server log.
 # Class fields
+AI.MCP.Code.MCPServerConfigClass_allowOldRevisions=Allow the content of earlier revisions
+AI.MCP.Code.MCPServerConfigClass_allowOldRevisions.hint=When on, get_history can return the content of earlier revisions of a page and the differences between them. Content removed from a page because it must not reach an AI client stays in its history. The list of revisions, with their authors and comments, is always available.
 AI.MCP.Code.MCPServerConfigClass_serverName=Server Name
 AI.MCP.Code.MCPServerConfigClass_serverDescription=Server Description
 # Server URL

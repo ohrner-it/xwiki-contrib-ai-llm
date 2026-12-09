@@ -40,7 +40,6 @@ import org.xwiki.contrib.llm.mcp.MCPTool;
 import org.xwiki.contrib.llm.mcp.MCPToolSupport;
 import org.xwiki.contrib.llm.mcp.MCPWikiReach;
 import org.xwiki.contrib.llm.mcp.internal.access.MCPRowQuery;
-import org.xwiki.contrib.llm.mcp.internal.delegation.DelegationToolRules;
 import org.xwiki.model.reference.DocumentReference;
 import org.xwiki.model.reference.EntityReferenceSerializer;
 import org.xwiki.model.reference.WikiReference;
@@ -277,9 +276,6 @@ public class MCPQueryObjectsTool implements MCPTool
     private static final MCPReachAwareParams PARAMS = MCPReachAwareParams.of(MCPQueryObjectsTool::params);
 
     @Inject
-    private DelegationToolRules toolRules;
-
-    @Inject
     private Logger logger;
 
     @Inject
@@ -405,8 +401,9 @@ public class MCPQueryObjectsTool implements MCPTool
         DocumentReference classRef =
             this.documentAccess.resolveAndAuthorize(request.classReference(), Right.VIEW, wikiRef);
         String localClassName = this.localSerializer.serialize(classRef);
-        if (!this.toolRules.isClassReadable(localClassName)) {
-            return MCPToolSupport.errorResult(this.toolRules.getClassRefusal(localClassName));
+        if (MCPObjectQuerySupport.isUnreadableClass(localClassName)) {
+            return MCPToolSupport.errorResult("Objects of class " + QUOTE + MCPTextGuards.fragment(localClassName)
+                + QUOTE + " hold credentials or personal data, which are not available through MCP.");
         }
         XWikiDocument classDoc = loadDocument(classRef, request.classReference());
         if (classDoc.isNew()) {
@@ -452,8 +449,7 @@ public class MCPQueryObjectsTool implements MCPTool
      * Runs one document-only call (no {@code class}): resolves and authorizes the document exactly like
      * the class-scoped document restriction, runs the any-class inventory statement through the door,
      * authorizes every fetched row the same way, applies the same paging, and renders the objects grouped
-     * by class - class names and object numbers only, never a field value; a delegated request sees only the
-     * classes it may read ({@link DelegationToolRules#isClassReadable}). The document version shown in
+     * by class - class names and object numbers only, never a field value. The document version shown in
      * the header is the version every listed object was read at (a single document has a single version).
      *
      * @param request the parsed arguments
@@ -475,9 +471,7 @@ public class MCPQueryObjectsTool implements MCPTool
         List<Object[]> rows = this.rowQuery.rows(compiled.statement(), targetWiki, compiled.binds(),
             MCPRowQuery.MAX_FETCH_PER_QUERY);
         boolean hitCeiling = rows.size() >= MCPRowQuery.MAX_FETCH_PER_QUERY;
-        // A delegated request lists only the objects of the classes it may read.
-        List<Object[]> authorized = authorizedRows(rows, wikiRef).stream()
-            .filter(columns -> this.toolRules.isClassReadable((String) columns[2])).toList();
+        List<Object[]> authorized = authorizedRows(rows, wikiRef);
         int total = authorized.size();
         if (total == 0) {
             return emptyInventoryResult(docRef, localDocName, hitCeiling);

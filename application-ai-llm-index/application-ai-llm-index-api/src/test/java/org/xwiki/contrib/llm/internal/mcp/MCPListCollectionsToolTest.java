@@ -25,6 +25,7 @@ import java.util.Optional;
 
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.RegisterExtension;
+import org.xwiki.bridge.DocumentAccessBridge;
 import org.xwiki.contrib.llm.Collection;
 import org.xwiki.contrib.llm.CollectionManager;
 import org.xwiki.contrib.llm.IndexException;
@@ -63,6 +64,10 @@ class MCPListCollectionsToolTest
     private MCPListCollectionsTool tool;
 
     // Not a delegated request unless a test says otherwise.
+    // Needed by the real MCPDelegatedCollections.
+    @MockComponent
+    private DocumentAccessBridge documentAccessBridge;
+
     @MockComponent
     private MCPDelegation delegation;
 

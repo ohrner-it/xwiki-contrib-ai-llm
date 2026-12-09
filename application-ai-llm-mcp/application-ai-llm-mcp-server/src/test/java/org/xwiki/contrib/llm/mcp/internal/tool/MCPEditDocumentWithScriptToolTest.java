@@ -27,7 +27,7 @@ import javax.inject.Named;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.xwiki.contrib.llm.mcp.MCPTool;
-import org.xwiki.contrib.llm.mcp.internal.delegation.DelegationContext;
+import org.xwiki.contrib.llm.mcp.internal.server.MCPCallContext;
 import org.xwiki.test.junit5.mockito.ComponentTest;
 import org.xwiki.test.junit5.mockito.InjectMockComponents;
 import org.xwiki.test.junit5.mockito.MockComponent;
@@ -59,7 +59,7 @@ class MCPEditDocumentWithScriptToolTest
     private MCPTool baseTool;
 
     @MockComponent
-    private DelegationContext delegationContext;
+    private MCPCallContext callContext;
 
     @BeforeEach
     void setUp()
@@ -86,7 +86,7 @@ class MCPEditDocumentWithScriptToolTest
         McpSchema.CallToolResult result = McpSchema.CallToolResult.builder().addTextContent("Saved.").build();
         when(this.baseTool.execute(request)).thenReturn(result);
         McpSchema.CallToolResult[] duringScriptWrite = new McpSchema.CallToolResult[1];
-        when(this.delegationContext.runAsScriptWrite(any())).thenAnswer(invocation -> {
+        when(this.callContext.runAsScriptWrite(any())).thenAnswer(invocation -> {
             duringScriptWrite[0] = ((Supplier<McpSchema.CallToolResult>) invocation.getArgument(0)).get();
             return duringScriptWrite[0];
         });
@@ -94,6 +94,6 @@ class MCPEditDocumentWithScriptToolTest
         assertSame(result, this.tool.execute(request));
         // edit_document ran inside the script write, not outside it.
         assertSame(result, duringScriptWrite[0]);
-        verify(this.delegationContext).runAsScriptWrite(any());
+        verify(this.callContext).runAsScriptWrite(any());
     }
 }

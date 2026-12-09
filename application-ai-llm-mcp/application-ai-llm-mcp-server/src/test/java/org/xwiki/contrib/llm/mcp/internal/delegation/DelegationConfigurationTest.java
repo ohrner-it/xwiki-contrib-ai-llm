@@ -20,7 +20,6 @@
 package org.xwiki.contrib.llm.mcp.internal.delegation;
 
 import java.util.List;
-import java.util.Set;
 
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -112,14 +111,6 @@ class DelegationConfigurationTest
         assertEquals(List.of(), this.configuration.getProblems());
         assertEquals(new DocumentReference("xwiki", "XWiki", "MCPAgent"), this.configuration.getAgentUser());
         assertEquals(RenderingMode.STRICT, this.configuration.getRenderingMode());
-        assertEquals(Set.of("get_document", "query_documents", "get_tree", "get_links", "get_history",
-            "get_attachment", "get_schema", "query_objects", "list_wikis", "man"),
-            this.configuration.getEnabledTools());
-        assertEquals(Set.of("XWiki.XWikiComments", "XWiki.TagClass"), this.configuration.getReadableClasses());
-        assertEquals(Set.of("XWiki.XWikiComments"), this.configuration.getWritableClasses());
-        assertEquals(Set.of(), this.configuration.getPublicCollections());
-        assertFalse(this.configuration.isOldRevisionsAllowed());
-        assertFalse(this.configuration.isAmbiguousAnalysisScript());
     }
 
     @Test
@@ -132,23 +123,11 @@ class DelegationConfigurationTest
     }
 
     @Test
-    void listsAreTrimmedAndBlankEntriesDropped()
+    void theRenderingModeIsReadWhateverItsCaseAndSurroundingBlanks()
     {
         complete();
-        this.properties.setProperty("mcp.delegation.enabledTools", List.of(" get_document", "", "man "));
-        this.properties.setProperty("mcp.delegation.readableClasses", List.of("XWiki.TagClass"));
-        this.properties.setProperty("mcp.delegation.writableClasses", List.of());
-        this.properties.setProperty("mcp.delegation.publicCollections", List.of(" handbook "));
-        this.properties.setProperty("mcp.delegation.allowOldRevisions", "true");
-        this.properties.setProperty("mcp.delegation.ambiguousAsScript", "true");
         this.properties.setProperty(RENDERING_MODE, " Programming ");
 
-        assertEquals(Set.of("get_document", "man"), this.configuration.getEnabledTools());
-        assertEquals(Set.of("XWiki.TagClass"), this.configuration.getReadableClasses());
-        assertEquals(Set.of(), this.configuration.getWritableClasses());
-        assertEquals(Set.of("handbook"), this.configuration.getPublicCollections());
-        assertTrue(this.configuration.isOldRevisionsAllowed());
-        assertTrue(this.configuration.isAmbiguousAnalysisScript());
         assertEquals(RenderingMode.PROGRAMMING, this.configuration.getRenderingMode());
         assertEquals(List.of(), this.configuration.getProblems());
     }
@@ -157,39 +136,12 @@ class DelegationConfigurationTest
     void invalidValuesAreProblems()
     {
         this.properties.setProperty(AGENT_USER, "XWiki.MCPAgent");
-        this.properties.setProperty(RENDERING_MODE, "lenient");
-        this.properties.setProperty("mcp.delegation.mcpPathPatterns", List.of("/rest/wikis/[^/]+/aiLLM/(mcp"));
+        this.properties.setProperty(RENDERING_MODE, "off");
 
-        assertEquals(List.of(
-            "[mcp.delegation.renderingMode] must be one of [strict, programming, off], not [lenient].",
-            "[mcp.delegation.mcpPathPatterns] contains the invalid regular expression [/rest/wikis/[^/]+/aiLLM/(mcp].",
-            "[mcp.delegation.mcpPathPatterns] must match the path of the MCP endpoint without delegation, such as "
-                + "[/rest/wikis/xwiki/aiLLM/mcp]."),
+        assertEquals(List.of("[mcp.delegation.renderingMode] must be one of [strict, programming], not [off]. To "
+            + "refuse rendered content, turn it off in the MCP administration of the wiki instead."),
             this.configuration.getProblems());
-    }
-
-    @Test
-    void defaultPathPatternsCoverTheEndpointWithoutDelegationOnly()
-    {
-        complete();
-
-        assertTrue(this.configuration.isMCPPath("/rest/wikis/xwiki/aiLLM/mcp"));
-        assertTrue(this.configuration.isMCPPath("/rest/wikis/sub/aiLLM/mcp/.well-known/oauth-protected-resource"));
-        // The delegated endpoint runs its caller checks before the switch to the AI user.
-        assertFalse(this.configuration.isMCPPath("/rest/wikis/xwiki/aiLLM/delegated/mcp"));
-        assertFalse(this.configuration.isMCPPath("/rest/wikis/xwiki/aiLLM/mcpx"));
-        assertFalse(this.configuration.isMCPPath("/rest/wikis/xwiki/spaces/Main/pages/WebHome"));
-        assertFalse(this.configuration.isMCPPath(null));
-    }
-
-    @Test
-    void patternsThatMissTheEndpointWithoutDelegationAreAProblem()
-    {
-        complete();
-        this.properties.setProperty("mcp.delegation.mcpPathPatterns", List.of());
-
-        assertEquals(List.of("[mcp.delegation.mcpPathPatterns] must match the path of the MCP endpoint without "
-            + "delegation, such as [/rest/wikis/xwiki/aiLLM/mcp]."), this.configuration.getProblems());
+        assertEquals(RenderingMode.STRICT, this.configuration.getRenderingMode());
     }
 
     @Test
@@ -204,18 +156,6 @@ class DelegationConfigurationTest
     }
 
     @Test
-    void patternsThatCoverTheDelegatedEndpointAreAProblem()
-    {
-        complete();
-        this.properties.setProperty("mcp.delegation.mcpPathPatterns",
-            List.of(".*/rest/wikis/[^/]+/aiLLM/(delegated/)?mcp(/.*)?"));
-
-        assertEquals(List.of("[mcp.delegation.mcpPathPatterns] must not match the path of the delegated MCP endpoint, "
-            + "such as [/rest/wikis/xwiki/aiLLM/delegated/mcp]: it checks the caller's own rights before acting as "
-            + "the AI user."), this.configuration.getProblems());
-    }
-
-    @Test
     void theGuestIsNoAIUser()
     {
         complete();
@@ -223,16 +163,5 @@ class DelegationConfigurationTest
 
         assertEquals(List.of("[mcp.delegation.agentUser] must name a dedicated user, not [XWiki.XWikiGuest]."),
             this.configuration.getProblems());
-    }
-
-    @Test
-    void configuredPathPatternsReplaceTheDefaults()
-    {
-        complete();
-        this.properties.setProperty("mcp.delegation.mcpPathPatterns", List.of(".*/custom/mcp", ".*/aiLLM/mcp"));
-
-        assertTrue(this.configuration.isMCPPath("/custom/mcp"));
-        assertTrue(this.configuration.isMCPPath("/rest/wikis/xwiki/aiLLM/mcp"));
-        assertFalse(this.configuration.isMCPPath("/rest/wikis/xwiki/aiLLM/mcp/x"));
     }
 }

@@ -198,9 +198,6 @@ class DelegationSelfTestTest
     private DelegationConfiguration configuration;
 
     @MockComponent
-    private DelegationAuditLog auditLog;
-
-    @MockComponent
     private AsyncContext asyncContext;
 
     @MockComponent
@@ -251,17 +248,6 @@ class DelegationSelfTestTest
         when(this.configuration.getProblems()).thenReturn(List.of("[mcp.delegation.agentUser] is missing."));
 
         assertProblems(List.of("[mcp.delegation.agentUser] is missing."));
-    }
-
-    @Test
-    void anAuditLoggerNotLoggingAtInfoIsAProblemOnEveryCheckEvenWhileAPassedResultIsKept()
-    {
-        assertEquals(List.of(), this.selfTest.check());
-
-        // Turned off at runtime, e.g. in the logging administration: the next request is refused at once.
-        when(this.auditLog.checkEnabled()).thenReturn("The audit logger does not log at INFO level.");
-
-        assertEquals(List.of("The audit logger does not log at INFO level."), this.selfTest.check());
     }
 
     @Test

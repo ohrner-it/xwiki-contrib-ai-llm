@@ -79,9 +79,17 @@ public class CollectionAccessChecker
      */
     public boolean hasAccess(Collection collection, DocumentReference user)
     {
-        if (collection.getAllowGuests()) {
-            return true;
-        }
+        return collection.getAllowGuests() || isQueryGroupMember(collection, user);
+    }
+
+    /**
+     * @param collection the collection
+     * @param user the user, {@code null} for the guest user
+     * @return whether the user is a member of one of the query groups of the collection, directly or through another
+     *     group; a collection that allows guests does not make every user a member
+     */
+    public boolean isQueryGroupMember(Collection collection, DocumentReference user)
+    {
         java.util.Collection<DocumentReference> userGroups = fetchUserGroups(user);
         if (userGroups.isEmpty()) {
             return false;

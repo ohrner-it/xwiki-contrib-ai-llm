@@ -42,9 +42,6 @@ public class DefaultMCPDelegation implements MCPDelegation
     @Inject
     private DelegationContext context;
 
-    @Inject
-    private DelegationConfiguration configuration;
-
     @Override
     public boolean isDelegatedRequest()
     {
@@ -58,11 +55,5 @@ public class DefaultMCPDelegation implements MCPDelegation
             return Optional.empty();
         }
         return this.context.getPrincipal().map(DelegationPrincipal::user);
-    }
-
-    @Override
-    public boolean isUnprotectedCollectionAllowed(String collectionId)
-    {
-        return !isDelegatedRequest() || this.configuration.getPublicCollections().contains(collectionId);
     }
 }

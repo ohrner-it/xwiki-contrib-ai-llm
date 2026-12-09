@@ -17,7 +17,7 @@
  * Software Foundation, Inc., 51 Franklin St, Fifth Floor, Boston, MA
  * 02110-1301 USA, or see the FSF site: http://www.fsf.org.
  */
-package org.xwiki.contrib.llm.mcp.internal.delegation;
+package org.xwiki.contrib.llm.mcp.internal.write;
 
 import java.util.ArrayList;
 import java.util.List;
@@ -32,6 +32,9 @@ import org.junit.jupiter.api.extension.RegisterExtension;
 import org.xwiki.bridge.event.DocumentCreatingEvent;
 import org.xwiki.bridge.event.DocumentDeletingEvent;
 import org.xwiki.bridge.event.DocumentUpdatingEvent;
+import org.xwiki.contrib.llm.mcp.internal.delegation.DelegationContext;
+import org.xwiki.contrib.llm.mcp.internal.delegation.DelegationPrincipal;
+import org.xwiki.contrib.llm.mcp.internal.server.MCPCallContext;
 import org.xwiki.model.document.DocumentAuthors;
 import org.xwiki.model.reference.DocumentReference;
 import org.xwiki.model.reference.EntityReference;
@@ -58,13 +61,13 @@ import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
 /**
- * Tests for {@link DelegationSaveListener}. An oldcore test, as comparing objects needs XWiki's components.
+ * Tests for {@link MCPSaveListener}. An oldcore test, as comparing objects needs XWiki's components.
  *
  * @version $Id$
  */
 @OldcoreTest
 @ReferenceComponentList
-class DelegationSaveListenerTest
+class MCPSaveListenerTest
 {
     private static final DocumentReference ALICE = new DocumentReference("xwiki", "XWiki", "Alice");
 
@@ -75,17 +78,23 @@ class DelegationSaveListenerTest
     @RegisterExtension
     private LogCaptureExtension logCapture = new LogCaptureExtension(LogLevel.ERROR);
 
+    private static final String NOT_CHECKED_LOG =
+        "Refused the change of [xwiki:Main.Page] by an MCP request, as it could not be checked.";
+
     @InjectMockComponents
-    private DelegationSaveListener listener;
+    private MCPSaveListener listener;
 
     @MockComponent
     private DelegationContext context;
 
     @MockComponent
-    private Provider<DelegationWriteGuard> writeGuardProvider;
+    private MCPCallContext callContext;
 
     @MockComponent
-    private DelegationWriteGuard writeGuard;
+    private Provider<MCPWriteGuard> writeGuardProvider;
+
+    @MockComponent
+    private MCPWriteGuard writeGuard;
 
     @MockComponent
     @Named("document")
@@ -104,6 +113,7 @@ class DelegationSaveListenerTest
     {
         when(this.writeGuardProvider.get()).thenReturn(this.writeGuard);
         when(this.context.isDelegatedRequest()).thenReturn(true);
+        when(this.callContext.isToolCall()).thenReturn(true);
         when(this.context.getPrincipal()).thenReturn(Optional.of(new DelegationPrincipal(ALICE)));
         when(this.document.getDocumentReference()).thenReturn(PAGE);
         when(this.document.getAuthors()).thenReturn(this.authors);
@@ -122,14 +132,55 @@ class DelegationSaveListenerTest
     }
 
     @Test
-    void aSaveOutsideADelegatedRequestIsLeftAlone()
+    void aSaveOutsideToolCallsAndDelegatedRequestsIsLeftAlone()
     {
         when(this.context.isDelegatedRequest()).thenReturn(false);
+        when(this.callContext.isToolCall()).thenReturn(false);
 
         this.listener.onEvent(new DocumentUpdatingEvent(PAGE), this.document, null);
 
         verify(this.document, never()).setComment(any());
         verify(this.writeGuard, never()).check(any());
+    }
+
+    @Test
+    void aSaveOfAToolCallWithoutDelegationIsCheckedButNotCompleted()
+    {
+        when(this.context.isDelegatedRequest()).thenReturn(false);
+        when(this.document.getComment()).thenReturn("Fix typo");
+        DocumentUpdatingEvent event = new DocumentUpdatingEvent(PAGE);
+
+        this.listener.onEvent(event, this.document, null);
+
+        assertFalse(event.isCanceled());
+        verify(this.writeGuard).check(this.document);
+        verify(this.document, never()).setComment(any());
+        verify(this.authors, never()).setOriginalMetadataAuthor(any());
+    }
+
+    @Test
+    void aSaveOfAToolCallWithoutDelegationTheGuardRefusesIsCancelled()
+    {
+        when(this.context.isDelegatedRequest()).thenReturn(false);
+        when(this.writeGuard.check(this.document)).thenReturn("This page is read-only.");
+        DocumentUpdatingEvent event = new DocumentUpdatingEvent(PAGE);
+
+        this.listener.onEvent(event, this.document, null);
+
+        assertTrue(event.isCanceled());
+        verify(this.callContext).recordSaveRefusal("This page is read-only.");
+    }
+
+    @Test
+    void aDeletionOfAToolCallWithoutDelegationIsLeftAlone()
+    {
+        when(this.context.isDelegatedRequest()).thenReturn(false);
+        DocumentDeletingEvent event = new DocumentDeletingEvent(PAGE);
+
+        this.listener.onEvent(event, this.document, null);
+
+        assertFalse(event.isCanceled());
+        verify(this.writeGuard, never()).checkDeletion(any());
     }
 
     @Test
@@ -142,7 +193,7 @@ class DelegationSaveListenerTest
 
         assertTrue(event.isCanceled());
         assertEquals("This page is read-only.", event.getReason());
-        verify(this.context).recordSaveRefusal("This page is read-only.");
+        verify(this.callContext).recordSaveRefusal("This page is read-only.");
         verify(this.authors, never()).setOriginalMetadataAuthor(any());
     }
 
@@ -156,7 +207,7 @@ class DelegationSaveListenerTest
 
         assertTrue(event.isCanceled());
         assertEquals("This page cannot be deleted.", event.getReason());
-        verify(this.context).recordSaveRefusal("This page cannot be deleted.");
+        verify(this.callContext).recordSaveRefusal("This page cannot be deleted.");
         verify(this.writeGuard, never()).check(any());
     }
 
@@ -173,18 +224,6 @@ class DelegationSaveListenerTest
     }
 
     @Test
-    void aDeletionOutsideADelegatedRequestIsLeftAlone()
-    {
-        when(this.context.isDelegatedRequest()).thenReturn(false);
-        DocumentDeletingEvent event = new DocumentDeletingEvent(PAGE);
-
-        this.listener.onEvent(event, this.document, null);
-
-        assertFalse(event.isCanceled());
-        verify(this.writeGuard, never()).checkDeletion(any());
-    }
-
-    @Test
     void aDeletionThatCannotBeCheckedIsRefused()
     {
         when(this.writeGuard.checkDeletion(this.document)).thenThrow(new IllegalStateException("broken"));
@@ -194,8 +233,7 @@ class DelegationSaveListenerTest
 
         assertTrue(event.isCanceled());
         assertEquals("The change could not be checked, so it was refused.", event.getReason());
-        assertEquals("Refused the change of [xwiki:Main.Page] by a delegated MCP request, as it could not be checked.",
-            this.logCapture.getMessage(0));
+        assertEquals(NOT_CHECKED_LOG, this.logCapture.getMessage(0));
     }
 
     @Test
@@ -208,9 +246,8 @@ class DelegationSaveListenerTest
 
         assertTrue(event.isCanceled());
         assertEquals("The change could not be checked, so it was refused.", event.getReason());
-        verify(this.context).recordSaveRefusal("The change could not be checked, so it was refused.");
-        assertEquals("Refused the change of [xwiki:Main.Page] by a delegated MCP request, as it could not be checked.",
-            this.logCapture.getMessage(0));
+        verify(this.callContext).recordSaveRefusal("The change could not be checked, so it was refused.");
+        assertEquals(NOT_CHECKED_LOG, this.logCapture.getMessage(0));
         verify(this.authors, never()).setOriginalMetadataAuthor(any());
     }
 
@@ -223,8 +260,7 @@ class DelegationSaveListenerTest
         this.listener.onEvent(event, this.document, null);
 
         assertTrue(event.isCanceled());
-        assertEquals("Refused the change of [xwiki:Main.Page] by a delegated MCP request, as it could not be checked.",
-            this.logCapture.getMessage(0));
+        assertEquals(NOT_CHECKED_LOG, this.logCapture.getMessage(0));
     }
 
     @Test
@@ -241,14 +277,22 @@ class DelegationSaveListenerTest
     }
 
     @Test
-    void aMarkedCommentIsKeptAndABlankOneBecomesTheMarker()
+    void aMarkedCommentIsKept()
     {
         when(this.document.getComment()).thenReturn("[AI] Fix typo");
-        this.listener.onEvent(new DocumentUpdatingEvent(PAGE), this.document, null);
-        verify(this.document, never()).setComment(any());
 
-        when(this.document.getComment()).thenReturn(" ");
         this.listener.onEvent(new DocumentUpdatingEvent(PAGE), this.document, null);
+
+        verify(this.document, never()).setComment(any());
+    }
+
+    @Test
+    void aBlankCommentBecomesTheMarker()
+    {
+        when(this.document.getComment()).thenReturn(" ");
+
+        this.listener.onEvent(new DocumentUpdatingEvent(PAGE), this.document, null);
+
         verify(this.document).setComment("[AI]");
     }
 

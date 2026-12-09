@@ -22,29 +22,31 @@ package org.xwiki.contrib.llm.mcp.internal.tool;
 import javax.inject.Inject;
 
 import org.xwiki.contrib.llm.mcp.MCPTool;
-import org.xwiki.contrib.llm.mcp.internal.delegation.DelegationConfiguration;
-import org.xwiki.contrib.llm.mcp.internal.delegation.DelegationContext;
+import org.xwiki.contrib.llm.mcp.internal.server.MCPCallContext;
 
 import io.modelcontextprotocol.spec.McpSchema;
 
 /**
- * A tool of delegated access that changes documents containing scripts or needing script right: it runs another write
- * tool, its base tool, as a script write ({@link DelegationContext#runAsScriptWrite}), under its own name and with the
- * parameters of the base tool. The save is allowed only where the AI user and the principal both have script right,
- * and documents needing programming right stay read-only. Keeping these rare, risky changes in tools of their own lets
- * users keep the confirmation of their MCP client for these tools only. Offered only when delegated access is
- * configured.
+ * A tool that changes documents containing scripts or needing script right: it runs another write tool, its base tool,
+ * as a script write ({@link MCPCallContext#runAsScriptWrite}), under its own name and with the parameters of the base
+ * tool. The save is allowed only where the current user has script right (in a delegated request, the AI user and the
+ * principal both), and documents needing programming right stay read-only (see
+ * {@link org.xwiki.contrib.llm.mcp.internal.write.MCPWriteGuard}). Keeping these rare, risky changes in tools of their
+ * own lets users keep the confirmation of their MCP client for these tools only.
  *
  * @version $Id$
  * @since 1.0.2
  */
 public abstract class AbstractMCPWithScriptTool implements MCPTool
 {
-    @Inject
-    private DelegationContext delegationContext;
+    /**
+     * Where the tools with script may change a document, for their descriptions.
+     */
+    protected static final String ALLOWED = "Allowed only where you have script right, and through the delegated "
+        + "endpoint the AI user as well; documents needing programming right cannot be changed.";
 
     @Inject
-    private DelegationConfiguration delegationConfiguration;
+    private MCPCallContext callContext;
 
     /**
      * @return the tool this one runs as a script write
@@ -67,12 +69,6 @@ public abstract class AbstractMCPWithScriptTool implements MCPTool
         return McpSchema.Tool.builder(getToolId(), getBaseTool().getToolDefinition().inputSchema())
             .description(getDescription())
             .build();
-    }
-
-    @Override
-    public boolean isEnabled()
-    {
-        return this.delegationConfiguration.isRequested();
     }
 
     @Override
@@ -101,6 +97,6 @@ public abstract class AbstractMCPWithScriptTool implements MCPTool
     @Override
     public McpSchema.CallToolResult execute(McpSchema.CallToolRequest request)
     {
-        return this.delegationContext.runAsScriptWrite(() -> getBaseTool().execute(request));
+        return this.callContext.runAsScriptWrite(() -> getBaseTool().execute(request));
     }
 }

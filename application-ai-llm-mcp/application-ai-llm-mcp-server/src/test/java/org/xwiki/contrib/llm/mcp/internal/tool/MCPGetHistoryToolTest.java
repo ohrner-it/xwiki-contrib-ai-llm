@@ -39,9 +39,7 @@ import org.xwiki.contrib.llm.mcp.MCPAccessDeniedException;
 import org.xwiki.contrib.llm.mcp.MCPDocumentAccess;
 import org.xwiki.contrib.llm.mcp.MCPTool;
 import org.xwiki.contrib.llm.mcp.MCPWikiReach;
-import org.xwiki.contrib.llm.mcp.internal.delegation.DelegationConfiguration;
-import org.xwiki.contrib.llm.mcp.internal.delegation.DelegationContext;
-import org.xwiki.contrib.llm.mcp.internal.delegation.DelegationToolRules;
+import org.xwiki.contrib.llm.mcp.internal.server.MCPServerConfiguration;
 import org.xwiki.diff.display.internal.DefaultInlineDiffDisplayer;
 import org.xwiki.diff.display.internal.DefaultUnifiedDiffDisplayer;
 import org.xwiki.diff.display.internal.LineSplitter;
@@ -90,8 +88,8 @@ import static org.xwiki.contrib.llm.mcp.internal.tool.MCPToolTestUtils.textOf;
  * @version $Id$
  */
 @ComponentTest
-@ComponentList({ MCPHistorySupport.class, MCPTranslationSupport.class, DefaultDiffManager.class,
-    LineSplitter.class, DefaultUnifiedDiffDisplayer.class, DefaultInlineDiffDisplayer.class, DelegationToolRules.class })
+@ComponentList({MCPHistorySupport.class, MCPTranslationSupport.class, DefaultDiffManager.class,
+    LineSplitter.class, DefaultUnifiedDiffDisplayer.class, DefaultInlineDiffDisplayer.class})
 class MCPGetHistoryToolTest extends AbstractMCPToolTest
 {
     private static final String REFERENCE_KEY = "reference";
@@ -136,10 +134,7 @@ class MCPGetHistoryToolTest extends AbstractMCPToolTest
     private MCPGetHistoryTool tool;
 
     @MockComponent
-    private DelegationContext delegationContext;
-
-    @MockComponent
-    private DelegationConfiguration delegationConfiguration;
+    private MCPServerConfiguration mcpConfig;
 
     @MockComponent
     private MCPDocumentAccess documentAccess;
@@ -172,6 +167,7 @@ class MCPGetHistoryToolTest extends AbstractMCPToolTest
         this.xcontext = mock(XWikiContext.class);
         lenient().when(this.contextProvider.get()).thenReturn(this.xcontext);
         lenient().when(this.xcontext.getWikiId()).thenReturn(MAIN_WIKI);
+        lenient().when(this.mcpConfig.isOldRevisionsAllowed(MAIN_WIKI)).thenReturn(true);
     }
 
     @Override
@@ -375,20 +371,21 @@ class MCPGetHistoryToolTest extends AbstractMCPToolTest
     }
 
     @Test
-    void aDelegatedRequestGetsNoEarlierRevisionContentUnlessConfigured() throws Exception
+    void earlierRevisionContentNeedsTheWikiToAllowIt() throws Exception
     {
         stubDocument(CURRENT_VERSION, "current body");
         XWikiDocument revision = mock(XWikiDocument.class);
         when(revision.getContent()).thenReturn("old line one");
         when(this.revisionProvider.getRevision(DOC_REF, OLD_VERSION)).thenReturn(revision);
-        when(this.delegationContext.isDelegatedRequest()).thenReturn(true);
+        when(this.mcpConfig.isOldRevisionsAllowed(MAIN_WIKI)).thenReturn(false);
 
-        String refused = "The content of earlier revisions is not available through this endpoint. Read the revision "
-            + "list without 'version', 'from' and 'to', or the current content with get_document.";
+        String refused = "The content of earlier revisions is not available through this endpoint; the revision list "
+            + "is, without 'version', 'from' and 'to'. After a version conflict, re-read the current content with "
+            + "get_document.";
         assertEquals(refused, callText(Map.of(REFERENCE_KEY, REF, VERSION_KEY, OLD_VERSION)));
         assertEquals(refused, callText(Map.of(REFERENCE_KEY, REF, "from", OLD_VERSION)));
 
-        when(this.delegationConfiguration.isOldRevisionsAllowed()).thenReturn(true);
+        when(this.mcpConfig.isOldRevisionsAllowed(MAIN_WIKI)).thenReturn(true);
         assertTrue(callText(Map.of(REFERENCE_KEY, REF, VERSION_KEY, OLD_VERSION)).contains("old line one"));
     }
 

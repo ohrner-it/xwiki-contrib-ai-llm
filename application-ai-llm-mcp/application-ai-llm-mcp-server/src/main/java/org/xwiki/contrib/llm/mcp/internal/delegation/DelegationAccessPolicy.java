@@ -27,6 +27,7 @@ import javax.inject.Singleton;
 
 import org.xwiki.component.annotation.Component;
 import org.xwiki.contrib.llm.mcp.internal.delegation.DelegationConfiguration.RenderingMode;
+import org.xwiki.contrib.llm.mcp.internal.server.MCPCallContext;
 import org.xwiki.model.reference.DocumentReference;
 import org.xwiki.security.authorization.Right;
 
@@ -40,14 +41,10 @@ import org.xwiki.security.authorization.Right;
  *   <li>When the current user is the AI user: without principal, every check is refused (a thread that lost the
  *       principal must not act with the AI user's rights alone); programming right is refused to every user, and
  *       script right too unless the rendering mode is {@code programming}, or the check is the one of the AI user or
- *       of the principal during a save through a tool with script ({@link DelegationContext#runAsScriptWrite}); a check
+ *       of the principal during a save through a tool with script ({@link MCPCallContext#runAsScriptWrite}); a check
  *       of the AI user's own rights needs the right for the principal as well. Checks for other users, such as the
  *       script right of a page's author, are left to XWiki.</li>
- *   <li>When the current user is not the AI user and the request goes to an MCP endpoint the safety net covers (by
- *       default the endpoint without delegation, see {@link DelegationConfiguration#isMCPPath}), the current user's
- *       checks are refused: with delegation configured, an MCP endpoint must only ever act as the AI user. The
- *       delegated endpoint is not covered, as the caller checks it runs before the switch need the caller's rights.
- *       </li>
+ *   <li>Otherwise, XWiki decides.</li>
  * </ol>
  *
  * @version $Id$
@@ -92,6 +89,9 @@ public class DelegationAccessPolicy
     @Inject
     private DelegationContext context;
 
+    @Inject
+    private MCPCallContext callContext;
+
     /**
      * Decides how a rights check is answered.
      *
@@ -117,7 +117,7 @@ public class DelegationAccessPolicy
         if (agentUser.equals(currentUser)) {
             return decideForAgent(right, user, agentUser);
         }
-        return Objects.equals(user, currentUser) && this.context.isMCPRequest() ? DENY : PASS;
+        return PASS;
     }
 
     private Decision decideForAgent(Right right, DocumentReference user, DocumentReference agentUser)
@@ -144,6 +144,6 @@ public class DelegationAccessPolicy
      */
     private boolean isScriptWriteCheck(DocumentReference user, boolean agentChecked, DelegationPrincipal principal)
     {
-        return (agentChecked || Objects.equals(user, principal.user())) && this.context.isScriptWrite();
+        return (agentChecked || Objects.equals(user, principal.user())) && this.callContext.isScriptWrite();
     }
 }

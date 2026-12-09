@@ -68,10 +68,6 @@ class DelegationAuditLogTest
 
     private static final ObjectMapper OBJECT_MAPPER = new ObjectMapper();
 
-    private static final String NOT_AT_INFO = "The audit logger [org.xwiki.contrib.llm.mcp.delegation.audit] does not "
-        + "log at INFO level, so delegated MCP access refuses every request: set its level to INFO (Administration "
-        + "> Logging, or the logging configuration of XWiki).";
-
     @RegisterExtension
     private LogCaptureExtension logCapture = new LogCaptureExtension(LogLevel.ERROR);
 
@@ -169,28 +165,5 @@ class DelegationAuditLogTest
         this.auditLog.record("get_document", Map.of("reference", "x".repeat(600)), "ok", 1);
 
         assertEquals("reference=" + "x".repeat(497) + "...", readLines().get(0).get("references").get(0).asText());
-    }
-
-    @Test
-    void theAuditLoggerLoggingAtInfoIsNoProblem()
-    {
-        assertNull(this.auditLog.checkEnabled());
-    }
-
-    @Test
-    void theAuditLoggerNotLoggingAtInfoIsAProblemLoggedOnceUntilItLogsAgain()
-    {
-        this.auditLogger.setLevel(Level.WARN);
-
-        assertEquals(NOT_AT_INFO, this.auditLog.checkEnabled());
-        assertEquals(NOT_AT_INFO, this.auditLog.checkEnabled());
-        assertEquals(NOT_AT_INFO, this.logCapture.getMessage(0));
-        assertEquals(1, this.logCapture.size());
-
-        this.auditLogger.setLevel(Level.INFO);
-        assertNull(this.auditLog.checkEnabled());
-        this.auditLogger.setLevel(Level.OFF);
-        assertEquals(NOT_AT_INFO, this.auditLog.checkEnabled());
-        assertEquals(NOT_AT_INFO, this.logCapture.getMessage(1));
     }
 }

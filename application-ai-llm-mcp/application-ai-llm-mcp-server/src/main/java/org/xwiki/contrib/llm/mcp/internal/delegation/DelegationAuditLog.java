@@ -49,10 +49,9 @@ import com.fasterxml.jackson.databind.node.ObjectNode;
  * content: of the arguments, only those naming wikis, pages, classes, objects, attachments, versions or collections,
  * each cut to {@value #MAX_VALUE_LENGTH} characters.
  *
- * <p>While the logger does not log at INFO level, also when its level is changed at runtime in the logging
- * administration of XWiki, delegated access refuses every request ({@link #checkEnabled()}): turning the audit off
- * turns delegated access off. Whether the logging configuration writes a line successfully cannot be seen from here.
- * The line is logged after the tool call.</p>
+ * <p>XWiki's default logging configuration logs {@code org.xwiki} at INFO level, so the lines reach the general log
+ * unless the logging configuration routes them elsewhere or lowers the level: keeping the audit is up to the
+ * operators of the wiki. The line is logged after the tool call.</p>
  *
  * @version $Id$
  * @since 1.0.2
@@ -95,8 +94,6 @@ public class DelegationAuditLog
 
     private Clock clock = Clock.systemUTC();
 
-    private volatile boolean disabledReported;
-
     /**
      * Records a tool call of the current delegated request.
      *
@@ -120,28 +117,6 @@ public class DelegationAuditLog
         } catch (JsonProcessingException e) {
             this.logger.error("Failed to serialize the audit line of delegated MCP access for the tool [{}].", tool, e);
         }
-    }
-
-    /**
-     * Checks that the audit logger logs at INFO level. The first check that finds it disabled logs an error, so that
-     * the reason why delegated access refuses every request is in the log once.
-     *
-     * @return the problem, a sentence saying what to fix, or {@code null} when the audit lines are logged
-     */
-    String checkEnabled()
-    {
-        if (AUDIT.isInfoEnabled()) {
-            this.disabledReported = false;
-            return null;
-        }
-        String problem = String.format("The audit logger [%s] does not log at INFO level, so delegated MCP access "
-            + "refuses every request: set its level to INFO (Administration > Logging, or the logging configuration "
-            + "of XWiki).", LOGGER_NAME);
-        if (!this.disabledReported) {
-            this.disabledReported = true;
-            this.logger.error(problem);
-        }
-        return problem;
     }
 
     /**

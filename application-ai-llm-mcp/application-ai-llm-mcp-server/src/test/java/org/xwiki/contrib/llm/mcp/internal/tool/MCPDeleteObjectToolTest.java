@@ -29,15 +29,11 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.RegisterExtension;
 import org.xwiki.contrib.llm.mcp.MCPAccessDeniedException;
 import org.xwiki.contrib.llm.mcp.MCPTool;
-import org.xwiki.contrib.llm.mcp.internal.delegation.DelegationConfiguration;
-import org.xwiki.contrib.llm.mcp.internal.delegation.DelegationContext;
-import org.xwiki.contrib.llm.mcp.internal.delegation.DelegationToolRules;
 import org.xwiki.model.reference.DocumentReference;
 import org.xwiki.model.reference.EntityReferenceSerializer;
 import org.xwiki.model.reference.WikiReference;
 import org.xwiki.security.authorization.Right;
 import org.xwiki.test.LogLevel;
-import org.xwiki.test.annotation.ComponentList;
 import org.xwiki.test.junit5.LogCaptureExtension;
 import org.xwiki.test.junit5.mockito.InjectMockComponents;
 import org.xwiki.test.junit5.mockito.MockComponent;
@@ -74,7 +70,6 @@ import static org.xwiki.contrib.llm.mcp.internal.tool.MCPToolTestUtils.textOf;
  * @version $Id$
  */
 @OldcoreTest
-@ComponentList(DelegationToolRules.class)
 class MCPDeleteObjectToolTest extends AbstractMCPWriteToolTest
 {
     private static final String REFERENCE_KEY = "reference";
@@ -113,12 +108,6 @@ class MCPDeleteObjectToolTest extends AbstractMCPWriteToolTest
 
     @InjectMockComponents
     private MCPDeleteObjectTool tool;
-
-    @MockComponent
-    private DelegationContext delegationContext;
-
-    @MockComponent
-    private DelegationConfiguration delegationConfiguration;
 
     @MockComponent
     @Named("local")
@@ -336,7 +325,7 @@ class MCPDeleteObjectToolTest extends AbstractMCPWriteToolTest
         assertEquals(Boolean.TRUE, result.isError());
         String text = textOf(result);
         assertTrue(text.contains("objects of this class define access rights, group membership, "
-            + "user accounts or wiki configuration"), text);
+            + "user accounts, credentials or configuration"), text);
         assertEquals(versionBefore, currentVersion(oldcore));
     }
 

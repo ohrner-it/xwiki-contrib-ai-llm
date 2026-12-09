@@ -32,15 +32,11 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.RegisterExtension;
 import org.xwiki.contrib.llm.mcp.MCPAccessDeniedException;
 import org.xwiki.contrib.llm.mcp.MCPTool;
-import org.xwiki.contrib.llm.mcp.internal.delegation.DelegationConfiguration;
-import org.xwiki.contrib.llm.mcp.internal.delegation.DelegationContext;
-import org.xwiki.contrib.llm.mcp.internal.delegation.DelegationToolRules;
 import org.xwiki.model.reference.DocumentReference;
 import org.xwiki.model.reference.EntityReferenceSerializer;
 import org.xwiki.model.reference.WikiReference;
 import org.xwiki.security.authorization.Right;
 import org.xwiki.test.LogLevel;
-import org.xwiki.test.annotation.ComponentList;
 import org.xwiki.test.junit5.LogCaptureExtension;
 import org.xwiki.test.junit5.mockito.InjectMockComponents;
 import org.xwiki.test.junit5.mockito.MockComponent;
@@ -82,7 +78,6 @@ import static org.xwiki.contrib.llm.mcp.internal.tool.MCPToolTestUtils.textOf;
  * @version $Id$
  */
 @OldcoreTest
-@ComponentList(DelegationToolRules.class)
 class MCPWriteObjectToolTest extends AbstractMCPWriteToolTest
 {
     private static final String REFERENCE_KEY = "reference";
@@ -163,12 +158,6 @@ class MCPWriteObjectToolTest extends AbstractMCPWriteToolTest
 
     @InjectMockComponents
     private MCPWriteObjectTool tool;
-
-    @MockComponent
-    private DelegationContext delegationContext;
-
-    @MockComponent
-    private DelegationConfiguration delegationConfiguration;
 
     @MockComponent
     @Named("local")
@@ -1197,6 +1186,14 @@ class MCPWriteObjectToolTest extends AbstractMCPWriteToolTest
         assertSensitiveClassRefused(oldcore, USERS_CLASS_REFERENCE, "XWiki.XWikiUsers", "active");
     }
 
+    @Test
+    void theConfigurationOfAnAIServerIsRefusedAndNothingSaved(MockitoOldcore oldcore) throws Exception
+    {
+        // A changed URL would send the traffic of the AI server elsewhere.
+        assertSensitiveClassRefused(oldcore, new DocumentReference("xwiki", List.of("AI", "Code"), "AIConfigClass"),
+            "AI.Code.AIConfigClass", "url");
+    }
+
     private void assertSensitiveClassRefused(MockitoOldcore oldcore, DocumentReference classReference,
         String localName, String field) throws Exception
     {
@@ -1212,28 +1209,11 @@ class MCPWriteObjectToolTest extends AbstractMCPWriteToolTest
         assertEquals(Boolean.TRUE, result.isError());
         String text = textOf(result);
         assertTrue(text.contains("objects of this class define access rights, group membership, "
-            + "user accounts or wiki configuration"), text);
+            + "user accounts, credentials or configuration"), text);
         // The version is unchanged and the object never landed, so the tool saved nothing (the setup's
         // own document save is the only save that ran).
         assertEquals(versionBefore, currentVersion(oldcore));
         assertNull(loadDocument(oldcore).getXObject(classReference, 0));
-    }
-
-    @Test
-    void aDelegatedRequestWritesOnlyObjectsOfWritableClasses(MockitoOldcore oldcore) throws Exception
-    {
-        storeDocument(oldcore);
-        when(this.delegationContext.isDelegatedRequest()).thenReturn(true);
-        when(this.delegationConfiguration.getWritableClasses()).thenReturn(Set.of("XWiki.XWikiComments"));
-        String versionBefore = currentVersion(oldcore);
-
-        McpSchema.CallToolResult result = call(Map.of(REFERENCE_KEY, REF, CLASS_KEY, CLASS_REF,
-            BASE_VERSION_KEY, versionBefore, FIELDS_KEY, Map.of(TITLE_FIELD, HELLO)));
-
-        assertEquals(Boolean.TRUE, result.isError());
-        assertEquals("Class '" + CLASS_REF + "' is not available through this endpoint.",
-            textOf(result));
-        assertEquals(versionBefore, currentVersion(oldcore));
     }
 
     @Test

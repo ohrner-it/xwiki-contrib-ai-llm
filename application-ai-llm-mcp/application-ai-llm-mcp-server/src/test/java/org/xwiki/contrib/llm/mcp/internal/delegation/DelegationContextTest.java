@@ -23,16 +23,13 @@ import java.util.Optional;
 
 import javax.inject.Provider;
 
-import jakarta.servlet.http.HttpServletRequest;
-
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.xwiki.cache.CacheControl;
-import org.xwiki.container.Container;
-import org.xwiki.container.servlet.ServletRequest;
 import org.xwiki.context.Execution;
 import org.xwiki.context.ExecutionContext;
 import org.xwiki.context.PropertyIsFinalException;
+import org.xwiki.contrib.llm.mcp.internal.delegation.DelegationConfiguration.RenderingMode;
 import org.xwiki.model.reference.DocumentReference;
 import org.xwiki.rendering.async.AsyncContext;
 import org.xwiki.test.junit5.mockito.ComponentTest;
@@ -50,7 +47,6 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.never;
-import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
@@ -66,8 +62,6 @@ class DelegationContextTest
 
     private static final DocumentReference ALICE = new DocumentReference("xwiki", "XWiki", "Alice");
 
-    private static final String MCP_PATH = "/rest/wikis/xwiki/aiLLM/mcp";
-
     @InjectMockComponents
     private DelegationContext delegationContext;
 
@@ -76,9 +70,6 @@ class DelegationContextTest
 
     @MockComponent
     private Provider<XWikiContext> xcontextProvider;
-
-    @MockComponent
-    private Container container;
 
     @MockComponent
     private DelegationConfiguration configuration;
@@ -170,60 +161,22 @@ class DelegationContextTest
 
         assertEquals(Optional.empty(), this.delegationContext.getPrincipal());
         assertNull(this.delegationContext.getCurrentUser());
-        assertFalse(this.delegationContext.isMCPRequest());
         assertNull(this.delegationContext.getProbe());
     }
 
     @Test
-    void theMCPRequestCheckMatchesThePathOncePerRequest()
+    void contentIsRenderedRestrictedInADelegatedRequestUnlessScriptsMayRun()
     {
-        ServletRequest request = mock(ServletRequest.class);
-        HttpServletRequest httpRequest = mock(HttpServletRequest.class);
-        when(this.container.getRequest()).thenReturn(request);
-        when(request.getRequest()).thenReturn(httpRequest);
-        // The decoded path within the web application, without the path parameters the raw URI may carry.
-        when(httpRequest.getRequestURI()).thenReturn("/xwiki/rest/wikis/xwiki/aiLLM/m%63p;x=1");
-        when(httpRequest.getServletPath()).thenReturn("/rest");
-        when(httpRequest.getPathInfo()).thenReturn("/wikis/xwiki/aiLLM/mcp");
-        when(this.configuration.isMCPPath(MCP_PATH)).thenReturn(true);
+        assertFalse(this.delegationContext.isRenderingRestricted());
 
-        assertTrue(this.delegationContext.isMCPRequest());
-        assertTrue(this.delegationContext.isMCPRequest());
-        verify(this.configuration, times(1)).isMCPPath(MCP_PATH);
-    }
+        this.delegationContext.enter(ALICE);
+        // The mocked XWiki context does not keep the user enter() sets.
+        when(this.xcontext.getUserReference()).thenReturn(AGENT);
+        when(this.configuration.getRenderingMode()).thenReturn(RenderingMode.STRICT);
+        assertTrue(this.delegationContext.isRenderingRestricted());
 
-    @Test
-    void aRequestOutsideTheServletContainerIsNoMCPRequest()
-    {
-        assertFalse(this.delegationContext.isMCPRequest());
-    }
-
-    @Test
-    void aScriptWriteLastsUntilItsActionReturnsOrFails()
-    {
-        assertFalse(this.delegationContext.isScriptWrite());
-
-        assertEquals("saved", this.delegationContext.runAsScriptWrite(() -> {
-            assertTrue(this.delegationContext.isScriptWrite());
-            return "saved";
-        }));
-        assertFalse(this.delegationContext.isScriptWrite());
-
-        assertThrows(IllegalStateException.class, () -> this.delegationContext.runAsScriptWrite(() -> {
-            throw new IllegalStateException("failed");
-        }));
-        assertFalse(this.delegationContext.isScriptWrite());
-    }
-
-    @Test
-    void aRecordedSaveRefusalIsTakenOnce()
-    {
-        assertEquals(Optional.empty(), this.delegationContext.takeSaveRefusal());
-
-        this.delegationContext.recordSaveRefusal("This page is read-only.");
-
-        assertEquals(Optional.of("This page is read-only."), this.delegationContext.takeSaveRefusal());
-        assertEquals(Optional.empty(), this.delegationContext.takeSaveRefusal());
+        when(this.configuration.getRenderingMode()).thenReturn(RenderingMode.PROGRAMMING);
+        assertFalse(this.delegationContext.isRenderingRestricted());
     }
 
     @Test

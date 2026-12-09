@@ -17,7 +17,7 @@
  * Software Foundation, Inc., 51 Franklin St, Fifth Floor, Boston, MA
  * 02110-1301 USA, or see the FSF site: http://www.fsf.org.
  */
-package org.xwiki.contrib.llm.mcp.internal.delegation;
+package org.xwiki.contrib.llm.mcp.internal.write;
 
 import java.util.List;
 import java.util.Optional;
@@ -33,6 +33,9 @@ import org.xwiki.bridge.event.DocumentCreatingEvent;
 import org.xwiki.bridge.event.DocumentDeletingEvent;
 import org.xwiki.bridge.event.DocumentUpdatingEvent;
 import org.xwiki.component.annotation.Component;
+import org.xwiki.contrib.llm.mcp.internal.delegation.DelegationContext;
+import org.xwiki.contrib.llm.mcp.internal.delegation.DelegationPrincipal;
+import org.xwiki.contrib.llm.mcp.internal.server.MCPCallContext;
 import org.xwiki.model.reference.DocumentReference;
 import org.xwiki.model.reference.EntityReferenceSerializer;
 import org.xwiki.model.reference.LocalDocumentReference;
@@ -45,13 +48,15 @@ import com.xpn.xwiki.doc.XWikiDocument;
 import com.xpn.xwiki.objects.BaseObject;
 
 /**
- * Checks every save and deletion of a delegated request, whichever tool or API makes it, and completes every save. The
- * AI user saves as itself, so it is the content author and the effective metadata author, and scripts it writes run
- * with its rights, not with the principal's; this listener:
+ * Checks every save of an MCP tool call, on the endpoint without delegation and on the delegated one, and every save
+ * and deletion of a delegated request, whichever tool or API makes it. It refuses the save when {@link MCPWriteGuard}
+ * does, or when the save cannot be checked, by cancelling the event, and records the reason for the tool call to
+ * report ({@link MCPCallContext#recordSaveRefusal}); in a delegated request, it refuses a deletion only for the profile
+ * of the AI user ({@link MCPWriteGuard#checkDeletion}).
+ *
+ * <p>A delegated request saves as the AI user, so it is the content author and the effective metadata author, and
+ * scripts it writes run with its rights, not with the principal's. This listener completes each of its saves:</p>
  * <ul>
- *   <li>refuses the save when {@link DelegationWriteGuard} does, or when the save cannot be checked, by cancelling
- *       the event, and records the reason for the tool call to report ({@link DelegationContext#recordSaveRefusal});
- *       refuses a deletion only for the profile of the AI user ({@link DelegationWriteGuard#checkDeletion});</li>
  *   <li>makes the principal the original metadata author, whom the history and the activity stream show;</li>
  *   <li>starts the version comment with {@value #MARKER}, whatever the client sent, so that the history tells
  *       changes made by the AI apart;</li>
@@ -62,14 +67,14 @@ import com.xpn.xwiki.objects.BaseObject;
  * @since 1.0.2
  */
 @Component
-@Named(DelegationSaveListener.NAME)
+@Named(MCPSaveListener.NAME)
 @Singleton
-public class DelegationSaveListener extends AbstractEventListener
+public class MCPSaveListener extends AbstractEventListener
 {
     /**
      * The name of the listener.
      */
-    public static final String NAME = "org.xwiki.contrib.llm.mcp.internal.delegation.DelegationSaveListener";
+    public static final String NAME = "org.xwiki.contrib.llm.mcp.internal.write.MCPSaveListener";
 
     /**
      * The prefix of the version comment of every change made by a delegated request.
@@ -86,9 +91,12 @@ public class DelegationSaveListener extends AbstractEventListener
     @Inject
     private DelegationContext context;
 
-    // A provider, as its analyzer is not needed outside delegated requests.
     @Inject
-    private Provider<DelegationWriteGuard> writeGuard;
+    private MCPCallContext callContext;
+
+    // A provider, as its analyzer is not needed outside MCP requests.
+    @Inject
+    private Provider<MCPWriteGuard> writeGuard;
 
     @Inject
     @Named("document")
@@ -101,7 +109,7 @@ public class DelegationSaveListener extends AbstractEventListener
     /**
      * Default constructor.
      */
-    public DelegationSaveListener()
+    public MCPSaveListener()
     {
         super(NAME, List.of(new DocumentCreatingEvent(), new DocumentUpdatingEvent(), new DocumentDeletingEvent()));
     }
@@ -113,27 +121,36 @@ public class DelegationSaveListener extends AbstractEventListener
         // here instead.
         try {
             Optional<DelegationPrincipal> principal = this.context.getPrincipal();
-            if (this.context.isDelegatedRequest() && principal.isPresent()) {
-                if (event instanceof DocumentDeletingEvent) {
+            boolean delegated = this.context.isDelegatedRequest() && principal.isPresent();
+            if (event instanceof DocumentDeletingEvent) {
+                if (delegated) {
                     checkDeletion((XWikiDocument) source, (CancelableEvent) event);
-                } else {
-                    complete((XWikiDocument) source, principal.get(), (CancelableEvent) event);
                 }
+            } else if (delegated || this.callContext.isToolCall()) {
+                check((XWikiDocument) source, delegated ? principal.get() : null, (CancelableEvent) event);
             }
         } catch (RuntimeException e) {
-            this.logger.error("Refused the change of [{}] by a delegated MCP request, as it could not be checked.",
+            this.logger.error("Refused the change of [{}] by an MCP request, as it could not be checked.",
                 ((XWikiDocument) source).getDocumentReference(), e);
             refuse((CancelableEvent) event, "The change could not be checked, so it was refused.");
         }
     }
 
-    private void complete(XWikiDocument document, DelegationPrincipal principal, CancelableEvent event)
+    /**
+     * @param principal the principal of the delegated request, {@code null} without delegation
+     */
+    private void check(XWikiDocument document, DelegationPrincipal principal, CancelableEvent event)
     {
         String refusal = this.writeGuard.get().check(document);
         if (refusal != null) {
             refuse(event, refusal);
-            return;
+        } else if (principal != null) {
+            complete(document, principal);
         }
+    }
+
+    private void complete(XWikiDocument document, DelegationPrincipal principal)
+    {
         String comment = StringUtils.defaultString(document.getComment());
         if (!comment.startsWith(MARKER)) {
             document.setComment(StringUtils.isBlank(comment) ? MARKER : MARKER + ' ' + comment);
@@ -159,7 +176,7 @@ public class DelegationSaveListener extends AbstractEventListener
     private void refuse(CancelableEvent event, String reason)
     {
         event.cancel(reason);
-        this.context.recordSaveRefusal(reason);
+        this.callContext.recordSaveRefusal(reason);
     }
 
     /**
