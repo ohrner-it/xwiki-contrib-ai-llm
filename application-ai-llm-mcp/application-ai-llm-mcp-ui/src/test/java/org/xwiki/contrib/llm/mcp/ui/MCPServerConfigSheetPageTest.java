@@ -36,6 +36,8 @@ import org.xwiki.rendering.internal.macro.message.InfoMessageMacro;
 import org.xwiki.rendering.syntax.Syntax;
 import org.xwiki.rendering.syntax.SyntaxContent;
 import org.xwiki.script.service.ScriptService;
+import org.xwiki.security.SecurityConfiguration;
+import org.xwiki.security.script.SecurityScriptService;
 import org.xwiki.test.annotation.ComponentList;
 import org.xwiki.test.junit5.mockito.MockComponent;
 import org.xwiki.test.page.HTML50ComponentList;
@@ -61,7 +63,7 @@ import static org.mockito.Mockito.when;
 @HTML50ComponentList
 @XWikiSyntax21ComponentList
 @RenderingScriptServiceComponentList
-@ComponentList({ InfoMessageMacro.class, ErrorMessageMacro.class })
+@ComponentList({ InfoMessageMacro.class, ErrorMessageMacro.class, SecurityScriptService.class })
 class MCPServerConfigSheetPageTest extends PageTest
 {
     private static final List<String> CODE_SPACE = List.of("AI", "MCP", "Code");
@@ -82,6 +84,10 @@ class MCPServerConfigSheetPageTest extends PageTest
     // Needed by the rendering script service.
     @MockComponent
     private ExtendedRenderingConfiguration extendedRenderingConfiguration;
+
+    // Backs $services.security; returns 0, i.e. no query items limit.
+    @MockComponent
+    private SecurityConfiguration securityConfiguration;
 
     private MCPFarmScriptService mcpService;
 

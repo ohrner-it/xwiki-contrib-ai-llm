@@ -19,6 +19,7 @@
  */
 package org.xwiki.contrib.llm.mcp.test.ui;
 
+import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
 
@@ -32,11 +33,15 @@ import org.xwiki.rest.model.jaxb.Page;
 import org.xwiki.test.docker.junit5.TestReference;
 import org.xwiki.test.docker.junit5.UITest;
 import org.xwiki.test.ui.TestUtils;
+import org.xwiki.tree.test.po.TreeNodeElement;
 
 import static org.hamcrest.MatcherAssert.assertThat;
 import static org.hamcrest.Matchers.containsString;
+import static org.hamcrest.Matchers.everyItem;
 import static org.hamcrest.Matchers.hasItem;
+import static org.hamcrest.Matchers.hasItems;
 import static org.hamcrest.Matchers.not;
+import static org.hamcrest.Matchers.startsWith;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
@@ -62,6 +67,10 @@ class MCPIT
     private static final String PROJECT_USER = "McpProjectMember";
 
     private static final String TEAM_USER = "McpTeamMember";
+
+    private static final String WIKI_NODE = "wiki:xwiki";
+
+    private static final int PICKER_SPACES = 20;
 
     private static String content(TestUtils setup, DocumentReference reference) throws Exception
     {
@@ -186,5 +195,25 @@ class MCPIT
         MCPClient.Answer edited = client.callTool(USER, PASSWORD, EDIT_TOOL + "_with_script", edit);
         assertFalse(edited.isToolError(), edited.body());
         assertEquals("After.\n\n{{velocity}}1{{/velocity}}", content(setup, scriptPage));
+    }
+
+    @Test
+    @Order(5)
+    void theSpacePickerListsEveryTopLevelSpace(TestUtils setup) throws Exception
+    {
+        setup.loginAsSuperAdmin();
+        List<String> expectedNodes = new ArrayList<>();
+        for (int i = 1; i <= PICKER_SPACES; i++) {
+            String space = String.format("PickerSpace%02d", i);
+            setup.rest().savePage(new DocumentReference("xwiki", space, "WebHome"), space, space);
+            expectedNodes.add("space:xwiki:" + space);
+        }
+
+        // The main wiki reaches across the farm by default, so the picker shows the wiki as the parent of its spaces.
+        List<String> topLevelNodes = MCPAdministrationSectionPage.gotoPage().getSpacePicker().getNode(WIKI_NODE)
+            .open().waitForIt().getChildren().stream().map(TreeNodeElement::getId).toList();
+
+        assertThat(topLevelNodes, hasItems(expectedNodes.toArray(String[]::new)));
+        assertThat(topLevelNodes, everyItem(not(startsWith("pagination:"))));
     }
 }
