@@ -42,8 +42,12 @@ import org.xwiki.security.authorization.Right;
  *       principal must not act with the AI user's rights alone); programming right is refused to every user, and
  *       script right too unless the rendering mode is {@code programming}, or the check is the one of the AI user or
  *       of the principal during a save through a tool with script ({@link MCPCallContext#runAsScriptWrite}); a check
- *       of the AI user's own rights needs the right for the principal as well. Checks for other users, such as the
- *       script right of a page's author, are left to XWiki.</li>
+ *       of the AI user's own rights needs the right for the principal as well. A check of any other user's right,
+ *       such as the view right of a script's author with which it reads another page, needs the right for the AI user
+ *       and for the principal as well, so that a script cannot reach content with its author's rights beyond what
+ *       both may view or change. Left to XWiki are only the rights that are capabilities of an author rather than
+ *       access to content: script right (where not refused) and administration right (e.g. the trust check of the MCP
+ *       configuration's author).</li>
  *   <li>Otherwise, XWiki decides.</li>
  * </ol>
  *
@@ -65,7 +69,10 @@ public class DelegationAccessPolicy
         /** The right is refused. */
         DENY,
 
-        /** The right is granted only if XWiki grants it both to the checked user and to the principal. */
+        /**
+         * The right is granted only if XWiki grants it to the checked user, to the principal, and, when the decision
+         * names it, to the AI user.
+         */
         INTERSECT
     }
 
@@ -74,14 +81,16 @@ public class DelegationAccessPolicy
      *
      * @param verdict how the check is answered
      * @param principal the principal whose right is checked as well, for {@link Verdict#INTERSECT}
+     * @param agentUser the AI user, whose right is checked as well for {@link Verdict#INTERSECT} when the checked user
+     *     is another user; {@code null} otherwise
      */
-    public record Decision(Verdict verdict, DelegationPrincipal principal)
+    public record Decision(Verdict verdict, DelegationPrincipal principal, DocumentReference agentUser)
     {
     }
 
-    private static final Decision PASS = new Decision(Verdict.PASS, null);
+    private static final Decision PASS = new Decision(Verdict.PASS, null, null);
 
-    private static final Decision DENY = new Decision(Verdict.DENY, null);
+    private static final Decision DENY = new Decision(Verdict.DENY, null, null);
 
     @Inject
     private DelegationConfiguration configuration;
@@ -135,7 +144,12 @@ public class DelegationAccessPolicy
         {
             return DENY;
         }
-        return agentChecked ? new Decision(Verdict.INTERSECT, principal.get()) : PASS;
+        if (agentChecked) {
+            return new Decision(Verdict.INTERSECT, principal.get(), null);
+        }
+        // Script right reaches this point only where it is not refused (see above).
+        return right == Right.SCRIPT || right == Right.ADMIN ? PASS
+            : new Decision(Verdict.INTERSECT, principal.get(), agentUser);
     }
 
     /**
