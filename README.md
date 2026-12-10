@@ -18,6 +18,7 @@ yet):
 | [LLMAI-176](https://jira.xwiki.org/browse/LLMAI-176) | Improvement | The indexed text is the rendered page text (simplified Markdown) instead of raw wiki syntax |
 | [LLMAI-179](https://jira.xwiki.org/browse/LLMAI-179) | Improvement | Reasoning effort for reasoning models |
 | [LLMAI-192](https://jira.xwiki.org/browse/LLMAI-192) | Improvement | The MCP tool `query_documents` explains how to recognize weak matches |
+| [LLMAI-207](https://jira.xwiki.org/browse/LLMAI-207) | Bug | The space picker of the MCP configuration lists every space, also at the top level of a wiki with pinned pages |
 | [LLMAI-229](https://jira.xwiki.org/browse/LLMAI-229) | Improvement | Extensions can provide chunking methods for collections |
 | [LLMAI-230](https://jira.xwiki.org/browse/LLMAI-230) | New Feature | Chunking method *Sections*: chunks follow the page structure and start with the page hierarchy and headings |
 | [LLMAI-232](https://jira.xwiki.org/browse/LLMAI-232) | Improvement | Code and configuration objects (skin extensions, UI extensions, ...) are no longer indexed |
