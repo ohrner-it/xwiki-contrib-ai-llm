@@ -27,7 +27,7 @@ import org.xwiki.test.docker.junit5.UITest;
  * {@code xwiki.properties} replaces the MCP endpoint without delegation, which the other tests of this module use.
  * The extension of the authorization manager only takes effect when it is loaded at startup, as after installing it
  * and restarting XWiki, so it is added to {@code WEB-INF/lib} instead of being installed during the test (the other
- * suite of the module adds it as well, as the WAR is built once for the module).
+ * suites of the module add it as well, as the WAR is built once for the module).
  *
  * @version $Id$
  */

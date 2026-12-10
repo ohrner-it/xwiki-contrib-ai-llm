@@ -137,7 +137,7 @@ class DelegationAuthorizationManagerTest
 
     private void decide(Right right, DocumentReference user, Verdict verdict, DelegationPrincipal principal)
     {
-        when(this.policy.decide(right, user)).thenReturn(new Decision(verdict, principal));
+        when(this.policy.decide(right, user)).thenReturn(new Decision(verdict, principal, null));
     }
 
     @Test
@@ -201,6 +201,30 @@ class DelegationAuthorizationManagerTest
 
         assertFalse(this.authorization.hasAccess(Right.ILLEGAL, ALICE, PAGE));
         assertThrows(AccessDeniedException.class, () -> this.authorization.checkAccess(Right.ILLEGAL, ALICE, PAGE));
+        assertEquals("[illegal] access has been denied for user [null] on [null]: no such right",
+            this.logCapture.getMessage(0));
+    }
+
+    @Test
+    void aCheckOfAnotherUserIsGrantedWhenTheUserTheAIUserAndThePrincipalHaveTheRight()
+    {
+        when(this.policy.decide(Right.VIEW, SUPERADMIN))
+            .thenReturn(new Decision(Verdict.INTERSECT, new DelegationPrincipal(SUPERADMIN), SUPERADMIN));
+
+        assertTrue(this.authorization.hasAccess(Right.VIEW, SUPERADMIN, PAGE));
+        assertDoesNotThrow(() -> this.authorization.checkAccess(Right.VIEW, SUPERADMIN, PAGE));
+    }
+
+    @Test
+    void aCheckOfAnotherUserIsRefusedWhenTheAIUserLacksTheRight()
+    {
+        // The checked user and the principal have every right; the AI user has not the illegal right.
+        when(this.policy.decide(Right.ILLEGAL, SUPERADMIN))
+            .thenReturn(new Decision(Verdict.INTERSECT, new DelegationPrincipal(SUPERADMIN), ALICE));
+
+        assertFalse(this.authorization.hasAccess(Right.ILLEGAL, SUPERADMIN, PAGE));
+        assertThrows(AccessDeniedException.class,
+            () -> this.authorization.checkAccess(Right.ILLEGAL, SUPERADMIN, PAGE));
         assertEquals("[illegal] access has been denied for user [null] on [null]: no such right",
             this.logCapture.getMessage(0));
     }

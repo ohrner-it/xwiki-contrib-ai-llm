@@ -62,7 +62,11 @@ public class DelegationConfiguration
         /** No script runs; content is rendered in XWiki's restricted mode. */
         STRICT,
 
-        /** Scripts run with their authors' script right; programming right is refused to everyone. */
+        /**
+         * Scripts run with their authors' script right; what they reach with their authors' rights is limited to what
+         * the AI user and the principal may both reach (see {@link DelegationAccessPolicy}); programming right is
+         * refused to everyone.
+         */
         PROGRAMMING;
 
         private String getValue()

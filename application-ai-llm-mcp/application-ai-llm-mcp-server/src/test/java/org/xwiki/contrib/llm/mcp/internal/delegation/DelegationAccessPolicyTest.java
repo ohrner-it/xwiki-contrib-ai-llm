@@ -55,9 +55,19 @@ class DelegationAccessPolicyTest
 
     private static final DelegationPrincipal ON_BEHALF_OF_ALICE = new DelegationPrincipal(ALICE);
 
-    private static final Decision PASS = new Decision(Verdict.PASS, null);
+    private static final Decision PASS = new Decision(Verdict.PASS, null, null);
 
-    private static final Decision DENY = new Decision(Verdict.DENY, null);
+    private static final Decision DENY = new Decision(Verdict.DENY, null, null);
+
+    /**
+     * The checked user's right is needed by Alice as well.
+     */
+    private static final Decision WITH_ALICE = new Decision(Verdict.INTERSECT, ON_BEHALF_OF_ALICE, null);
+
+    /**
+     * The checked user's right is needed by the AI user and by Alice as well.
+     */
+    private static final Decision WITH_AGENT_AND_ALICE = new Decision(Verdict.INTERSECT, ON_BEHALF_OF_ALICE, AGENT);
 
     @InjectMockComponents
     private DelegationAccessPolicy policy;
@@ -134,8 +144,8 @@ class DelegationAccessPolicyTest
     {
         delegatedRequest(ON_BEHALF_OF_ALICE);
 
-        assertEquals(new Decision(Verdict.INTERSECT, ON_BEHALF_OF_ALICE), this.policy.decide(Right.VIEW, AGENT));
-        assertEquals(new Decision(Verdict.INTERSECT, ON_BEHALF_OF_ALICE), this.policy.decide(Right.EDIT, AGENT));
+        assertEquals(WITH_ALICE, this.policy.decide(Right.VIEW, AGENT));
+        assertEquals(WITH_ALICE, this.policy.decide(Right.EDIT, AGENT));
     }
 
     @Test
@@ -143,16 +153,47 @@ class DelegationAccessPolicyTest
     {
         delegatedRequest(DelegationPrincipal.guest());
 
-        assertEquals(new Decision(Verdict.INTERSECT, DelegationPrincipal.guest()),
+        assertEquals(new Decision(Verdict.INTERSECT, DelegationPrincipal.guest(), null),
             this.policy.decide(Right.VIEW, AGENT));
     }
 
-    @Test
-    void checksForOtherUsersAreLeftToXWikiInADelegatedRequest()
+    static Stream<Right> accessRights()
+    {
+        return Stream.of(Right.VIEW, Right.EDIT, Right.COMMENT, Right.DELETE);
+    }
+
+    @ParameterizedTest
+    @MethodSource("accessRights")
+    void theAccessRightsOfOtherUsersAreCappedByTheAIUserAndThePrincipalInADelegatedRequest(Right right)
     {
         delegatedRequest(ON_BEHALF_OF_ALICE);
 
-        assertEquals(PASS, this.policy.decide(Right.VIEW, AUTHOR));
+        // Such as the view right of a script's author, with which it reads another page.
+        assertEquals(WITH_AGENT_AND_ALICE, this.policy.decide(right, AUTHOR));
+    }
+
+    @Test
+    void theRightsOfThePrincipalAreCappedByTheAIUserInADelegatedRequest()
+    {
+        delegatedRequest(ON_BEHALF_OF_ALICE);
+
+        assertEquals(WITH_AGENT_AND_ALICE, this.policy.decide(Right.VIEW, ALICE));
+    }
+
+    @Test
+    void theRightsOfTheGuestUserAreCappedInADelegatedRequest()
+    {
+        delegatedRequest(ON_BEHALF_OF_ALICE);
+
+        assertEquals(WITH_AGENT_AND_ALICE, this.policy.decide(Right.VIEW, null));
+    }
+
+    @Test
+    void theAdministrationRightOfOtherUsersIsLeftToXWikiInADelegatedRequest()
+    {
+        delegatedRequest(ON_BEHALF_OF_ALICE);
+
+        // Such as the trust check of the MCP configuration's author: a capability, not access to content.
         assertEquals(PASS, this.policy.decide(Right.ADMIN, AUTHOR));
     }
 
@@ -174,7 +215,7 @@ class DelegationAccessPolicyTest
         delegatedRequest(ON_BEHALF_OF_ALICE);
 
         assertEquals(PASS, this.policy.decide(Right.SCRIPT, AUTHOR));
-        assertEquals(new Decision(Verdict.INTERSECT, ON_BEHALF_OF_ALICE), this.policy.decide(Right.SCRIPT, AGENT));
+        assertEquals(WITH_ALICE, this.policy.decide(Right.SCRIPT, AGENT));
         assertEquals(DENY, this.policy.decide(Right.PROGRAM, AUTHOR));
     }
 
@@ -184,7 +225,7 @@ class DelegationAccessPolicyTest
         delegatedRequest(ON_BEHALF_OF_ALICE);
         when(this.callContext.isScriptWrite()).thenReturn(true);
 
-        assertEquals(new Decision(Verdict.INTERSECT, ON_BEHALF_OF_ALICE), this.policy.decide(Right.SCRIPT, AGENT));
+        assertEquals(WITH_ALICE, this.policy.decide(Right.SCRIPT, AGENT));
         // XWiki checks the principal's script right itself for a page that enforces required rights.
         assertEquals(PASS, this.policy.decide(Right.SCRIPT, ALICE));
         // The authors of other pages stay refused theirs.

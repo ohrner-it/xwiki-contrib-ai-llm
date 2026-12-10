@@ -116,6 +116,9 @@ public class DelegationAuthorizationManager extends DefaultAuthorizationManager
                 case INTERSECT -> {
                     super.checkAccess(right, userReference, entityReference);
                     super.checkAccess(right, decision.principal().user(), entityReference);
+                    if (decision.agentUser() != null) {
+                        super.checkAccess(right, decision.agentUser(), entityReference);
+                    }
                 }
                 default -> throw new AccessDeniedException(right, userReference, entityReference);
             }
@@ -134,7 +137,8 @@ public class DelegationAuthorizationManager extends DefaultAuthorizationManager
             allowed = switch (decision.verdict()) {
                 case PASS -> super.hasAccess(right, userReference, entityReference);
                 case INTERSECT -> super.hasAccess(right, userReference, entityReference)
-                    && super.hasAccess(right, decision.principal().user(), entityReference);
+                    && super.hasAccess(right, decision.principal().user(), entityReference)
+                    && (decision.agentUser() == null || super.hasAccess(right, decision.agentUser(), entityReference));
                 default -> false;
             };
             return allowed;
