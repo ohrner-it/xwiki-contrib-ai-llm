@@ -265,7 +265,15 @@ $services.localization.render('AI.MCP.Code.security.notice.filters')
         &lt;/div&gt;
         &lt;div class="mcp-picker-tree"&gt;{{/html}}
 
-{{documentTree id="mcp-space-picker-tree" links="false" checkboxes="true" finder="true" showRoot="false" showWikis="$mcpReachOn" showSpaces="true" showAttachments="false" showTranslations="false" /}}
+## Lists up to 500 children per node instead of 15, so that no space hides behind a "more" node: at the top level
+## of a wiki with pinned pages, XWiki can leave that node out (XWIKI-26336), and the remaining spaces are not shown at
+## all. The tree refuses a limit above security.queryItemsLimit of xwiki.properties.
+#set ($pickerLimit = 500)
+#set ($queryItemsLimit = $services.security.getQueryItemsLimit())
+#if ($queryItemsLimit &gt; 0 &amp;&amp; $queryItemsLimit &lt; $pickerLimit)
+  #set ($pickerLimit = $queryItemsLimit)
+#end
+{{documentTree id="mcp-space-picker-tree" links="false" checkboxes="true" finder="true" showRoot="false" showWikis="$mcpReachOn" showSpaces="true" showAttachments="false" showTranslations="false" limit="$pickerLimit" /}}
 
 {{html clean="false"}}        &lt;/div&gt;
       &lt;/div&gt;

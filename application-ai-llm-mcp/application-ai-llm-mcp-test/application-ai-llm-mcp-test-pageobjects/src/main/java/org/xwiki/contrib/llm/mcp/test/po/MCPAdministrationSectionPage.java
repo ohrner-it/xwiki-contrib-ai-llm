@@ -22,6 +22,7 @@ package org.xwiki.contrib.llm.mcp.test.po;
 import org.openqa.selenium.By;
 import org.openqa.selenium.WebElement;
 import org.xwiki.administration.test.po.AdministrationSectionPage;
+import org.xwiki.tree.test.po.TreeElement;
 
 /**
  * The "MCP Server" section of the wiki administration, where the MCP endpoint of the wiki is configured.
@@ -75,6 +76,21 @@ public class MCPAdministrationSectionPage extends AdministrationSectionPage
             checkbox.click();
         }
         return this;
+    }
+
+    /**
+     * Opens the additional filters and returns the tree in which spaces and documents are chosen for the space
+     * filter.
+     *
+     * @return the tree of the space and document picker, once it is loaded
+     */
+    public TreeElement getSpacePicker()
+    {
+        WebElement filters = getDriver().findElement(By.className("mcp-additional-filters"));
+        if (filters.getDomAttribute("open") == null) {
+            filters.findElement(By.tagName("summary")).click();
+        }
+        return new TreeElement(getDriver().findElement(By.id("mcp-space-picker-tree"))).waitForIt();
     }
 
     private WebElement getToolCheckbox(String toolId)
