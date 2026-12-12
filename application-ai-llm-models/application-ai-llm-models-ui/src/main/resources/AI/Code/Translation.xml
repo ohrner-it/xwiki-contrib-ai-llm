@@ -77,6 +77,9 @@ llm.chat.client.config.name=Chat client name
 llm.chat.client.config.URL=Chat client origin URL
 llm.chat.client.config.label=Chat client origin configuration
 llm.chat.client.config.label.hint=Origin of the embedded chat client ex: http://localhost:3000
+# {0} is the number of messages left out.
+llm.chatWidget.earlierMessagesLeftOut=This conversation has become too long for the model, which no longer receives \
+    its earliest messages ({0} in total). Start a new conversation if the model needs them.
 
 # Class fields
 AI.Code.ChatWidgetConfigClass_isEnabled=Enable chat widget

@@ -48,6 +48,13 @@ public class ChatWidgetElement extends BaseElement
 
     private static final By ERROR = By.cssSelector("#chat-history .error-message");
 
+    private static final By QUESTION = By.cssSelector("#chat-history .user-message .message-content");
+
+    private static final By NOTICE = By.cssSelector("#chat-history .notice-message");
+
+    // The live region announcing the notices to assistive technologies, which is not visible.
+    private static final By STATUS_MESSAGE = By.cssSelector("div#chat-widget [role='status']");
+
     /**
      * Opens the chat panel, once the widget has loaded the models the current user may chat with: it requests them
      * when the page loads, and the page is ready once no request is pending.
@@ -59,6 +66,19 @@ public class ChatWidgetElement extends BaseElement
         waitUntilPageIsReady();
         getDriver().findElement(TOGGLE_BUTTON).click();
         getDriver().waitUntilElementIsVisible(WIDGET);
+        return this;
+    }
+
+    /**
+     * Starts a new conversation: the widget forgets the messages of the current one, also those it keeps from earlier
+     * visits.
+     *
+     * @return this widget
+     */
+    public ChatWidgetElement startNewConversation()
+    {
+        getDriver().findElement(By.id("new-conv")).click();
+        getDriver().waitUntilCondition(driver -> getQuestions().isEmpty());
         return this;
     }
 
@@ -138,6 +158,33 @@ public class ChatWidgetElement extends BaseElement
         }
         return getDriver().findElementsWithoutWaiting(content, By.tagName("a")).stream().map(WebElement::getText)
             .toList();
+    }
+
+    /**
+     * @return the messages the user sent, as shown in the conversation
+     */
+    public List<String> getQuestions()
+    {
+        return getDriver().findElementsWithoutWaiting(QUESTION).stream().map(WebElement::getText).toList();
+    }
+
+    /**
+     * @return the notices about the conversation shown in it, such as the one saying that earlier messages are no
+     *     longer sent to the model
+     */
+    public List<String> getNotices()
+    {
+        return getDriver().findElementsWithoutWaiting(NOTICE).stream().map(WebElement::getText).toList();
+    }
+
+    /**
+     * @return the status message of the widget, which assistive technologies announce when it changes: the last
+     *     notice about the conversation, or an empty string
+     */
+    public String getStatusMessage()
+    {
+        // The status message is not visible, so its text is not available as visible text.
+        return getDriver().findElementWithoutWaiting(STATUS_MESSAGE).getDomProperty("textContent");
     }
 
     /**

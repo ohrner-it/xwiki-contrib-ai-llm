@@ -267,6 +267,28 @@ button#new-conv {
     margin-bottom: 10px;
 }
 
+/* The widget has a fixed palette of its own, also outside XWiki, with a fixed white background of the conversation:
+   7:1 on it. */
+#chat-history .notice-message {
+    color: #595959;
+    font-style: italic;
+    margin-bottom: 10px;
+}
+
+/* The status message only announces the notices shown in the conversation to assistive technologies: hidden from
+   view, but not from them. The widget also runs outside XWiki, without its sr-only class. */
+#chat-status {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    margin: -1px;
+    padding: 0;
+    overflow: hidden;
+    clip: rect(0, 0, 0, 0);
+    white-space: nowrap;
+    border: 0;
+}
+
 
 /* Waiting Animation */
 #chat-history .waiting-line {
