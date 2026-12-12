@@ -25,6 +25,7 @@ import java.util.Map;
 import org.xwiki.stability.Unstable;
 
 import com.fasterxml.jackson.annotation.JsonAutoDetect;
+import com.fasterxml.jackson.annotation.JsonIgnoreProperties;
 import com.fasterxml.jackson.databind.PropertyNamingStrategies;
 import com.fasterxml.jackson.databind.annotation.JsonNaming;
 
@@ -53,6 +54,10 @@ import com.fasterxml.jackson.databind.annotation.JsonNaming;
  * {@code minimal}, {@code low}, {@code medium} or {@code high} for OpenAI (since 1.0.2)
  * @param responseFormat the format the answer must have, sent as {@code response_format}, e.g. a JSON schema, or
  * {@code null} for none (since 1.0.2)
+ * @param fixedReasoningEffort whether the reasoning effort of the request, when it has one, replaces the one configured
+ * for the model, which otherwise replaces it: for a request of a filter whose own configuration sets the effort. It is
+ * internal, not part of the OpenAI API: it is neither read from nor written to JSON, so that a client cannot override
+ * the configuration of the model (since 1.0.2)
  *
  * @version $Id$
  * @since 0.3
@@ -60,6 +65,8 @@ import com.fasterxml.jackson.databind.annotation.JsonNaming;
 @Unstable
 @JsonNaming(PropertyNamingStrategies.SnakeCaseStrategy.class)
 @JsonAutoDetect(creatorVisibility = JsonAutoDetect.Visibility.ANY)
+// A client cannot fix the reasoning effort, see fixedReasoningEffort.
+@JsonIgnoreProperties("fixed_reasoning_effort")
 public record ChatCompletionRequest(
     String model,
     List<ChatMessage> messages,
@@ -74,7 +81,8 @@ public record ChatCompletionRequest(
     Map<String, Integer> logitBias,
     StreamOptions streamOptions,
     String reasoningEffort,
-    ResponseFormat responseFormat
+    ResponseFormat responseFormat,
+    boolean fixedReasoningEffort
     // Tools are currently missing
 ) {
     /**
@@ -96,7 +104,8 @@ public record ChatCompletionRequest(
             .logitBias(this.logitBias())
             .streamOptions(this.streamOptions)
             .reasoningEffort(this.reasoningEffort)
-            .responseFormat(this.responseFormat);
+            .responseFormat(this.responseFormat)
+            .fixedReasoningEffort(this.fixedReasoningEffort);
 
     }
 
@@ -128,6 +137,8 @@ public record ChatCompletionRequest(
         private String reasoningEffort;
 
         private ResponseFormat responseFormat;
+
+        private boolean fixedReasoningEffort;
 
         /**
          * @param model the model to use for completion
@@ -278,6 +289,18 @@ public record ChatCompletionRequest(
         }
 
         /**
+         * @param fixedReasoningEffort whether the reasoning effort of the request replaces the one configured for the
+         *     model; meant for requests a filter makes, never read from a client
+         * @return the builder with the updated setting
+         * @since 1.0.2
+         */
+        public Builder fixedReasoningEffort(boolean fixedReasoningEffort)
+        {
+            this.fixedReasoningEffort = fixedReasoningEffort;
+            return this;
+        }
+
+        /**
          * Builds an instance of ChatCompletionRequest with the current settings.
          *
          * @return a new ChatCompletionRequest with the specified settings
@@ -298,7 +321,8 @@ public record ChatCompletionRequest(
                 this.logitBias,
                 this.streamOptions,
                 this.reasoningEffort,
-                this.responseFormat
+                this.responseFormat,
+                this.fixedReasoningEffort
             );
         }
     }

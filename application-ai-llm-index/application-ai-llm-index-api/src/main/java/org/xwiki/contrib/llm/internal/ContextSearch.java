@@ -22,7 +22,11 @@ package org.xwiki.contrib.llm.internal;
 import java.io.IOException;
 import java.util.List;
 
+import org.apache.commons.lang3.exception.ExceptionUtils;
 import org.apache.commons.lang3.function.FailableFunction;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
+import org.xwiki.contrib.llm.IndexException;
 import org.xwiki.contrib.llm.QuestionsSearchTrace;
 import org.xwiki.contrib.llm.SearchQuestion;
 import org.xwiki.contrib.llm.internal.SearchResultsRenderer.Rendering;
@@ -43,6 +47,8 @@ import org.xwiki.contrib.llm.rest.RAGTrace.Rewriting;
 final class ContextSearch
 {
     private static final String NO_MODEL = "No model follows the filter.";
+
+    private static final Logger LOGGER = LoggerFactory.getLogger(ContextSearch.class);
 
     private final RAGPromptMessages promptMessages;
 
@@ -74,6 +80,17 @@ final class ContextSearch
         {
             return this.rendering == null ? List.of() : this.rendering.searchResults().sent();
         }
+
+        /**
+         * @return the URLs of the search results sent to the model, each once, in their order, each followed by a
+         *     space and a line break
+         */
+        String sources()
+        {
+            StringBuilder sources = new StringBuilder();
+            sent().stream().map(Context::url).distinct().forEach(url -> sources.append(String.format("%s %n", url)));
+            return sources.toString();
+        }
     }
 
     /**
@@ -81,15 +98,13 @@ final class ContextSearch
      *
      * @param contextPrompt the context prompt, see {@link RAGPromptMessages#RAGPromptMessages(String)}
      * @param chunkTemplate the template of a search result; blank for the default template
+     * @param rewritingReasoningEffort the reasoning effort of the rewriting of questions, or {@code null} for the one
+     *     of the model
      */
-    ContextSearch(String contextPrompt, String chunkTemplate)
+    ContextSearch(String contextPrompt, String chunkTemplate, String rewritingReasoningEffort)
     {
-        this(new RAGPromptMessages(contextPrompt), chunkTemplate);
-    }
-
-    private ContextSearch(RAGPromptMessages promptMessages, String chunkTemplate)
-    {
-        this(promptMessages, chunkTemplate, null, new QuestionRewriter(promptMessages), false, null);
+        this(new RAGPromptMessages(contextPrompt), chunkTemplate, null, new QuestionRewriter(rewritingReasoningEffort),
+            false, null);
     }
 
     private ContextSearch(RAGPromptMessages promptMessages, String chunkTemplate, Integer maxSearchResultsLength,
@@ -119,8 +134,9 @@ final class ContextSearch
     /**
      * @param request the request of the client, which is not modified
      * @param model the model that rewrites the question into search questions, without streaming, or {@code null}
-     *     when there is none; when the rewriting fails, the question is searched as it is. When there is a reason
-     *     why there is no model (see {@link #with(Integer, boolean, String)}), the model is not used.
+     *     when there is none; when the rewriting fails or the model decides to search without giving a question, the
+     *     question is searched as it is. When there is a reason why there is no model (see
+     *     {@link #with(Integer, boolean, String)}), the model is not used.
      * @param search searches for questions; {@code null} when the search failed and the failure was handled: the
      *     model is then told that nothing was found
      * @param <E> the exception of a failed search
@@ -149,6 +165,30 @@ final class ContextSearch
             .renderChunks(found == null ? List.of() : found.results());
         return new Preparation(rewriting, found, rendering,
             RAGPromptMessages.withSearchResults(messages, rendering.text()));
+    }
+
+    /**
+     * Prepares a request as {@link #prepare(ChatCompletionRequest, FailableFunction, FailableFunction)} does, telling
+     * the model that nothing was found when the search fails, and logging the failure.
+     *
+     * @param request the request of the client, which is not modified
+     * @param model the model that rewrites the question, see
+     *     {@link #prepare(ChatCompletionRequest, FailableFunction, FailableFunction)}
+     * @param search searches for questions
+     * @return the request prepared
+     */
+    Preparation prepareLoggingFailedSearch(ChatCompletionRequest request,
+        FailableFunction<ChatCompletionRequest, ChatCompletionResult, IOException> model,
+        FailableFunction<List<SearchQuestion>, QuestionsSearchTrace, IndexException> search)
+    {
+        return prepare(request, model, questions -> {
+            try {
+                return search.apply(questions);
+            } catch (Exception e) {
+                LOGGER.error("There was an error during similarity search: {}", ExceptionUtils.getRootCauseMessage(e));
+                return null;
+            }
+        });
     }
 
     /**

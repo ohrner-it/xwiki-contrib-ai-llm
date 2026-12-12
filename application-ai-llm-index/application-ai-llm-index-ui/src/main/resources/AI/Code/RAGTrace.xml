@@ -205,6 +205,14 @@
     'ui.rewriting.alternatives',
     'ui.rewriting.dropped',
     'ui.rewriting.answer',
+    'ui.rewriting.decision.search',
+    'ui.rewriting.decision.noSearch',
+    'ui.rewriting.decision.searchWithoutQuestion',
+    'ui.summary.rewritingNoSearch',
+    'ui.summary.rewritingLastMessage',
+    'ui.rewriting.messages',
+    'ui.rewriting.reasoningEffort',
+    'ui.rewriting.modelReasoningEffort',
     'ui.rewriting.fallback',
     'ui.rewriting.failure.MODEL_UNAVAILABLE',
     'ui.rewriting.failure.MODEL_ERROR',
@@ -396,8 +404,15 @@ define('xwiki-llm-rag-trace', ['xwiki-l10n!xwiki-llm-rag-trace-messages'], funct
         'box warningmessage'));
       children.push(paragraph(l10n.get('ui.rewriting.fallback')));
       summary = l10n.get('ui.summary.rewritingFailed', rewriting.duration_millis);
+    } else if (rewriting.search === false) {
+      // The overview says that nothing is searched.
+      children.push(paragraph(l10n.get('ui.rewriting.decision.noSearch')));
+      summary = l10n.get('ui.summary.rewritingNoSearch', rewriting.duration_millis);
+    } else if (!rewriting.questions) {
+      children.push(paragraph(l10n.get('ui.rewriting.decision.searchWithoutQuestion')));
+      summary = l10n.get('ui.summary.rewritingLastMessage', rewriting.duration_millis);
     } else {
-      // Without questions, the overview says that nothing is searched.
+      children.push(paragraph(l10n.get('ui.rewriting.decision.search')));
       if (rewriting.questions.length &gt; 0) {
         const list = element('ol', 'llm-rag-trace-questions');
         rewriting.questions.forEach(question =&gt; {
@@ -417,6 +432,16 @@ define('xwiki-llm-rag-trace', ['xwiki-l10n!xwiki-llm-rag-trace-messages'], funct
         children.push(paragraph(l10n.get('ui.rewriting.dropped', rewriting.dropped_questions)));
       }
       summary = l10n.get('ui.summary.rewriting', rewriting.questions.length, rewriting.duration_millis);
+    }
+    if (rewriting.messages) {
+      children.push(element('div', 'llm-rag-trace-label', l10n.get('ui.rewriting.messages')));
+      children.push(paragraph(rewriting.reasoning_effort === null
+        ? l10n.get('ui.rewriting.modelReasoningEffort')
+        : l10n.get('ui.rewriting.reasoningEffort', rewriting.reasoning_effort), 'xHint'));
+      rewriting.messages.forEach(message =&gt; {
+        children.push(element('div', 'llm-rag-trace-role', message.role));
+        children.push(chunkBlock(message.content));
+      });
     }
     if (rewriting.answer !== null &amp;&amp; rewriting.answer !== undefined) {
       children.push(element('div', 'llm-rag-trace-label', l10n.get('ui.rewriting.answer')));

@@ -159,6 +159,19 @@ $escapetool.xml($macro.value)&lt;/textarea&gt;
     &lt;dd&gt;$doc.display('rewriteQuestions')&lt;/dd&gt;
     &lt;dt #if (!$editing &amp;&amp; $hasEdit)
         class="editableProperty"
+        data-property="$escapetool.xml($services.model.serialize($object.getPropertyReference('rewriteReasoningEffort')))"
+        data-object-policy="updateOrCreate"
+        data-property-type="object"#end&gt;
+      &lt;label#if ($editing) for="${fieldPrefix}rewriteReasoningEffort"#end&gt;
+        $escapetool.xml($doc.displayPrettyName('rewriteReasoningEffort', false, false))
+      &lt;/label&gt;
+      &lt;span class="xHint"&gt;
+        $escapetool.xml($services.localization.render('AI.Code.RAGChatRequestFilterClass_rewriteReasoningEffort_hint'))
+      &lt;/span&gt;
+    &lt;/dt&gt;
+    &lt;dd&gt;$doc.display('rewriteReasoningEffort')&lt;/dd&gt;
+    &lt;dt #if (!$editing &amp;&amp; $hasEdit)
+        class="editableProperty"
         data-property="$escapetool.xml($services.model.serialize($object.getPropertyReference('contextPrompt')))"
         data-object-policy="updateOrCreate"
         data-property-type="object"#end&gt;
