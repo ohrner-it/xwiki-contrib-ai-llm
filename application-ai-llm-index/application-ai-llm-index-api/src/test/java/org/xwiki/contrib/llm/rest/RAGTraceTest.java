@@ -77,9 +77,12 @@ class RAGTraceTest
         QuestionsSearchTrace questions = new QuestionsSearchTrace(List.of(search),
             List.of(new MergedPage("handbook", "doc", "https://wiki/page", 0.5, Arrays.asList(0.5, null), null)),
             List.of(chunk));
+        List<ChatMessage> rewritingMessages = List.of(new ChatMessage("user", "question"));
+        Rewriting firstLook =
+            new Rewriting(false, List.of(), 0, null, null, "no search", 9, rewritingMessages, "none", null);
         Rewriting rewriting = new Rewriting(true,
             List.of(new SearchQuestion("question", List.of("term"), List.of("other"))),
-            1, null, null, "answer", 12, List.of(new ChatMessage("user", "question")), "none");
+            1, null, null, "answer", 12, rewritingMessages, "none", firstLook);
 
         JsonNode json = this.objectMapper.readTree(this.objectMapper.writeValueAsString(
             new RAGTrace(rewriting, questions, searchResults, List.of(new ChatMessage("system", "prompt")))));
@@ -88,7 +91,11 @@ class RAGTraceTest
             {"search":true,"questions":[{"text":"question","terms":["term"],"alternatives":["other"]}],\
             "dropped_questions":1,\
             "failure":null,"failure_detail":null,"answer":"answer","duration_millis":12,\
-            "messages":[{"role":"user","content":"question","context":null,"memory":null}],"reasoning_effort":"none"}""",
+            "messages":[{"role":"user","content":"question","context":null,"memory":null}],"reasoning_effort":"none",\
+            "first_look":{"search":false,"questions":[],"dropped_questions":0,"failure":null,"failure_detail":null,\
+            "answer":"no search","duration_millis":9,\
+            "messages":[{"role":"user","content":"question","context":null,"memory":null}],"reasoning_effort":"none",\
+            "first_look":null}}""",
             json.get("rewriting").toString());
         assertEquals("""
             [{"collection_id":"handbook","document_id":"doc","url":"https://wiki/page","score":0.5,\

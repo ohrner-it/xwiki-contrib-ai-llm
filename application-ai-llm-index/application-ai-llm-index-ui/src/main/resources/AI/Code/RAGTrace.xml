@@ -205,6 +205,10 @@
     'ui.rewriting.alternatives',
     'ui.rewriting.dropped',
     'ui.rewriting.answer',
+    'ui.rewriting.secondLook',
+    'ui.rewriting.firstAnswer',
+    'ui.rewriting.secondAnswer',
+    'ui.summary.secondLook',
     'ui.rewriting.decision.search',
     'ui.rewriting.decision.noSearch',
     'ui.rewriting.decision.searchWithoutQuestion',
@@ -398,6 +402,10 @@ define('xwiki-llm-rag-trace', ['xwiki-l10n!xwiki-llm-rag-trace-messages'], funct
    */
   function renderRewriting(number, rewriting) {
     const children = [paragraph(l10n.get('ui.rewriting.note'), 'xHint')];
+    const firstLook = rewriting.first_look;
+    if (firstLook) {
+      children.push(paragraph(l10n.get('ui.rewriting.secondLook', firstLook.duration_millis)));
+    }
     let summary;
     if (rewriting.failure) {
       children.push(paragraph(l10n.get('ui.rewriting.failure.' + rewriting.failure, rewriting.failure_detail),
@@ -443,8 +451,14 @@ define('xwiki-llm-rag-trace', ['xwiki-l10n!xwiki-llm-rag-trace-messages'], funct
         children.push(chunkBlock(message.content));
       });
     }
+    if (firstLook) {
+      children.push(element('div', 'llm-rag-trace-label', l10n.get('ui.rewriting.firstAnswer')));
+      children.push(chunkBlock(firstLook.answer));
+      summary = l10n.get('ui.summary.secondLook', summary);
+    }
     if (rewriting.answer !== null &amp;&amp; rewriting.answer !== undefined) {
-      children.push(element('div', 'llm-rag-trace-label', l10n.get('ui.rewriting.answer')));
+      children.push(element('div', 'llm-rag-trace-label',
+        l10n.get(firstLook ? 'ui.rewriting.secondAnswer' : 'ui.rewriting.answer')));
       children.push(chunkBlock(rewriting.answer));
     }
     return step(number, l10n.get('ui.step.rewriting'), summary, Boolean(rewriting.failure), ...children);
