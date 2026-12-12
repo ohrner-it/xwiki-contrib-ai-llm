@@ -43,6 +43,8 @@ import com.fasterxml.jackson.databind.annotation.JsonNaming;
  *     {@code null} for the one of the filter
  * @param maxSearchResultsLength the maximum length of the search results in characters, 0 for no maximum, or
  *     {@code null} for the one of the filter
+ * @param rewriteQuestions whether the model rewrites the last message into search questions before the search, or
+ *     {@code null} for the setting of the filter
  * @version $Id$
  * @since 1.0.2
  */
@@ -50,7 +52,7 @@ import com.fasterxml.jackson.databind.annotation.JsonNaming;
 @JsonNaming(PropertyNamingStrategies.SnakeCaseStrategy.class)
 @JsonAutoDetect(creatorVisibility = JsonAutoDetect.Visibility.ANY)
 public record RAGTraceRequest(String model, List<ChatMessage> messages, Integer limitSemanticResults,
-    Integer limitKeywordResults, Double minSemanticScore, Integer maxSearchResultsLength)
+    Integer limitKeywordResults, Double minSemanticScore, Integer maxSearchResultsLength, Boolean rewriteQuestions)
 {
     /**
      * @return the chat request to trace

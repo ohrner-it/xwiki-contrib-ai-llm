@@ -55,6 +55,35 @@ public class RAGTraceFormElement extends BaseElement
     }
 
     /**
+     * Switches the rewriting of the question for the next search on or off.
+     *
+     * @param rewrite whether the model rewrites the question for the search
+     * @return this form
+     */
+    public RAGTraceFormElement setRewriteQuestions(boolean rewrite)
+    {
+        waitUntilPageIsReady();
+        WebElement checkbox = getDriver().findElement(FORM).findElement(By.name("rewriteQuestions"));
+        if (checkbox.isSelected() != rewrite) {
+            checkbox.click();
+        }
+        return this;
+    }
+
+    /**
+     * @return the questions the model wrote for the search, as the trace lists them in its step of the rewriting,
+     *     which is closed; none without rewriting
+     */
+    public List<String> getRewrittenQuestions()
+    {
+        // The text content, as the text of an element in a closed step is not displayed.
+        return getDriver()
+            .findElementsWithoutWaiting(By.cssSelector(".llm-rag-trace-output .llm-rag-trace-questions > li > div"))
+            .stream().filter(text -> !text.getAttribute("class").contains("xHint"))
+            .map(text -> text.getAttribute("textContent")).toList();
+    }
+
+    /**
      * @return what became of each passage of the search results, in the order shown: used, cut or left out, as the
      *     trace words it
      */

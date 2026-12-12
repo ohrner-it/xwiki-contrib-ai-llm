@@ -49,6 +49,7 @@ import org.xwiki.security.authorization.Right;
 
 import com.xpn.xwiki.XWikiContext;
 import com.xpn.xwiki.XWikiException;
+import com.xpn.xwiki.doc.XWikiDocument;
 
 /**
  * Default implementation of {@link RAGTraceResource}.
@@ -104,6 +105,9 @@ public class DefaultRAGTraceResource extends XWikiResource implements RAGTraceRe
             HybridSearchParameters parameters = getSearchParameters(filter.getSearchParameters(), request);
             RAGChatRequestFilter traced = filter.withSearchParameters(parameters)
                 .withMaxSearchResultsLength(getMaxSearchResultsLength(filter, request));
+            if (request.rewriteQuestions() != null) {
+                traced = traced.withQuestionRewriting(request.rewriteQuestions());
+            }
             return Response.ok(trace(traced, request, modelReference), MediaType.APPLICATION_JSON).build();
         } catch (TraceError error) {
             String message =
@@ -146,7 +150,7 @@ public class DefaultRAGTraceResource extends XWikiResource implements RAGTraceRe
         if (!this.authorization.hasAccess(Right.EDIT, modelReference)) {
             throw new TraceError(Response.Status.FORBIDDEN, "FORBIDDEN_MODEL", request.model());
         }
-        RAGChatRequestFilter filter = getFilter(modelReference);
+        RAGChatRequestFilter filter = getFilter(request.model(), modelReference);
         if (filter == null) {
             throw new TraceError(Response.Status.NOT_FOUND, "NO_FILTER", request.model());
         }
@@ -199,13 +203,13 @@ public class DefaultRAGTraceResource extends XWikiResource implements RAGTraceRe
     }
 
     /**
-     * @return the RAG filter of the model, or {@code null} when the model has none, or an inactive one
+     * @return the RAG filter of the model, see {@link RAGChatRequestFilterBuilder#getModelFilter(String, XWikiDocument)}
      */
-    private RAGChatRequestFilter getFilter(DocumentReference modelReference) throws XWikiRestException
+    private RAGChatRequestFilter getFilter(String model, DocumentReference modelReference) throws XWikiRestException
     {
         XWikiContext context = getXWikiContext();
         try {
-            return this.filterBuilder.buildFilter(context.getWiki().getDocument(modelReference, context));
+            return this.filterBuilder.getModelFilter(model, context.getWiki().getDocument(modelReference, context));
         } catch (XWikiException e) {
             throw new XWikiRestException(String.format("Failed to load the model page [%s].", modelReference), e);
         }

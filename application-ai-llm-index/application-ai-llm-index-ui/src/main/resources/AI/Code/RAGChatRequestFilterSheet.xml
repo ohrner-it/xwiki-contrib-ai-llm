@@ -146,6 +146,19 @@ $escapetool.xml($macro.value)&lt;/textarea&gt;
     &lt;dd&gt;$doc.display('maxSearchResultsLength')&lt;/dd&gt;
     &lt;dt #if (!$editing &amp;&amp; $hasEdit)
         class="editableProperty"
+        data-property="$escapetool.xml($services.model.serialize($object.getPropertyReference('rewriteQuestions')))"
+        data-object-policy="updateOrCreate"
+        data-property-type="object"#end&gt;
+      &lt;label#if ($editing) for="${fieldPrefix}rewriteQuestions"#end&gt;
+        $escapetool.xml($doc.displayPrettyName('rewriteQuestions', false, false))
+      &lt;/label&gt;
+      &lt;span class="xHint"&gt;
+        $escapetool.xml($services.localization.render('AI.Code.RAGChatRequestFilterClass_rewriteQuestions_hint'))
+      &lt;/span&gt;
+    &lt;/dt&gt;
+    &lt;dd&gt;$doc.display('rewriteQuestions')&lt;/dd&gt;
+    &lt;dt #if (!$editing &amp;&amp; $hasEdit)
+        class="editableProperty"
         data-property="$escapetool.xml($services.model.serialize($object.getPropertyReference('contextPrompt')))"
         data-object-policy="updateOrCreate"
         data-property-type="object"#end&gt;
@@ -193,6 +206,14 @@ $escapetool.xml($macro.value)&lt;/textarea&gt;
           $escapetool.xml($services.localization.render('llm.rag.trace.form.question'))
         &lt;/label&gt;
         &lt;textarea id="llm-rag-trace-question" class="form-control" name="question" rows="2"&gt;&lt;/textarea&gt;
+        ## The switch starts as the setting, so that a search without change searches as the chat does.
+        #set ($rewriteQuestions = "$!object.getValue('rewriteQuestions')" == '1')
+        &lt;div class="checkbox"&gt;
+          &lt;label&gt;
+            &lt;input type="checkbox" name="rewriteQuestions"#if ($rewriteQuestions) checked#{end}/&gt;
+            $escapetool.xml($services.localization.render('llm.rag.trace.form.rewriteQuestions'))
+          &lt;/label&gt;
+        &lt;/div&gt;
         &lt;div class="llm-rag-trace-parameters"&gt;
           &lt;fieldset class="llm-rag-trace-parameter-row llm-rag-trace-semantic"&gt;
             &lt;legend class="llm-rag-trace-parameter-search"&gt;
@@ -371,7 +392,8 @@ require(['xwiki-llm-rag-trace', 'xwiki-l10n!xwiki-llm-rag-trace-form-messages'],
       limit_semantic_results: optionalNumber(form, 'limitSemanticResults'),
       limit_keyword_results: optionalNumber(form, 'limitKeywordResults'),
       min_semantic_score: optionalNumber(form, 'minSemanticScore'),
-      max_search_results_length: optionalNumber(form, 'maxSearchResultsLength')
+      max_search_results_length: optionalNumber(form, 'maxSearchResultsLength'),
+      rewrite_questions: form.elements.rewriteQuestions.checked
     }).then(() =&gt; {
       status.textContent = l10n.get('done');
     }, () =&gt; {

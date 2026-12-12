@@ -20,6 +20,10 @@
 package org.xwiki.contrib.llm.internal;
 
 import java.util.ArrayList;
+import java.util.Arrays;
+import java.util.Collections;
+import java.util.Comparator;
+import java.util.HashMap;
 import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.List;
@@ -28,7 +32,12 @@ import java.util.Set;
 import java.util.function.BiConsumer;
 import java.util.function.Function;
 
+import org.xwiki.contrib.llm.HybridSearchParameters;
+import org.xwiki.contrib.llm.HybridSearchTrace;
+import org.xwiki.contrib.llm.HybridSearchTrace.LeftOut;
 import org.xwiki.contrib.llm.HybridSearchTrace.PageResult;
+import org.xwiki.contrib.llm.QuestionsSearchTrace;
+import org.xwiki.contrib.llm.QuestionsSearchTrace.MergedPage;
 import org.xwiki.contrib.llm.HybridSearchTrace.Result;
 import org.xwiki.contrib.llm.openai.Context;
 
@@ -41,7 +50,8 @@ import org.xwiki.contrib.llm.openai.Context;
  * merge ignores them and only uses the position of each result in its own list: a result gets
  * {@code 1 / (K + rank)} from each list it appears in, the rank of the first result of a list being 1, and the
  * results are ordered by the sum of what they got. A result found by both searches therefore ranks before a result
- * found at the same position by only one of them.
+ * found at the same position by only one of them. The searches of several questions are merged in the same way, see
+ * {@link #mergeQuestions(List, HybridSearchParameters)}.
  *
  * @version $Id$
  * @since 1.0.1
@@ -137,6 +147,107 @@ public final class ReciprocalRankFusion
     {
         return rank(semanticResults, keywordResults, PageLimit::getPage).stream().map(RankedResult::toPageResult)
             .toList();
+    }
+
+    /**
+     * Merges the hybrid searches of several questions. A page gets the sum of its scores in the searches of the
+     * questions: as each of them sums the contributions of its ranks in the semantic and the keyword search of a
+     * question, this is the fusion of its ranks in the searches of all questions. A chunk gets the sum of its scores
+     * in the same way.
+     *
+     * @param searches the hybrid searches of the questions, in the order of the questions
+     * @param parameters the parameters of the searches: when the limits count pages, only the best pages are kept, as
+     *     many as both limits together
+     * @return the merged searches: when the limits count pages, the pages ranked by their summed score, with the
+     *     pages beyond the limit left out, and the chunks of the pages kept, ordered by page and then by their summed
+     *     score; otherwise no pages and the chunks ordered by their summed score
+     * @since 1.0.2
+     */
+    public static QuestionsSearchTrace mergeQuestions(List<HybridSearchTrace> searches,
+        HybridSearchParameters parameters)
+    {
+        if (!parameters.limitsCountPages()) {
+            return new QuestionsSearchTrace(searches, null, mergeChunks(searches, null));
+        }
+        Map<Object, MergedPageScores> pageByKey = new LinkedHashMap<>();
+        for (int question = 0; question < searches.size(); question++) {
+            List<PageResult> pages = searches.get(question).pages();
+            for (PageResult page : pages == null ? List.<PageResult>of() : pages) {
+                pageByKey.computeIfAbsent(Arrays.asList(page.collectionId(), page.documentId()),
+                    key -> new MergedPageScores(page, searches.size())).add(question, page.score());
+            }
+        }
+        List<MergedPageScores> ranked = new ArrayList<>(pageByKey.values());
+        // The sort is stable: pages with the same score stay in the order in which they were first met.
+        ranked.sort((first, second) -> Double.compare(second.score, first.score));
+        int pageLimit = Math.max(parameters.limitSemanticSimilarity(), 0)
+            + Math.max(parameters.limitKeywordSearch(), 0);
+        List<MergedPage> mergedPages = new ArrayList<>();
+        Map<Object, Integer> keptPageRanks = new HashMap<>();
+        for (MergedPageScores page : ranked) {
+            boolean kept = mergedPages.size() < pageLimit;
+            if (kept) {
+                keptPageRanks.put(Arrays.asList(page.page.collectionId(), page.page.documentId()), mergedPages.size());
+            }
+            mergedPages.add(page.toMergedPage(kept ? null : LeftOut.PAGE_LIMIT));
+        }
+        return new QuestionsSearchTrace(searches, mergedPages, mergeChunks(searches, keptPageRanks));
+    }
+
+    /**
+     * @param pageRanks the rank of each page whose chunks are kept, by collection and document; {@code null} to keep
+     *     the chunks of all pages, ordered by score only
+     * @return the distinct chunks of the searches, ordered by the rank of their page and then by their summed score
+     */
+    private static List<Context> mergeChunks(List<HybridSearchTrace> searches, Map<Object, Integer> pageRanks)
+    {
+        Map<String, Context> chunkByContent = new LinkedHashMap<>();
+        Map<String, Double> scoreByContent = new HashMap<>();
+        for (HybridSearchTrace search : searches) {
+            for (Result result : search.results()) {
+                Context chunk = result.context();
+                if (pageRanks == null || pageRanks.containsKey(PageLimit.getPage(chunk))) {
+                    chunkByContent.putIfAbsent(chunk.content(), chunk);
+                    scoreByContent.merge(chunk.content(), result.score(), Double::sum);
+                }
+            }
+        }
+        Comparator<Context> byScore =
+            Comparator.comparing((Context chunk) -> scoreByContent.get(chunk.content())).reversed();
+        Comparator<Context> order = pageRanks == null ? byScore
+            : Comparator.comparing((Context chunk) -> pageRanks.get(PageLimit.getPage(chunk))).thenComparing(byScore);
+        // The sort is stable: chunks with the same score stay in the order in which they were first met.
+        return chunkByContent.values().stream().sorted(order).toList();
+    }
+
+    /**
+     * The scores of a page in the searches of the questions.
+     */
+    private static final class MergedPageScores
+    {
+        private final PageResult page;
+
+        private final Double[] scores;
+
+        private double score;
+
+        MergedPageScores(PageResult page, int questions)
+        {
+            this.page = page;
+            this.scores = new Double[questions];
+        }
+
+        void add(int question, double questionScore)
+        {
+            this.scores[question] = questionScore;
+            this.score += questionScore;
+        }
+
+        MergedPage toMergedPage(LeftOut leftOut)
+        {
+            return new MergedPage(this.page.collectionId(), this.page.documentId(), this.page.url(), this.score,
+                Collections.unmodifiableList(Arrays.asList(this.scores)), leftOut);
+        }
     }
 
     /**

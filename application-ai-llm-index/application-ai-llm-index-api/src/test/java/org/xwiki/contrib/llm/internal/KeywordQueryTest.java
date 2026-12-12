@@ -19,11 +19,13 @@
  */
 package org.xwiki.contrib.llm.internal;
 
+import java.util.List;
 import java.util.Locale;
 import java.util.stream.Collectors;
 import java.util.stream.IntStream;
 
 import org.junit.jupiter.api.Test;
+import org.xwiki.contrib.llm.SearchQuestion;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 
@@ -155,5 +157,82 @@ class KeywordQueryTest
         String expected = IntStream.range(0, 64).mapToObj(i -> "term" + i).collect(Collectors.joining(" "));
 
         assertEquals(expected, KeywordQuery.toQuery(text, null));
+    }
+
+    @Test
+    void questionWithoutTermsGivesTheQueryOfItsText()
+    {
+        assertEquals("install zsh oh rise",
+            KeywordQuery.toQuery(SearchQuestion.of("How do I install zsh and oh my zsh at rise?"), null));
+    }
+
+    @Test
+    void exactTermsAreQuotedClausesBeforeTheWordsOfTheText()
+    {
+        SearchQuestion question = new SearchQuestion("How do I install oh my zsh?", List.of("oh my zsh"), List.of());
+
+        assertEquals("\"oh my zsh\" install oh zsh", KeywordQuery.toQuery(question, null));
+    }
+
+    @Test
+    void exactTermsKeepTheirStopWords()
+    {
+        SearchQuestion question = new SearchQuestion("Who sang this?", List.of("The Who", "it"), List.of());
+
+        assertEquals("\"The Who\" \"it\" sang", KeywordQuery.toQuery(question, null));
+    }
+
+    @Test
+    void exactTermTakesThePlaceOfTheSameWordInItsSpelling()
+    {
+        SearchQuestion question = new SearchQuestion("install zsh", List.of("ZSH"), List.of());
+
+        assertEquals("\"ZSH\" install", KeywordQuery.toQuery(question, null));
+    }
+
+    @Test
+    void exactTermsCannotUseQuerySyntax()
+    {
+        SearchQuestion question = new SearchQuestion("secret",
+            List.of("title:secret", "AND", "-x", "a*", "say \"hi\"", "back\\slash"), List.of());
+
+        assertEquals("\"title:secret\" \"AND\" \"-x\" \"a*\" \"say \\\"hi\\\"\" \"back\\\\slash\" secret",
+            KeywordQuery.toQuery(question, null));
+    }
+
+    @Test
+    void termsWithoutLetterOrDigitAreLeftOut()
+    {
+        SearchQuestion question = new SearchQuestion("install zsh", List.of(" ", "---"), List.of("..."));
+
+        assertEquals("install zsh", KeywordQuery.toQuery(question, null));
+    }
+
+    @Test
+    void alternativesHaveALowerWeight()
+    {
+        SearchQuestion question =
+            new SearchQuestion("Install XWiki", List.of("XWiki"), List.of("X Wiki", "xwiki.org"));
+
+        assertEquals("\"XWiki\" Install \"X Wiki\"^0.5 \"xwiki.org\"^0.5", KeywordQuery.toQuery(question, null));
+    }
+
+    @Test
+    void alternativeEqualToATermOrAWordIsLeftOut()
+    {
+        SearchQuestion question = new SearchQuestion("install zsh", List.of("Oh-My-Zsh"), List.of("oh-my-zsh", "ZSH"));
+
+        assertEquals("\"Oh-My-Zsh\" install zsh", KeywordQuery.toQuery(question, null));
+    }
+
+    @Test
+    void clauseLimitLeavesOutAlternativesBeforeWordsAndWordsBeforeTerms()
+    {
+        String text = IntStream.range(0, 70).mapToObj(i -> "word" + i).collect(Collectors.joining(" "));
+        SearchQuestion question = new SearchQuestion(text, List.of("term0", "term1"), List.of("alternative"));
+        String expected = "\"term0\" \"term1\" "
+            + IntStream.range(0, 62).mapToObj(i -> "word" + i).collect(Collectors.joining(" "));
+
+        assertEquals(expected, KeywordQuery.toQuery(question, null));
     }
 }

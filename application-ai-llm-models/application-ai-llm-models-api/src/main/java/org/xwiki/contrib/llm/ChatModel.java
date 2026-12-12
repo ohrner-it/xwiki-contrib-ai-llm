@@ -20,6 +20,7 @@
 package org.xwiki.contrib.llm;
 
 import java.io.IOException;
+import java.util.Optional;
 
 import org.apache.commons.lang3.function.FailableConsumer;
 import org.xwiki.component.annotation.Role;
@@ -76,4 +77,20 @@ public interface ChatModel
      * @return if the model has a valid configuration
      */
     boolean isValid();
+
+    /**
+     * A filter of the model, e.g. to process a request as the model does from that filter on. The default
+     * implementation has no filter.
+     *
+     * @param type the type of the filter
+     * @param <T> the type of the filter
+     * @return the first filter of the given type that processes the requests of this model, passing them on to the
+     *     filters and the model that follow it, or empty when the model has none
+     * @since 1.0.2
+     */
+    @Unstable
+    default <T extends ChatRequestFilter> Optional<T> getFilter(Class<T> type)
+    {
+        return Optional.empty();
+    }
 }

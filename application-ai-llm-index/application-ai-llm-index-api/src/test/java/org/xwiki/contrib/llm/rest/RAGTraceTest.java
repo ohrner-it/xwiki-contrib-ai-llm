@@ -19,6 +19,7 @@
  */
 package org.xwiki.contrib.llm.rest;
 
+import java.util.Arrays;
 import java.util.List;
 
 import org.junit.jupiter.api.Test;
@@ -30,10 +31,14 @@ import org.xwiki.contrib.llm.HybridSearchTrace.LeftOut;
 import org.xwiki.contrib.llm.HybridSearchTrace.Result;
 import org.xwiki.contrib.llm.HybridSearchTrace.SemanticQuery;
 import org.xwiki.contrib.llm.HybridSearchTrace.SemanticSearch;
+import org.xwiki.contrib.llm.QuestionsSearchTrace;
+import org.xwiki.contrib.llm.QuestionsSearchTrace.MergedPage;
+import org.xwiki.contrib.llm.SearchQuestion;
 import org.xwiki.contrib.llm.openai.ChatMessage;
 import org.xwiki.contrib.llm.openai.Context;
 import org.xwiki.contrib.llm.rest.RAGTrace.Page;
 import org.xwiki.contrib.llm.rest.RAGTrace.Passage;
+import org.xwiki.contrib.llm.rest.RAGTrace.Rewriting;
 import org.xwiki.contrib.llm.rest.RAGTrace.SearchResults;
 import org.xwiki.contrib.llm.rest.RAGTrace.Separation;
 import org.xwiki.contrib.llm.rest.RAGTrace.Use;
@@ -57,7 +62,8 @@ class RAGTraceTest
     void traceIsWrittenWithTheFieldNamesOfTheDisplay() throws Exception
     {
         Context chunk = new Context("handbook", "doc", "en", "https://wiki/page", "content", 0.75, null);
-        HybridSearchTrace search = new HybridSearchTrace("question", new HybridSearchParameters(3, 7, null, 0.5, false),
+        HybridSearchTrace search = new HybridSearchTrace(new SearchQuestion("question", List.of("term"), List.of()),
+            new HybridSearchParameters(3, 7, null, 0.5, false),
             List.of("handbook"), List.of("missing"),
             new SemanticSearch(List.of(new SemanticQuery("model", List.of("handbook"), "query: question")),
                 List.of(new Hit(chunk, LeftOut.BELOW_MINIMUM_SCORE)), 1, 3),
@@ -68,11 +74,25 @@ class RAGTraceTest
             List.of(new Passage(passage, List.of(chunk), Separation.NOT_CONTINUED, Use.CUT, 3)), List.of(chunk));
         SearchResults searchResults = new SearchResults(100, 40, 5, List.of(page), List.of(passage));
 
+        QuestionsSearchTrace questions = new QuestionsSearchTrace(List.of(search),
+            List.of(new MergedPage("handbook", "doc", "https://wiki/page", 0.5, Arrays.asList(0.5, null), null)),
+            List.of(chunk));
+        Rewriting rewriting = new Rewriting(List.of(new SearchQuestion("question", List.of("term"), List.of("other"))),
+            1, null, null, "answer", 12);
+
         JsonNode json = this.objectMapper.readTree(this.objectMapper.writeValueAsString(
-            new RAGTrace(search, searchResults, List.of(new ChatMessage("system", "prompt")))));
+            new RAGTrace(rewriting, questions, searchResults, List.of(new ChatMessage("system", "prompt")))));
 
         assertEquals("""
-            {"text_query":"question","parameters":{"limit_semantic_similarity":3,"limit_keyword_search":7,\
+            {"questions":[{"text":"question","terms":["term"],"alternatives":["other"]}],"dropped_questions":1,\
+            "failure":null,"failure_detail":null,"answer":"answer","duration_millis":12}""",
+            json.get("rewriting").toString());
+        assertEquals("""
+            [{"collection_id":"handbook","document_id":"doc","url":"https://wiki/page","score":0.5,\
+            "scores":[0.5,null],"left_out":null}]""", json.get("search").get("pages").toString());
+        assertEquals("handbook", json.get("search").get("results").get(0).get("collection_id").asText());
+        assertEquals("""
+            {"question":{"text":"question","terms":["term"],"alternatives":[]},"parameters":{"limit_semantic_similarity":3,"limit_keyword_search":7,\
             "locale":null,"min_semantic_score":0.5,"limits_count_pages":false},"searched_collections":["handbook"],\
             "skipped_collections":["missing"],"semantic_search":{"queries":[{"embedding_model":"model",\
             "collections":["handbook"],"text":"query: question"}],"results":[{"context":{"collection_id":"handbook",\
@@ -82,7 +102,7 @@ class RAGTraceTest
             "results":[{"context":{"collection_id":"handbook","document_id":"doc","language":"en",\
             "url":"https://wiki/page","content":"content","similarity_score":0.75},"score":0.5,"semantic_rank":1,\
             "semantic_contribution":0.5,"keyword_rank":null,"keyword_contribution":null}],"pages":null}""",
-            json.get("search").toString());
+            json.get("search").get("searches").get(0).toString());
         assertEquals("""
             {"max_length":100,"length":40,"max_chunks_per_page":5,"pages":[{"collection_id":"handbook","document_id":"doc",\
             "url":"https://wiki/page","passages":[{"context":{"collection_id":"handbook","document_id":"doc",\
@@ -96,7 +116,7 @@ class RAGTraceTest
             json.get("search_results").toString());
         assertEquals("system", json.get("messages").get(0).get("role").asText());
         assertEquals("prompt", json.get("messages").get(0).get("content").asText());
-        assertFalse(json.get("search").has("contexts"));
+        assertFalse(json.get("search").get("searches").get(0).has("contexts"));
     }
 
     @Test
@@ -105,9 +125,9 @@ class RAGTraceTest
         RAGTraceRequest request = this.objectMapper.readValue("""
             {"model":"AI.Models.Assistant","messages":[{"role":"user","content":"question"}],
             "limit_semantic_results":5,"limit_keyword_results":0,"min_semantic_score":0.6,
-            "max_search_results_length":2000}""", RAGTraceRequest.class);
+            "max_search_results_length":2000,"rewrite_questions":true}""", RAGTraceRequest.class);
 
         assertEquals(new RAGTraceRequest("AI.Models.Assistant", List.of(new ChatMessage("user", "question")), 5, 0,
-            0.6, 2000), request);
+            0.6, 2000, true), request);
     }
 }

@@ -61,6 +61,7 @@ import static org.hamcrest.Matchers.lessThanOrEqualTo;
 import static org.hamcrest.Matchers.not;
 import static org.hamcrest.Matchers.startsWith;
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 /**
@@ -90,6 +91,8 @@ class RAGIT
     private static final String DUTIES_QUESTION = "What are the duties of the Blauberg lighthouse keeper?";
 
     private static final String KEEPER_QUESTION = "Who keeps the Blauberg lighthouse?";
+
+    private static final String FOLLOW_UP = "And what is her name?";
 
     private static final String SYSTEM = "system";
 
@@ -390,6 +393,97 @@ class RAGIT
         assertEquals(SYSTEM, stable.get(0).get(0).path("role").asText());
     }
 
+    @Test
+    @Order(5)
+    void questionsRewrittenByTheModelAreSearched(TestUtils setup, TestReference testReference) throws Exception
+    {
+        // Models of the collection of the first scenario that rewrite the question: a strict one, which finds the page
+        // only for a text close to its own, and a lenient one, which finds it for the question of the first scenario.
+        setup.login(ADMIN, PASSWORD);
+        SpaceReference testSpace = testReference.getLastSpaceReference();
+        DocumentReference strictModel = new DocumentReference("RewritingStrictModel", testSpace);
+        addRewritingModel(setup, strictModel, "Rewriting strict model", "0.95");
+        addRewritingModel(setup, new DocumentReference("RewritingLenientModel", testSpace), "Rewriting lenient model",
+            "0.5");
+        try {
+            setup.login("RAGUser", PASSWORD);
+            setup.gotoPage(testReference);
+            ChatWidgetElement chat = new ChatWidgetElement().open().selectModel("Rewriting strict model")
+                .setStream(true);
+            // The model rewrites every message into the text of the page, which the strict model finds.
+            aiServer.setStructuredAnswer(questions(FACT));
+            chat.send(KEEPER_QUESTION);
+            int before = aiServer.getChatRequests().size();
+            chat.send(FOLLOW_UP);
+
+            // A follow-up question naming neither the lighthouse nor its keeper: it is searched as rewritten.
+            List<JsonNode> requests = aiServer.getChatRequests().subList(before, aiServer.getChatRequests().size());
+            assertEquals(2, requests.size(), requests.toString());
+            JsonNode rewriting = requests.get(0);
+            assertEquals("json_schema", rewriting.path("response_format").path("type").asText());
+            assertFalse(rewriting.has("max_tokens"), rewriting.toString());
+            assertFalse(rewriting.has("temperature"), rewriting.toString());
+            List<JsonNode> rewritingMessages = messages(rewriting);
+            List<JsonNode> answerMessages = messages(requests.get(1));
+            // The rewriting shares the beginning of the request with the answer.
+            assertEquals(answerMessages.subList(0, answerMessages.size() - 1),
+                rewritingMessages.subList(0, rewritingMessages.size() - 1));
+            assertThat(rewritingMessages.get(rewritingMessages.size() - 1).path("content").asText(),
+                startsWith(FOLLOW_UP + "\n\nSearch step: "));
+            assertThat(lastUserMessage(), allOf(startsWith(DOCUMENTS), containsString(FACT), endsWith(FOLLOW_UP)));
+
+            // A message that needs no search is sent without search results.
+            aiServer.setStructuredAnswer("{\"questions\": []}");
+            chat.send("Thanks!");
+            assertEquals("Thanks!", lastUserMessage());
+
+            // When the answer of the model is not valid, the last message is searched as it is.
+            aiServer.setStructuredAnswer("This is not JSON.");
+            chat.selectModel("Rewriting lenient model").send(KEEPER_QUESTION);
+            assertThat(lastUserMessage(), allOf(containsString(FACT), endsWith(KEEPER_QUESTION)));
+            assertEquals(List.of(), chat.getErrors());
+
+            // The trace shows the failure and the answer of the model.
+            setup.login(ADMIN, PASSWORD);
+            JsonNode trace = traceSearch(setup, testReference.getWikiReference().getName(), strictModel,
+                List.of(Map.of("role", USER, "content", FOLLOW_UP)));
+            assertEquals("INVALID_JSON", trace.path("rewriting").path("failure").asText(), trace.toString());
+            assertEquals("This is not JSON.", trace.path("rewriting").path("answer").asText());
+            assertEquals(FOLLOW_UP, trace.path("search").path("searches").get(0).path("question").path("text")
+                .asText());
+
+            // The search test shows the questions of the model, and can do without them.
+            aiServer.setStructuredAnswer(questions(FACT));
+            setup.gotoPage(strictModel);
+            RAGTraceFormElement form = new RAGTraceFormElement();
+            assertEquals(List.of(FACT), form.setRewriteQuestions(true).search(FOLLOW_UP).getRewrittenQuestions());
+            int beforeSearch = aiServer.getChatRequests().size();
+            setup.gotoPage(strictModel);
+            assertEquals(List.of(), new RAGTraceFormElement().setRewriteQuestions(false).search(FOLLOW_UP)
+                .getRewrittenQuestions());
+            assertEquals(beforeSearch, aiServer.getChatRequests().size());
+        } finally {
+            aiServer.setStructuredAnswer(null);
+        }
+    }
+
+    private static void addRewritingModel(TestUtils setup, DocumentReference page, String title,
+        String minimumScore)
+    {
+        AIFixtures.addChatModel(setup, page, title, SERVER, "stub-chat", ALL_USERS);
+        setup.addObject(page, "AI.Code.RAGChatRequestFilterClass", "collections", COLLECTION, "maxResults", "3",
+            "maxKeywordResults", "0", "minSemanticScore", minimumScore, "rewriteQuestions", "1");
+    }
+
+    /**
+     * @return the answer of the rewriting with one question, with the name of the lighthouse as exact term
+     */
+    private static String questions(String question) throws IOException
+    {
+        return new ObjectMapper().writeValueAsString(Map.of("questions",
+            List.of(Map.of("question", question, "terms", List.of("Blauberg"), "alternatives", List.of()))));
+    }
+
     private static void addPagesModel(TestUtils setup, DocumentReference page, String title, String maxLength)
     {
         AIFixtures.addChatModel(setup, page, title, SERVER, "stub-chat", ALL_USERS);
@@ -414,11 +508,20 @@ class RAGIT
      */
     private static JsonNode traceSearch(TestUtils setup, String wiki, DocumentReference model) throws IOException
     {
+        return traceSearch(setup, wiki, model, List.of(Map.of("role", SYSTEM, "content", "Be brief."),
+            Map.of("role", USER, "content", DUTIES_QUESTION)));
+    }
+
+    /**
+     * @return the trace of the search of the model for the given messages, by the REST resource of the trace
+     */
+    private static JsonNode traceSearch(TestUtils setup, String wiki, DocumentReference model,
+        List<Map<String, String>> messages) throws IOException
+    {
         HttpClient client = HttpClient.newHttpClient();
         ObjectMapper objectMapper = new ObjectMapper();
         String body = objectMapper.writeValueAsString(Map.of("model", setup.serializeLocalReference(model),
-            "messages", List.of(Map.of("role", SYSTEM, "content", "Be brief."),
-                Map.of("role", USER, "content", DUTIES_QUESTION))));
+            "messages", messages));
         HttpRequest request = HttpRequest.newBuilder(URI.create(setup.rest().getBaseURL() + "/wikis/" + wiki
                 + "/aiLLM/v1/rag-trace"))
             .header("Accept", "application/json").header("Content-Type", "application/json")

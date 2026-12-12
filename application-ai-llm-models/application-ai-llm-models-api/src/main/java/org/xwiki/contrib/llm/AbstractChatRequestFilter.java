@@ -25,6 +25,7 @@ import org.apache.commons.lang3.function.FailableConsumer;
 import org.xwiki.contrib.llm.openai.ChatCompletionChunk;
 import org.xwiki.contrib.llm.openai.ChatCompletionRequest;
 import org.xwiki.contrib.llm.openai.ChatCompletionResult;
+import org.xwiki.stability.Unstable;
 
 /**
  * Abstract implementation of {@link ChatRequestFilter} that just forwards the request to the next filter in the chain.
@@ -42,6 +43,16 @@ public abstract class AbstractChatRequestFilter implements ChatRequestFilter
     public void setNext(ChatRequestFilter next)
     {
         this.next = next;
+    }
+
+    /**
+     * @return the filter or the model the requests are passed on to, or {@code null} when there is none
+     * @since 1.0.2
+     */
+    @Unstable
+    protected ChatRequestFilter getNext()
+    {
+        return this.next;
     }
 
     @Override

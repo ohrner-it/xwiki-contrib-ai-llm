@@ -20,6 +20,7 @@
 package org.xwiki.contrib.llm.internal;
 
 import java.util.List;
+import java.util.Optional;
 
 import javax.inject.Named;
 import javax.inject.Provider;
@@ -29,25 +30,36 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.RegisterExtension;
 import org.mockito.Mock;
 import org.xwiki.component.manager.ComponentManager;
+import org.xwiki.contrib.llm.ChatModel;
+import org.xwiki.contrib.llm.ChatModelManager;
 import org.xwiki.contrib.llm.ChatRequestFilter;
 import org.xwiki.contrib.llm.CollectionManager;
+import org.xwiki.contrib.llm.GPTAPIException;
 import org.xwiki.contrib.llm.HybridSearchParameters;
+import org.xwiki.contrib.llm.QuestionsSearchTrace;
+import org.xwiki.contrib.llm.SearchQuestion;
 import org.xwiki.contrib.llm.openai.ChatCompletionRequest;
 import org.xwiki.contrib.llm.openai.ChatCompletionResult;
 import org.xwiki.contrib.llm.openai.ChatMessage;
+import org.xwiki.contrib.llm.rest.RAGTrace.Rewriting;
+import org.xwiki.contrib.llm.rest.RAGTrace.Rewriting.Failure;
 import org.xwiki.model.reference.DocumentReference;
 import org.xwiki.test.LogLevel;
 import org.xwiki.test.junit5.LogCaptureExtension;
 import org.xwiki.test.junit5.mockito.ComponentTest;
 import org.xwiki.test.junit5.mockito.InjectMockComponents;
 import org.xwiki.test.junit5.mockito.MockComponent;
+import org.xwiki.user.CurrentUserReference;
 
 import com.xpn.xwiki.XWikiContext;
 import com.xpn.xwiki.doc.XWikiDocument;
 import com.xpn.xwiki.objects.BaseObject;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNull;
+import static org.junit.jupiter.api.Assertions.assertSame;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.verify;
@@ -62,6 +74,8 @@ import static org.mockito.Mockito.when;
 class RAGChatRequestFilterBuilderTest
 {
     private static final String QUESTION = "How do I install zsh?";
+
+    private static final String MODEL = "AI.Models.Assistant";
 
     private static final List<String> COLLECTIONS = List.of("handbook");
 
@@ -78,6 +92,15 @@ class RAGChatRequestFilterBuilderTest
     @MockComponent
     @Named("context")
     private Provider<ComponentManager> componentManagerProvider;
+
+    @MockComponent
+    private Provider<ChatModelManager> chatModelManagerProvider;
+
+    @Mock
+    private ChatModelManager chatModelManager;
+
+    @Mock
+    private ChatModel chatModel;
 
     @Mock
     private ComponentManager componentManager;
@@ -107,6 +130,17 @@ class RAGChatRequestFilterBuilderTest
         when(this.object.getIntValue("maxResults")).thenReturn(3);
         when(this.object.getIntValue("maxKeywordResults")).thenReturn(7);
         when(this.object.getDocumentReference()).thenReturn(FILTER_PAGE);
+        when(this.collectionManager.searchQuestions(any(), any(), any()))
+            .thenReturn(new QuestionsSearchTrace(List.of(), List.of(), List.of()));
+        when(this.chatModelManagerProvider.get()).thenReturn(this.chatModelManager);
+    }
+
+    private XWikiDocument modelPage()
+    {
+        XWikiDocument document = mock();
+        when(document.getDocumentReference()).thenReturn(FILTER_PAGE);
+        when(document.getXObject(this.builder.getClassReference())).thenReturn(this.object);
+        return document;
     }
 
     @SuppressWarnings({ "unchecked", "rawtypes" })
@@ -132,7 +166,7 @@ class RAGChatRequestFilterBuilderTest
 
         assertEquals(1, filters.size());
         processQuestion(filters.get(0));
-        verify(this.collectionManager).hybridSearch(QUESTION, COLLECTIONS,
+        verify(this.collectionManager).searchQuestions(List.of(SearchQuestion.of(QUESTION)), COLLECTIONS,
             new HybridSearchParameters(3, 7, null, 0.5, true));
     }
 
@@ -142,7 +176,7 @@ class RAGChatRequestFilterBuilderTest
         List<ChatRequestFilter> filters = this.builder.build(this.object);
 
         processQuestion(filters.get(0));
-        verify(this.collectionManager).hybridSearch(QUESTION, COLLECTIONS,
+        verify(this.collectionManager).searchQuestions(List.of(SearchQuestion.of(QUESTION)), COLLECTIONS,
             new HybridSearchParameters(3, 7, null, 0, true));
     }
 
@@ -168,7 +202,7 @@ class RAGChatRequestFilterBuilderTest
 
         processQuestion(this.builder.build(this.object).get(0));
 
-        verify(this.collectionManager).hybridSearch(QUESTION, COLLECTIONS,
+        verify(this.collectionManager).searchQuestions(List.of(SearchQuestion.of(QUESTION)), COLLECTIONS,
             new HybridSearchParameters(5, -10, null, 0, true));
     }
 
@@ -181,7 +215,7 @@ class RAGChatRequestFilterBuilderTest
 
         processQuestion(this.builder.build(this.object).get(0));
 
-        verify(this.collectionManager).hybridSearch(QUESTION, COLLECTIONS,
+        verify(this.collectionManager).searchQuestions(List.of(SearchQuestion.of(QUESTION)), COLLECTIONS,
             new HybridSearchParameters(3, 7, null, 0.5, true));
     }
 
@@ -216,6 +250,57 @@ class RAGChatRequestFilterBuilderTest
         when(this.object.getIntValue("maxSearchResultsLength")).thenReturn(0);
 
         assertNull(this.builder.buildFilter(document).getMaxSearchResultsLength());
+    }
+
+    @Test
+    void readsTheRewritingSetting()
+    {
+        when(this.object.getIntValue("rewriteQuestions")).thenReturn(1);
+
+        assertTrue(((RAGChatRequestFilter) this.builder.build(this.object).get(0)).rewritesQuestions());
+    }
+
+    @Test
+    void rewritingIsOffWithoutTheSetting()
+    {
+        // The value of an unset boolean property.
+        when(this.object.getIntValue("rewriteQuestions")).thenReturn(0);
+
+        assertFalse(((RAGChatRequestFilter) this.builder.build(this.object).get(0)).rewritesQuestions());
+    }
+
+    @Test
+    void modelFilterIsTheFilterOfTheRunningModel() throws Exception
+    {
+        RAGChatRequestFilter running = (RAGChatRequestFilter) this.builder.build(this.object).get(0);
+        when(this.chatModelManager.getModel(MODEL, CurrentUserReference.INSTANCE, "xwiki")).thenReturn(this.chatModel);
+        when(this.chatModel.getFilter(RAGChatRequestFilter.class)).thenReturn(Optional.of(running));
+
+        assertSame(running, this.builder.getModelFilter(MODEL, modelPage()));
+    }
+
+    @Test
+    void runningModelWithoutRAGFilterHasNoModelFilter() throws Exception
+    {
+        when(this.chatModelManager.getModel(MODEL, CurrentUserReference.INSTANCE, "xwiki")).thenReturn(this.chatModel);
+        when(this.chatModel.getFilter(RAGChatRequestFilter.class)).thenReturn(Optional.empty());
+
+        assertNull(this.builder.getModelFilter(MODEL, modelPage()));
+    }
+
+    @Test
+    void withoutRunningModelTheModelFilterIsTheFilterOfThePageWhichCannotRewrite() throws Exception
+    {
+        when(this.chatModelManager.getModel(MODEL, CurrentUserReference.INSTANCE, "xwiki"))
+            .thenThrow(new GPTAPIException("No access to the model."));
+        when(this.object.getIntValue("rewriteQuestions")).thenReturn(1);
+
+        RAGChatRequestFilter filter = this.builder.getModelFilter(MODEL, modelPage());
+
+        Rewriting rewriting = filter.trace(ChatCompletionRequest.builder().model(MODEL)
+            .messages(List.of(new ChatMessage("user", QUESTION))).build()).rewriting();
+        assertEquals(Failure.MODEL_UNAVAILABLE, rewriting.failure());
+        assertEquals("No access to the model.", rewriting.failureDetail());
     }
 
     @Test

@@ -29,13 +29,13 @@ import com.fasterxml.jackson.databind.PropertyNamingStrategies;
 import com.fasterxml.jackson.databind.annotation.JsonNaming;
 
 /**
- * How a hybrid search in collections went, step by step, for checking the search configuration: see
- * {@link CollectionManager#traceHybridSearch(String, List, HybridSearchParameters)}. Only results the current user may
+ * How the hybrid search for one question in collections went, step by step, for checking the search configuration:
+ * see {@link CollectionManager#searchQuestions(List, List, HybridSearchParameters)}. Only results the current user may
  * view are listed; the others are only counted.
  *
- * @param textQuery the text that was searched
+ * @param question the question that was searched
  * @param parameters the parameters of the search
- * @param searchedCollections the collections that were searched; none when the text is blank, which is not searched
+ * @param searchedCollections the collections that were searched
  * @param skippedCollections the requested collections that were not searched: unknown ones, those the current user
  *     has no access to and those whose rights check could not be set up
  * @param semanticSearch the semantic search, or {@code null} when it was not performed: when its limit is 0 or less,
@@ -52,9 +52,9 @@ import com.fasterxml.jackson.databind.annotation.JsonNaming;
  */
 @Unstable
 @JsonNaming(PropertyNamingStrategies.SnakeCaseStrategy.class)
-public record HybridSearchTrace(String textQuery, HybridSearchParameters parameters, List<String> searchedCollections,
-    List<String> skippedCollections, SemanticSearch semanticSearch, KeywordSearch keywordSearch,
-    List<Result> results, List<PageResult> pages)
+public record HybridSearchTrace(SearchQuestion question, HybridSearchParameters parameters,
+    List<String> searchedCollections, List<String> skippedCollections, SemanticSearch semanticSearch,
+    KeywordSearch keywordSearch, List<Result> results, List<PageResult> pages)
 {
     /**
      * Why a result of the semantic or the keyword search is not used.

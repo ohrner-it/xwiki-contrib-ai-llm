@@ -67,6 +67,8 @@ import com.xpn.xwiki.XWikiContext;
  */
 @Component(roles = SolrConnector.class)
 @Singleton
+// The connector maps the chunks and the searches of the index to Solr: it works with the types of both.
+@SuppressWarnings("checkstyle:ClassFanOutComplexity")
 public class SolrConnector
 {
     private static final String FIELD_ID = "id";
@@ -601,7 +603,7 @@ public class SolrConnector
                                                int limit,
                                                Locale locale) throws SolrServerException
     {
-        return similaritySearchInternal(textQuery, collectionEmbeddingModelMap, null, limit, locale);
+        return similaritySearchInternal(List.of(textQuery), collectionEmbeddingModelMap, null, limit, locale).get(0);
     }
 
     /**
@@ -627,27 +629,55 @@ public class SolrConnector
                                                int limit,
                                                Locale locale) throws SolrServerException
     {
+        return similaritySearch(List.of(textQuery), collectionEmbeddingModelMap, collectionStoreHintMap, limit, locale)
+            .get(0);
+    }
+
+    /**
+     * Similarity search for several texts in the Solr index, as
+     * {@link #similaritySearch(String, Map, Map, int, Locale)} searches for one: the texts are embedded together, in
+     * one request to each embedding model as long as the model accepts that many texts at once.
+     *
+     * @param textQueries the texts to search for
+     * @param collectionEmbeddingModelMap a map of collections and their corresponding embedding models
+     * @param collectionStoreHintMap a map of collections and the hint of the document store their chunks must have
+     *     been indexed from; a collection without a hint is not searched
+     * @param limit the maximum number of results of each text
+     * @param locale the content language the returned chunks must be indexed under, or {@code null} for the language
+     *     version of each document for the locale of the request
+     * @return the results of each text, in the order of the texts; when a search fails, the failure is logged and the
+     *     texts not searched yet have no result
+     * @since 1.0.2
+     */
+    @Unstable
+    public List<List<Context>> similaritySearch(List<String> textQueries,
+        Map<String, String> collectionEmbeddingModelMap, Map<String, String> collectionStoreHintMap, int limit,
+        Locale locale)
+    {
         Map<String, String> storeHintMap = getNonBlankStoreHints(collectionStoreHintMap);
         Map<String, String> searchedCollections = collectionEmbeddingModelMap.entrySet().stream()
             .filter(entry -> storeHintMap.containsKey(entry.getKey()))
             .collect(Collectors.toMap(Map.Entry::getKey, Map.Entry::getValue));
 
-        return similaritySearchInternal(textQuery, searchedCollections, storeHintMap, limit, locale);
+        return similaritySearchInternal(textQueries, searchedCollections, storeHintMap, limit, locale);
     }
 
     /**
      * @param collectionStoreHintMap the document store hint of each collection, {@code null} to not restrict the
      *     search by document store. When not {@code null}, every collection must have an entry.
+     * @return the results of each text, in the order of the texts
      */
-    private List<Context> similaritySearchInternal(String textQuery, Map<String, String> collectionEmbeddingModelMap,
-        Map<String, String> collectionStoreHintMap, int limit, Locale locale)
+    private List<List<Context>> similaritySearchInternal(List<String> textQueries,
+        Map<String, String> collectionEmbeddingModelMap, Map<String, String> collectionStoreHintMap, int limit,
+        Locale locale)
     {
-        List<Context> resultsList = new ArrayList<>();
+        List<List<Context>> results = new ArrayList<>();
+        textQueries.forEach(text -> results.add(new ArrayList<>()));
 
-        if (limit <= 0) {
-            return resultsList;
+        if (limit <= 0 || textQueries.isEmpty()) {
+            return results;
         }
-        
+
         try {
             SolrClient client = solr.getCore(AiLLMSolrCoreInitializer.DEFAULT_AILLM_SOLR_CORE).getClient();
             // perform similarity search for each set of collections with the same embedding model
@@ -655,30 +685,38 @@ public class SolrConnector
                 .entrySet()) {
                 String embeddingsModelID = entry.getKey();
                 List<String> collectionsWithSameEmbeddingModel = entry.getValue();
-                double[] queryEmbeddings = embeddingsUtils.computeEmbeddings(textQuery,
-                                                                            embeddingsModelID,
-                                                                            CurrentUserReference.INSTANCE,
-                                                                            EmbeddingModel.EmbeddingPurpose.QUERY);
-                String embeddingsAsString = arrayToString(queryEmbeddings);
-                SolrQuery query = prepareQuery(embeddingsAsString, collectionsWithSameEmbeddingModel,
-                    collectionStoreHintMap, limit, locale);
-                QueryResponse response = client.query(query, SolrRequest.METHOD.POST);
-                SolrDocumentList documents = response.getResults();
-                resultsList.addAll(collectResults(documents, false));
-
-                //order the resultsList in desc order of FIELD_SCORE
-                resultsList.sort(Comparator.comparingDouble(Context::similarityScore).reversed());
-
-                //limit the resultsList to the specified limit
-                if (resultsList.size() > limit) {
-                    resultsList = resultsList.subList(0, limit);
+                List<double[]> queryEmbeddings = computeQueryEmbeddings(textQueries, embeddingsModelID);
+                for (int i = 0; i < textQueries.size(); i++) {
+                    SolrQuery query = prepareQuery(arrayToString(queryEmbeddings.get(i)),
+                        collectionsWithSameEmbeddingModel, collectionStoreHintMap, limit, locale);
+                    QueryResponse response = client.query(query, SolrRequest.METHOD.POST);
+                    results.get(i).addAll(collectResults(response.getResults(), false));
                 }
             }
-
         } catch (Exception e) {
             this.logger.error("Similarity search failed", e);
         }
-        return resultsList;
+        // The results of the embedding models, in the order of their score, as many as asked for.
+        return results.stream()
+            .map(list -> list.stream().sorted(Comparator.comparingDouble(Context::similarityScore).reversed())
+                .limit(limit).toList())
+            .toList();
+    }
+
+    /**
+     * @return the embeddings of the texts for a query, requested in as few requests as the model allows
+     */
+    private List<double[]> computeQueryEmbeddings(List<String> texts, String embeddingModel) throws IndexException
+    {
+        int maximum = Math.max(1, this.embeddingsUtils.getMaximumNumberOfTexts(embeddingModel,
+            CurrentUserReference.INSTANCE));
+        List<double[]> embeddings = new ArrayList<>();
+        for (int start = 0; start < texts.size(); start += maximum) {
+            embeddings.addAll(this.embeddingsUtils.computeEmbeddings(
+                texts.subList(start, Math.min(start + maximum, texts.size())), embeddingModel,
+                CurrentUserReference.INSTANCE, EmbeddingModel.EmbeddingPurpose.QUERY));
+        }
+        return embeddings;
     }
 
     /**
@@ -714,17 +752,50 @@ public class SolrConnector
     }
 
     /**
-     * @param textQuery the text to search for, e.g. a question
+     * @param question the question to search for
      * @param locale the content language of the search, or {@code null} for the locale of the context
-     * @return the query that the keyword search sends to Solr's extended DisMax parser for the text: its terms without
-     *     the stop words of the locale and of English; empty when no term is left, nothing is searched then
+     * @return the query that the keyword search sends to Solr's extended DisMax parser for the question: its exact
+     *     terms, the terms of its text without the stop words of the locale and of English, and the alternatives of
+     *     its terms with a lower weight, see {@link KeywordQuery#toQuery(SearchQuestion, Locale)}; empty when no term
+     *     is left, nothing is searched then
      * @since 1.0.2
      */
     @Unstable
-    public String getKeywordQuery(String textQuery, Locale locale)
+    public String getKeywordQuery(SearchQuestion question, Locale locale)
     {
-        // The language of the question is unknown: without a search locale, the context locale is the best guess.
-        return KeywordQuery.toQuery(textQuery, locale != null ? locale : this.contextProvider.get().getLocale());
+        return KeywordQuery.toQuery(question, getStopWordLocale(locale));
+    }
+
+    /**
+     * @return the language whose stop words are left out: the language of the question is unknown, so without a
+     *     search locale, the context locale is the best guess
+     */
+    private Locale getStopWordLocale(Locale locale)
+    {
+        return locale != null ? locale : this.contextProvider.get().getLocale();
+    }
+
+    /**
+     * Perform a keyword search for a question in the content of the chunks, restricted to the document stores of the
+     * collections as {@link #keywordSearch(String, Map, int, Locale)} is.
+     *
+     * @param question the question to search for, see {@link #getKeywordQuery(SearchQuestion, Locale)}
+     * @param collectionStoreHintMap a map of the collections to search in and the hint of the document store their
+     *     chunks must have been indexed from; a collection with a blank hint is not searched
+     * @param limit the maximum number of results to return
+     * @param locale the content language the returned chunks must be indexed under, or {@code null} for the language
+     *     version of each document for the locale of the request
+     * @return a list of context chunks
+     * @since 1.0.2
+     */
+    @Unstable
+    public List<Context> keywordSearch(SearchQuestion question, Map<String, String> collectionStoreHintMap, int limit,
+        Locale locale)
+    {
+        Map<String, String> storeHintMap = getNonBlankStoreHints(collectionStoreHintMap);
+
+        return keywordSearchInternal(getKeywordQuery(question, locale), storeHintMap.keySet(), storeHintMap, limit,
+            locale);
     }
 
     /**
@@ -761,7 +832,8 @@ public class SolrConnector
     public List<Context> keywordSearch(String textQuery, java.util.Collection<String> collections, int limit,
         Locale locale)
     {
-        return keywordSearchInternal(textQuery, collections, null, limit, locale);
+        return keywordSearchInternal(KeywordQuery.toQuery(textQuery, getStopWordLocale(locale)), collections, null,
+            limit, locale);
     }
 
     /**
@@ -786,14 +858,16 @@ public class SolrConnector
     {
         Map<String, String> storeHintMap = getNonBlankStoreHints(collectionStoreHintMap);
 
-        return keywordSearchInternal(textQuery, storeHintMap.keySet(), storeHintMap, limit, locale);
+        return keywordSearchInternal(KeywordQuery.toQuery(textQuery, getStopWordLocale(locale)),
+            storeHintMap.keySet(), storeHintMap, limit, locale);
     }
 
     /**
+     * @param keywordQuery the query for the extended DisMax parser; nothing is searched when it is empty
      * @param collectionStoreHintMap the document store hint of each collection, {@code null} to not restrict the
      *     search by document store. When not {@code null}, every collection must have an entry.
      */
-    private List<Context> keywordSearchInternal(String textQuery, java.util.Collection<String> collections,
+    private List<Context> keywordSearchInternal(String keywordQuery, java.util.Collection<String> collections,
         Map<String, String> collectionStoreHintMap, int limit, Locale locale)
     {
         List<Context> resultsList = new ArrayList<>();
@@ -804,7 +878,6 @@ public class SolrConnector
 
         if (limit > 0 && !nothingToSearch) {
             try {
-                String keywordQuery = getKeywordQuery(textQuery, locale);
                 if (keywordQuery.isEmpty()) {
                     return resultsList;
                 }
