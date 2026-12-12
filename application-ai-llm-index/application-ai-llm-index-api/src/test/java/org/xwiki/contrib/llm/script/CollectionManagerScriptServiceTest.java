@@ -44,6 +44,8 @@ import org.xwiki.test.junit5.mockito.InjectMockComponents;
 import org.xwiki.test.junit5.mockito.MockComponent;
 import org.xwiki.test.mockito.MockitoComponentManager;
 
+import static org.hamcrest.MatcherAssert.assertThat;
+import static org.hamcrest.Matchers.startsWith;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertThrows;
@@ -142,5 +144,14 @@ class CollectionManagerScriptServiceTest
         var order = inOrder(this.authorizationManager, this.collectionManager);
         order.verify(this.authorizationManager).checkAccess(Right.PROGRAM);
         order.verify(this.collectionManager).search(SOLR_QUERY, 10, true);
+    }
+
+    @Test
+    void defaultsOfTheContextSearchAreTheOnesOfTheFilter()
+    {
+        assertThat(this.scriptService.getDefaultContextPrompt(),
+            startsWith("You are an AI assistant.\n{{search_results}}\n"));
+        assertThat(this.scriptService.getDefaultChunkTemplate(),
+            startsWith("<document index=\"{{index}}\">\n<source>{{url}}</source>\n"));
     }
 }

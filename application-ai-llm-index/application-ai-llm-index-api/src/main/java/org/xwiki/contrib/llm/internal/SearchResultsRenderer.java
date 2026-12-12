@@ -24,7 +24,13 @@ import java.util.Comparator;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.LinkedHashSet;
+import java.util.Locale;
 import java.util.Objects;
+import java.util.Set;
+import java.util.regex.Matcher;
+import java.util.regex.Pattern;
+import java.util.stream.Collectors;
 
 import org.apache.commons.lang3.StringUtils;
 import org.xwiki.contrib.llm.internal.ContextPassages.JoinedPassage;
@@ -36,8 +42,17 @@ import org.xwiki.contrib.llm.rest.RAGTrace.SearchResults;
 import org.xwiki.contrib.llm.rest.RAGTrace.Use;
 
 /**
- * Renders the passages found by a search as the search results of the context prompt, each passage with the chunk
+ * Renders the passages found by a search as the search results sent with the question, each passage with the chunk
  * template, within the maximum length of the search results.
+ * <p>
+ * The search results are text written by the editors of the indexed pages, sent between {@code <documents>} and
+ * {@code </documents>}, each one in the elements of the chunk template. The boundaries of this structure are text as
+ * well: the AI servers of the various models have no common control tokens for them. So that no page can change the
+ * structure, for instance close {@code <document_content>} or {@code <documents>} and pass the rest of its text off as
+ * something else, the {@code <} of every opening or closing tag of {@code documents} or of an element of the chunk
+ * template, in the URL and the text of a passage, is replaced by {@code &lt;}. Nothing else is escaped: escaping all
+ * of the text as XML would make the models decode every code sample ({@code List<String>}, {@code <div>}), which small
+ * models handle poorly. This happens before the length is counted; the passages sent are the protected ones.
  * <p>
  * The passages are chosen by rank: the pages in their order, the passages of a page by their best chunk. As many
  * passages are taken as fit into the maximum length, in this order, so the passages of lower-ranked pages are left out
@@ -49,7 +64,24 @@ import org.xwiki.contrib.llm.rest.RAGTrace.Use;
  */
 final class SearchResultsRenderer
 {
+    /**
+     * The chunk template when the configured one is blank.
+     */
+    static final String DEFAULT_CHUNK_TEMPLATE = """
+        <document index="{{index}}">
+        <source>{{url}}</source>
+        <document_content>
+        {{content}}
+        </document_content>
+        </document>
+        """;
+
     private static final String NO_RESULTS = "No similar content found.";
+
+    /**
+     * The start of an opening or closing tag in a chunk template, with the name of its element.
+     */
+    private static final Pattern TAG = Pattern.compile("<\\s*/?\\s*([A-Za-z_][\\w.:-]*)");
 
     private static final String URL_PLACEHOLDER = "{{url}}";
 
@@ -62,7 +94,7 @@ final class SearchResultsRenderer
     /**
      * The search results.
      *
-     * @param text the text of the search results in the context prompt
+     * @param text the text of the search results
      * @param searchResults how the passages became the search results
      */
     record Rendering(String text, SearchResults searchResults)
@@ -74,14 +106,20 @@ final class SearchResultsRenderer
     private final Integer maxLength;
 
     /**
+     * The {@code <} of a tag of the structure of the search results.
+     */
+    private final Pattern structureTagStart;
+
+    /**
      * @param chunkTemplate the template of a search result, with the placeholders {@code {{url}}}, {@code {{index}}}
-     *     and {@code {{content}}}
+     *     and {@code {{content}}}; blank for the default template
      * @param maxLength the maximum length of the search results, or {@code null} for none
      */
     SearchResultsRenderer(String chunkTemplate, Integer maxLength)
     {
-        this.chunkTemplate = chunkTemplate;
+        this.chunkTemplate = StringUtils.isBlank(chunkTemplate) ? DEFAULT_CHUNK_TEMPLATE : chunkTemplate;
         this.maxLength = maxLength;
+        this.structureTagStart = getStructureTagStart(this.chunkTemplate);
     }
 
     /**
@@ -94,11 +132,12 @@ final class SearchResultsRenderer
     }
 
     /**
-     * @param pages the pages found, best first, with their passages
+     * @param foundPages the pages found, best first, with their passages
      * @return the search results
      */
-    Rendering render(List<PagePassages> pages)
+    Rendering render(List<PagePassages> foundPages)
     {
+        List<PagePassages> pages = foundPages.stream().map(this::withProtectedStructure).toList();
         // The content of each chosen passage, cut for the cut one.
         Map<JoinedPassage, String> chosen = choose(pages);
 
@@ -192,8 +231,40 @@ final class SearchResultsRenderer
         // In one pass, so that a placeholder in the content or the URL is kept as it is.
         String result = StringUtils.replaceEach(this.chunkTemplate,
             new String[] { URL_PLACEHOLDER, CONTENT_PLACEHOLDER, INDEX_PLACEHOLDER },
-            new String[] { Objects.toString(url, ""), content, String.valueOf(index) });
+            new String[] { protectStructure(Objects.toString(url, "")), content, String.valueOf(index) });
         return result.endsWith(NL) ? result : result + NL;
+    }
+
+    /**
+     * @param chunkTemplate the chunk template
+     * @return the pattern of the {@code <} of an opening or closing tag of {@code documents} or of an element of the
+     *     template: the whole name, in any case, with spaces and attributes
+     */
+    private static Pattern getStructureTagStart(String chunkTemplate)
+    {
+        Set<String> names = new LinkedHashSet<>();
+        names.add(RAGPromptMessages.DOCUMENTS_ELEMENT);
+        Matcher tag = TAG.matcher(chunkTemplate);
+        while (tag.find()) {
+            names.add(tag.group(1).toLowerCase(Locale.ROOT));
+        }
+        String nameAlternatives = names.stream().map(Pattern::quote).collect(Collectors.joining("|"));
+        return Pattern.compile("<(?=\\s*/?\\s*(?:" + nameAlternatives + ")(?:[\\s/>]|$))", Pattern.CASE_INSENSITIVE);
+    }
+
+    private String protectStructure(String text)
+    {
+        return this.structureTagStart.matcher(text).replaceAll("&lt;");
+    }
+
+    private PagePassages withProtectedStructure(PagePassages page)
+    {
+        List<JoinedPassage> passages = page.passages().stream()
+            .map(passage -> new JoinedPassage(
+                withContent(passage.context(), protectStructure(passage.context().content())), passage.chunks(),
+                passage.separation(), passage.rank()))
+            .toList();
+        return new PagePassages(page.collectionId(), page.documentId(), page.url(), passages, page.leftOutChunks());
     }
 
     private static Use getUse(Context passage, String content)

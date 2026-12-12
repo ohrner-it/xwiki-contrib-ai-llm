@@ -28,7 +28,6 @@ import java.util.UUID;
 import javax.inject.Provider;
 
 import org.apache.commons.lang3.exception.ExceptionUtils;
-import org.apache.commons.lang3.StringUtils;
 import org.apache.commons.lang3.function.FailableConsumer;
 import org.apache.commons.lang3.function.FailableSupplier;
 import org.slf4j.Logger;
@@ -53,7 +52,10 @@ import org.xwiki.model.reference.WikiReference;
 import com.xpn.xwiki.XWikiContext;
 
 /**
- * A filter that adds context from the given collections to the request.
+ * A filter that adds context from the given collections to the request: the context prompt as system message at the
+ * start of the request, merged with the system message of the client when the request starts with one (a first
+ * message of another role, such as {@code developer}, is not merged), and the search results for the last message,
+ * when it is a user message with text, at the start of that message. See {@link RAGPromptMessages}.
  *
  * @version $Id$
  * @since 0.3
@@ -63,22 +65,6 @@ import com.xpn.xwiki.XWikiContext;
 @SuppressWarnings("checkstyle:ClassFanOutComplexity")
 public class RAGChatRequestFilter extends AbstractChatRequestFilter
 {
-    private static final String KEYWARD_STRING = "{{search_results}}";
-    private static final String DEFAULT_CONTEXT_PROMPT = "You are an AI assistant.\n"
-        + "Use the following search results to answer the user's question:\n"
-        + "<documents>\n"
-        + KEYWARD_STRING
-        + "\n</documents>\n"
-        + "If the information is not relevant, inform the user and rely on your general knowledge to answer.\n"
-        + "The answer must be written in the language of the user's question formatted using markdown syntax.\n";
-    private static final String DEFAULT_CHUNK_TEMPLATE = """
-        <document index="{{index}}">
-        <source>{{url}}</source>
-        <document_content>
-        {{content}}
-        </document_content>
-        </document>
-        """;
     private static final String SOURCE_STRING = "%s %n";
     private static final String SIMILARITY_SEARCH_ERROR_MSG = "There was an error during similarity search";
     private static final String ERROR_LOG_FORMAT = "{}: {}";
@@ -92,7 +78,7 @@ public class RAGChatRequestFilter extends AbstractChatRequestFilter
     private final CollectionManager collectionManager;
     private final Provider<XWikiContext> contextProvider;
     private final HybridSearchParameters searchParameters;
-    private final String contextPrompt;
+    private final RAGPromptMessages promptMessages;
     private final String chunkTemplate;
     private final Integer maxSearchResultsLength;
     private final WikiReference wikiReference;
@@ -104,9 +90,11 @@ public class RAGChatRequestFilter extends AbstractChatRequestFilter
      * @param searchParameters the parameters of the search in the collections; the limits count pages whatever the
      *     parameters say, and when neither the semantic nor the keyword search has a limit greater than 0, the limits
      *     are 3 semantic and 7 keyword pages
-     * @param contextPrompt the context prompt
-     * @param chunkTemplate the template of a search result in the context prompt
-     * @param maxSearchResultsLength the maximum length of the search results in the context prompt in characters, or
+     * @param contextPrompt the context prompt: the instructions for the model, where {@code {{search_results}}}
+     *     stands for a reference to the search results in the user message, appended without it; blank for the
+     *     default context prompt
+     * @param chunkTemplate the template of a search result; blank for the default template
+     * @param maxSearchResultsLength the maximum length of the search results in characters, or
      *     {@code null} or 0 or less for no maximum
      * @param wiki the wiki where the filter is defined
      * @param componentManager the component manager to get components from
@@ -121,8 +109,8 @@ public class RAGChatRequestFilter extends AbstractChatRequestFilter
     {
         this.collections = collections;
         this.searchParameters = getSearchParameters(searchParameters);
-        this.contextPrompt = contextPrompt;
-        this.chunkTemplate = StringUtils.isBlank(chunkTemplate) ? DEFAULT_CHUNK_TEMPLATE : chunkTemplate;
+        this.promptMessages = new RAGPromptMessages(contextPrompt);
+        this.chunkTemplate = chunkTemplate;
         this.maxSearchResultsLength = getMaxSearchResultsLength(maxSearchResultsLength);
         this.wikiReference = wiki;
         this.collectionManager = componentManager.getInstance(CollectionManager.class);
@@ -137,7 +125,7 @@ public class RAGChatRequestFilter extends AbstractChatRequestFilter
     {
         this.collections = filter.collections;
         this.searchParameters = getSearchParameters(searchParameters);
-        this.contextPrompt = filter.contextPrompt;
+        this.promptMessages = filter.promptMessages;
         this.chunkTemplate = filter.chunkTemplate;
         this.maxSearchResultsLength = getMaxSearchResultsLength(maxSearchResultsLength);
         this.wikiReference = filter.wikiReference;
@@ -165,6 +153,24 @@ public class RAGChatRequestFilter extends AbstractChatRequestFilter
     }
 
     /**
+     * @return the context prompt of a filter whose context prompt is blank
+     * @since 1.0.2
+     */
+    public static String getDefaultContextPrompt()
+    {
+        return RAGPromptMessages.DEFAULT_CONTEXT_PROMPT;
+    }
+
+    /**
+     * @return the chunk template of a filter whose chunk template is blank
+     * @since 1.0.2
+     */
+    public static String getDefaultChunkTemplate()
+    {
+        return SearchResultsRenderer.DEFAULT_CHUNK_TEMPLATE;
+    }
+
+    /**
      * @param searchParameters the parameters of the search in the collections, with the same defaults as in the
      *     constructor
      * @return a filter like this one, but with the given search parameters
@@ -185,7 +191,7 @@ public class RAGChatRequestFilter extends AbstractChatRequestFilter
     }
 
     /**
-     * @return the maximum length of the search results in the context prompt in characters, or {@code null} for no
+     * @return the maximum length of the search results in characters, or {@code null} for no
      *     maximum
      */
     public Integer getMaxSearchResultsLength()
@@ -220,15 +226,15 @@ public class RAGChatRequestFilter extends AbstractChatRequestFilter
      */
     public RAGTrace trace(ChatCompletionRequest request) throws IndexException
     {
-        String query = getSearchText(request);
+        String query = RAGPromptMessages.getQuestion(request.messages());
         if (query == null) {
-            return new RAGTrace(null, null, addContext(request, render(List.of()).text()).messages());
+            return new RAGTrace(null, null, this.promptMessages.withInstructions(request.messages()));
         }
         HybridSearchTrace search =
             inFilterWiki(() -> this.collectionManager.traceHybridSearch(query, this.collections,
                 this.searchParameters));
         Rendering rendering = render(search.getContexts());
-        return new RAGTrace(search, rendering.searchResults(), addContext(request, rendering.text()).messages());
+        return new RAGTrace(search, rendering.searchResults(), addContext(request, rendering).messages());
     }
 
     @Override
@@ -239,7 +245,7 @@ public class RAGChatRequestFilter extends AbstractChatRequestFilter
         List<Context> searchResults = rendering.searchResults().sent();
 
         // First, modify the request with additional context as needed
-        ChatCompletionRequest modifiedRequest = addContext(request, rendering.text());
+        ChatCompletionRequest modifiedRequest = addContext(request, rendering);
         String sources = extractURLsAndformat(searchResults);
 
         long timestamp = System.currentTimeMillis() / 1000;
@@ -272,7 +278,7 @@ public class RAGChatRequestFilter extends AbstractChatRequestFilter
     {
         Rendering rendering = render(getSearchResults(request));
         List<Context> searchResults = rendering.searchResults().sent();
-        ChatCompletionRequest modifiedRequest = addContext(request, rendering.text());
+        ChatCompletionRequest modifiedRequest = addContext(request, rendering);
         String llmCurrentMemoryState = formatMessages(modifiedRequest.messages());
         ChatCompletionResult response = super.process(modifiedRequest);
         // Get the message from the response and add the context
@@ -297,29 +303,24 @@ public class RAGChatRequestFilter extends AbstractChatRequestFilter
         return sb.toString();
     }
 
-    private ChatCompletionRequest addContext(ChatCompletionRequest request, String searchResults)
+    /**
+     * @param request the request of the client
+     * @param rendering the search results for the question of the request
+     * @return the request with the instructions as system message and, when the request ends with a question, the
+     *     search results in front of the question
+     */
+    private ChatCompletionRequest addContext(ChatCompletionRequest request, Rendering rendering)
     {
-        String effectivePrompt = StringUtils.isBlank(this.contextPrompt) ? DEFAULT_CONTEXT_PROMPT : this.contextPrompt;
-        String updatedContextPrompt;
-        
-        if (effectivePrompt.contains(KEYWARD_STRING)) {
-            updatedContextPrompt = effectivePrompt.replace(KEYWARD_STRING, searchResults);
-        } else {
-            updatedContextPrompt = effectivePrompt + "\n\nRelevant information:\n" + searchResults;
+        List<ChatMessage> messages = this.promptMessages.withInstructions(request.messages());
+        if (RAGPromptMessages.getQuestion(messages) != null) {
+            messages = RAGPromptMessages.withSearchResults(messages, rendering.text());
         }
-        
-        ChatMessage systemMessage = new ChatMessage("system", updatedContextPrompt);
-        List<ChatMessage> messages = new ArrayList<>(request.messages());
-        messages.add(0, systemMessage);
-    
-        return request.but()
-            .messages(messages)
-            .build();
+        return request.but().messages(messages).build();
     }
 
     /**
      * @param chunks the chunks found, ordered by page
-     * @return the search results in the context prompt: the best chunks of each page, the neighbouring ones joined
+     * @return the search results: the best chunks of each page, the neighbouring ones joined
      */
     private Rendering render(List<Context> chunks)
     {
@@ -328,7 +329,7 @@ public class RAGChatRequestFilter extends AbstractChatRequestFilter
 
     private List<Context> getSearchResults(ChatCompletionRequest request)
     {
-        String query = getSearchText(request);
+        String query = RAGPromptMessages.getQuestion(request.messages());
         if (query == null) {
             return Collections.emptyList();
         }
@@ -341,19 +342,6 @@ public class RAGChatRequestFilter extends AbstractChatRequestFilter
             LOGGER.error(ERROR_LOG_FORMAT, SIMILARITY_SEARCH_ERROR_MSG, ExceptionUtils.getRootCauseMessage(e));
             return Collections.emptyList();
         }
-    }
-
-    /**
-     * @return the text to search for: the content of the last message, or {@code null} when there is no message or
-     *     its content is blank
-     */
-    private static String getSearchText(ChatCompletionRequest request)
-    {
-        if (request.messages().isEmpty()) {
-            return null;
-        }
-        String content = request.messages().get(request.messages().size() - 1).getContent();
-        return StringUtils.isBlank(content) ? null : content;
     }
 
     /**
