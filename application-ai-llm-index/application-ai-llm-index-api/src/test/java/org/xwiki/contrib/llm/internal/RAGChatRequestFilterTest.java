@@ -84,6 +84,8 @@ class RAGChatRequestFilterTest
 
     private static final List<String> COLLECTIONS = List.of("handbook");
 
+    private static final String NO_SEARCH = "{\"search\":false,\"questions\":[]}";
+
     private static final String FILTER_WIKI = "filterwiki";
 
     private static final String USER = "user";
@@ -147,8 +149,9 @@ class RAGChatRequestFilterTest
     private RAGChatRequestFilter filter;
 
     /**
-     * Stands in for the filters and the model after the RAG filter: answers the rewriting request with the given
-     * questions and every other request with {@link #ANSWER}, and records the requests.
+     * Stands in for the filters and the model after the RAG filter: answers each rewriting request with the next of
+     * the given rewriting answers, the last one again when there are no more, and every other request with
+     * {@link #ANSWER}, and records the requests.
      */
     private static final class Model implements ChatRequestFilter
     {
@@ -156,11 +159,13 @@ class RAGChatRequestFilterTest
 
         private final List<Boolean> streamed = new ArrayList<>();
 
-        private final String questions;
+        private final List<String> rewritingAnswers;
 
-        Model(String questions)
+        private int rewritings;
+
+        Model(String... rewritingAnswers)
         {
-            this.questions = questions;
+            this.rewritingAnswers = List.of(rewritingAnswers);
         }
 
         @Override
@@ -184,8 +189,10 @@ class RAGChatRequestFilterTest
         {
             this.requests.add(request);
             this.streamed.add(false);
-            String content = QuestionRewriter.RESPONSE_FORMAT.equals(request.responseFormat()) ? this.questions
-                : ANSWER;
+            String content = ANSWER;
+            if (QuestionRewriter.RESPONSE_FORMAT.equals(request.responseFormat())) {
+                content = this.rewritingAnswers.get(Math.min(this.rewritings++, this.rewritingAnswers.size() - 1));
+            }
             return new ChatCompletionResult(null, null, 0, null,
                 List.of(new ChatCompletionChoice(0, new ChatMessage(ASSISTANT, content), "stop")), null);
         }
@@ -208,9 +215,9 @@ class RAGChatRequestFilterTest
             new QuestionRewriting(rewriteQuestions, null), new WikiReference(FILTER_WIKI), this.componentManager);
     }
 
-    private Model connect(RAGChatRequestFilter connected, String questions)
+    private Model connect(RAGChatRequestFilter connected, String... rewritingAnswers)
     {
-        Model model = new Model(questions);
+        Model model = new Model(rewritingAnswers);
         connected.setNext(model);
         return model;
     }
@@ -287,7 +294,7 @@ class RAGChatRequestFilterTest
     @Test
     void lastMessageOfAnotherRoleIsNotSearched() throws Exception
     {
-        Model model = connect(this.filter, null);
+        Model model = connect(this.filter);
         ChatMessage question = new ChatMessage(USER, QUESTION);
         ChatMessage answer = new ChatMessage(ASSISTANT, "Use apt");
 
@@ -301,7 +308,7 @@ class RAGChatRequestFilterTest
     void failedSearchIsSentLikeASearchWithoutResults() throws Exception
     {
         when(this.collectionManager.searchQuestions(any(), any(), any())).thenThrow(new IndexException("Solr is down"));
-        Model model = connect(this.filter, null);
+        Model model = connect(this.filter);
 
         this.filter.process(request(new ChatMessage(USER, QUESTION)));
 
@@ -316,7 +323,7 @@ class RAGChatRequestFilterTest
         found(QUESTION, CHUNK);
         when(this.collectionManager.searchQuestions(List.of(SearchQuestion.of("Fail")), COLLECTIONS, SEARCHED))
             .thenThrow(new IndexException("Solr is down"));
-        Model model = connect(this.filter, null);
+        Model model = connect(this.filter);
         ChatMessage system = new ChatMessage(SYSTEM, "Be brief.");
 
         this.filter.process(request(system, new ChatMessage(USER, QUESTION)));
@@ -335,7 +342,7 @@ class RAGChatRequestFilterTest
     {
         found(QUESTION, CHUNK);
         found("And on a Mac?");
-        Model model = connect(this.filter, null);
+        Model model = connect(this.filter);
         ChatMessage system = new ChatMessage(SYSTEM, "Be brief.");
         ChatMessage question = new ChatMessage(USER, QUESTION);
         ChatMessage answer = new ChatMessage(ASSISTANT, "Use apt.");
@@ -370,7 +377,7 @@ class RAGChatRequestFilterTest
     @Test
     void processWithABlankLastMessageSearchesNothing() throws Exception
     {
-        connect(this.filter, null);
+        connect(this.filter);
 
         this.filter.process(request(new ChatMessage(USER, " ")));
 
@@ -410,7 +417,7 @@ class RAGChatRequestFilterTest
     void traceGivesTheMessagesTheFilterPassesOn() throws Exception
     {
         found(QUESTION, CHUNK);
-        Model model = connect(this.filter, null);
+        Model model = connect(this.filter);
         ChatCompletionRequest request = request(new ChatMessage(USER, "Hello"), new ChatMessage(USER, QUESTION));
 
         this.filter.process(request);
@@ -426,7 +433,7 @@ class RAGChatRequestFilterTest
         Context other = chunk("other", 0, "Or use brew.", null);
         // Ordered by page, then by rank.
         found(QUESTION, second, first, other);
-        Model model = connect(this.filter, null);
+        Model model = connect(this.filter);
 
         ChatCompletionResult result = this.filter.process(request(new ChatMessage(USER, QUESTION)));
 
@@ -476,7 +483,7 @@ class RAGChatRequestFilterTest
     void answerStartsWithTheSources() throws Exception
     {
         found(QUESTION, CHUNK);
-        connect(this.filter, null);
+        connect(this.filter);
 
         ChatCompletionResult result = this.filter.process(request(new ChatMessage(USER, QUESTION)));
 
@@ -487,7 +494,7 @@ class RAGChatRequestFilterTest
     void noSourcesPrefixWhenTheClientAsksForAFormat() throws Exception
     {
         found(QUESTION, CHUNK);
-        connect(this.filter, null);
+        connect(this.filter);
 
         ChatCompletionResult result = this.filter.process(request(new ChatMessage(USER, QUESTION)).but()
             .responseFormat(new ResponseFormat("json_object", null)).build());
@@ -501,7 +508,7 @@ class RAGChatRequestFilterTest
     void streamingSourcesChunkHasNoTextWhenTheClientAsksForAFormat() throws Exception
     {
         found(QUESTION, CHUNK);
-        connect(this.filter, null);
+        connect(this.filter);
         List<ChatCompletionChunk> withFormat = new ArrayList<>();
         List<ChatCompletionChunk> withoutFormat = new ArrayList<>();
         ChatCompletionRequest request = request(new ChatMessage(USER, QUESTION));
@@ -558,15 +565,35 @@ class RAGChatRequestFilterTest
     }
 
     @Test
-    void emptyListOfQuestionsPassesTheQuestionOnWithoutDocuments() throws Exception
+    void noSearchConfirmedBySecondLookPassesTheQuestionOnWithoutDocuments() throws Exception
     {
         RAGChatRequestFilter rewriting = createFilter(true);
-        Model model = connect(rewriting, "{\"search\":false,\"questions\":[]}");
+        Model model = connect(rewriting, NO_SEARCH);
 
         rewriting.process(request(new ChatMessage(USER, "Thanks!")));
 
-        assertEquals(List.of(INSTRUCTIONS, new ChatMessage(USER, "Thanks!")), model.requests.get(1).messages());
+        // Two rewriting requests, then the answer request.
+        assertEquals(3, model.requests.size());
+        assertEquals(model.requests.get(0), model.requests.get(1));
+        assertEquals(List.of(INSTRUCTIONS, new ChatMessage(USER, "Thanks!")), model.requests.get(2).messages());
         verifyNoInteractions(this.collectionManager);
+    }
+
+    @Test
+    void secondLookThatSearchesSearchesItsQuestionsAndTheTraceShowsBothAnswers() throws Exception
+    {
+        RAGChatRequestFilter rewriting = createFilter(true);
+        Model model = connect(rewriting, NO_SEARCH, TWO_QUESTIONS);
+        QuestionsSearchTrace search = found(REWRITTEN, CHUNK);
+
+        RAGTrace trace = rewriting.trace(request(new ChatMessage(USER, QUESTION)));
+
+        assertEquals(REWRITTEN, trace.rewriting().questions());
+        assertEquals(TWO_QUESTIONS, trace.rewriting().answer());
+        assertEquals(false, trace.rewriting().firstLook().search());
+        assertEquals(NO_SEARCH, trace.rewriting().firstLook().answer());
+        assertSame(search, trace.search());
+        assertEquals(2, model.requests.size());
     }
 
     @Test
@@ -654,7 +681,8 @@ class RAGChatRequestFilterTest
         RAGTrace withoutModel = createFilter(true).trace(request);
 
         assertEquals(
-            new Rewriting(null, null, 0, Failure.MODEL_UNAVAILABLE, "No access to the model.", null, 0, null, null),
+            new Rewriting(null, null, 0, Failure.MODEL_UNAVAILABLE, "No access to the model.", null, 0, null, null,
+                null),
             marked.rewriting());
         assertEquals(Failure.MODEL_UNAVAILABLE, withoutModel.rewriting().failure());
         assertEquals("No model follows the filter.", withoutModel.rewriting().failureDetail());

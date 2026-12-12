@@ -82,6 +82,8 @@ class QuestionRewriterTest
         "{\"search\":true,\"questions\":[{\"question\":\"How to configure LDAP in XWiki 17.4?\",\"terms\":[\"XWiki 17.4\",\"LDAP\"],"
             + "\"alternatives\":[\"Active Directory\"]}]}";
 
+    private static final String NO_SEARCH = "{\"search\": false, \"questions\": []}";
+
     private static final SearchQuestion EXPECTED = new SearchQuestion("How to configure LDAP in XWiki 17.4?",
         List.of("XWiki 17.4", "LDAP"), List.of("Active Directory"));
 
@@ -112,13 +114,14 @@ class QuestionRewriterTest
     }
 
     /**
-     * @return a model that records the requests and answers with the given content
+     * @return a model that records the requests and answers each with the next of the given contents, the last one
+     *     with the last content
      */
-    private FailableFunction<ChatCompletionRequest, ChatCompletionResult, IOException> answering(String content)
+    private FailableFunction<ChatCompletionRequest, ChatCompletionResult, IOException> answering(String... contents)
     {
         return request -> {
             this.sent.add(request);
-            return result(content);
+            return result(contents[Math.min(this.sent.size(), contents.length) - 1]);
         };
     }
 
@@ -287,25 +290,122 @@ class QuestionRewriterTest
     @Test
     void validAnswerGivesTheQuestions()
     {
-        assertEquals(new Rewriting(true, List.of(EXPECTED), 0, null, null, ONE_QUESTION, 0, QUESTION_REQUEST, null),
+        assertEquals(
+            new Rewriting(true, List.of(EXPECTED), 0, null, null, ONE_QUESTION, 0, QUESTION_REQUEST, null, null),
             rewrite(ONE_QUESTION));
     }
 
     @Test
-    void decisionNotToSearchMeansNothingToSearch()
+    void decisionNotToSearchMeansNothingToSearchWhenTheSecondLookAgrees()
     {
-        Rewriting rewriting = rewrite("{\"search\": false, \"questions\": []}");
+        Rewriting rewriting = this.rewriter.rewrite(question(), answering(NO_SEARCH, NO_SEARCH));
 
         assertEquals(List.of(), rewriting.questions());
         assertEquals(false, rewriting.search());
         assertNull(rewriting.failure());
+        assertEquals(new Rewriting(false, List.of(), 0, null, null, NO_SEARCH, 0, QUESTION_REQUEST, null, null),
+            rewriting.firstLook());
+    }
+
+    @Test
+    void secondLookSendsTheIdenticalRequestAgain()
+    {
+        this.rewriter.rewrite(question().but().reasoningEffort("low").build(), answering(NO_SEARCH, NO_SEARCH));
+
+        assertEquals(2, this.sent.size());
+        assertEquals(this.sent.get(0), this.sent.get(1));
+    }
+
+    @Test
+    void secondLookThatSearchesGivesItsQuestions()
+    {
+        Rewriting rewriting = this.rewriter.rewrite(question(), answering(NO_SEARCH, ONE_QUESTION));
+
+        assertEquals(new Rewriting(true, List.of(EXPECTED), 0, null, null, ONE_QUESTION, 0, QUESTION_REQUEST, null,
+            new Rewriting(false, List.of(), 0, null, null, NO_SEARCH, 0, QUESTION_REQUEST, null, null)), rewriting);
+        assertLogged(0);
+    }
+
+    @Test
+    void secondLookThatSearchesWithoutQuestionSearchesTheLastMessage()
+    {
+        Rewriting rewriting =
+            this.rewriter.rewrite(question(), answering(NO_SEARCH, "{\"search\": true, \"questions\": []}"));
+
+        assertNull(rewriting.questions());
+        assertEquals(true, rewriting.search());
+        assertNull(rewriting.failure());
+        assertEquals(false, rewriting.firstLook().search());
+    }
+
+    @Test
+    void failedSecondLookSearchesTheLastMessageAndIsLoggedWithoutItsText()
+    {
+        Rewriting rewriting = this.rewriter.rewrite(question(), answering(NO_SEARCH, "secret answer"));
+
+        assertFailure(Failure.INVALID_JSON, rewriting);
+        assertEquals("secret answer", rewriting.answer());
+        assertEquals(NO_SEARCH, rewriting.firstLook().answer());
+        assertEquals(Level.WARN, this.logCapture.getLogEvent(0).getLevel());
+        assertFalse(this.logCapture.getMessage(0).contains("secret"), this.logCapture.getMessage(0));
+        assertLogged(1);
+    }
+
+    @Test
+    void secondLookWithAModelErrorSearchesTheLastMessage()
+    {
+        Rewriting rewriting = this.rewriter.rewrite(question(), request -> {
+            this.sent.add(request);
+            if (this.sent.size() > 1) {
+                throw new RequestError(503, "overloaded");
+            }
+            return result(NO_SEARCH);
+        });
+
+        assertFailure(Failure.MODEL_ERROR, rewriting);
+        assertEquals(false, rewriting.firstLook().search());
+        assertLogged(1);
+    }
+
+    @Test
+    void decisionToSearchMakesNoSecondCall()
+    {
+        Rewriting rewriting = this.rewriter.rewrite(question(), answering(ONE_QUESTION, NO_SEARCH));
+
+        assertEquals(1, this.sent.size());
+        assertEquals(List.of(EXPECTED), rewriting.questions());
+        assertNull(rewriting.firstLook());
+    }
+
+    @Test
+    void failedFirstLookMakesNoSecondCall()
+    {
+        Rewriting rewriting = this.rewriter.rewrite(question(), answering("not JSON", NO_SEARCH));
+
+        assertEquals(1, this.sent.size());
+        assertFailure(Failure.INVALID_JSON, rewriting);
+        assertNull(rewriting.firstLook());
+        assertLogged(1);
+    }
+
+    @Test
+    void eachLookHasTheDurationOfItsCall()
+    {
+        Rewriting rewriting = this.rewriter.rewrite(question(), request -> {
+            this.sent.add(request);
+            this.nanoTime.addAndGet(this.sent.size() == 1 ? 1_000_000_000L : 500_000_000L);
+            return result(this.sent.size() == 1 ? NO_SEARCH : ONE_QUESTION);
+        });
+
+        assertEquals(1000, rewriting.firstLook().durationMillis());
+        assertEquals(500, rewriting.durationMillis());
     }
 
     @Test
     void questionsAreIgnoredWhenTheDecisionIsNotToSearch()
     {
-        Rewriting rewriting =
-            rewrite("{\"search\": false, \"questions\": [{\"question\": \"q\"}, {\"question\": 5}]}");
+        String answer = "{\"search\": false, \"questions\": [{\"question\": \"q\"}, {\"question\": 5}]}";
+        Rewriting rewriting = this.rewriter.rewrite(question(), answering(answer, answer));
 
         assertEquals(List.of(), rewriting.questions());
         assertEquals(false, rewriting.search());
@@ -465,7 +565,8 @@ class QuestionRewriterTest
     {
         Rewriting rewriting = rewrite(answer);
 
-        assertEquals(new Rewriting(null, null, 0, Failure.INVALID_RESULT, detail, answer, 0, QUESTION_REQUEST, null),
+        assertEquals(
+            new Rewriting(null, null, 0, Failure.INVALID_RESULT, detail, answer, 0, QUESTION_REQUEST, null, null),
             rewriting);
         assertTrue(this.logCapture.getMessage(0).contains(detail), this.logCapture.getMessage(0));
     }
@@ -480,7 +581,7 @@ class QuestionRewriterTest
         // The trace has the whole error, the log only the HTTP status: the error of the server can quote the input.
         assertEquals(new Rewriting(null, null, 0, Failure.MODEL_ERROR,
             "RequestError: 400: response_format is not supported for: secret question", null, 0, QUESTION_REQUEST,
-            null), rewriting);
+            null, null), rewriting);
         assertEquals("The model [AI.Models.Assistant] did not rewrite the question for the context search "
             + "(MODEL_ERROR: HTTP status 400), the last message is searched instead.", this.logCapture.getMessage(0));
     }
@@ -512,7 +613,8 @@ class QuestionRewriterTest
     void unavailableModelFailsWithItsReasonLoggedAsDebug()
     {
         assertEquals(
-            new Rewriting(null, null, 0, Failure.MODEL_UNAVAILABLE, "No access to the model.", null, 0, null, null),
+            new Rewriting(null, null, 0, Failure.MODEL_UNAVAILABLE, "No access to the model.", null, 0, null, null,
+                null),
             this.rewriter.unavailable(question(), "No access to the model."));
         // The trace of a model that is not running gets a new rewriter for every request: no warning each time.
         assertEquals(Level.DEBUG, this.logCapture.getLogEvent(0).getLevel());
