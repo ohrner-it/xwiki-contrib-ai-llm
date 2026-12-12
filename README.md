@@ -28,6 +28,7 @@ yet):
 | [LLMAI-246](https://jira.xwiki.org/browse/LLMAI-246) | Improvement | The context search limits count pages, neighbouring chunks of a page are joined without their overlap, and the length of the search results can be limited |
 | [LLMAI-247](https://jira.xwiki.org/browse/LLMAI-247) | Improvement | The search results of the context search are sent with the question in the last user message, as documents; the context prompt is one system message, the same for every question of a conversation, so AI servers can reuse the conversation (prefix caching) |
 | [LLMAI-248](https://jira.xwiki.org/browse/LLMAI-248) | Improvement | Optionally, the model rewrites the question for the context search: a follow-up question is searched with its subject, a message about several things once for each, and a message that needs no information is not searched |
+| [LLMAI-250](https://jira.xwiki.org/browse/LLMAI-250) | Improvement | The chat widget sends only as much of the conversation as fits into the context size of the model, leaving out the oldest messages in a block, and tells the user |
 | LLMAI-TBD | Task | *Add functional, page and JavaScript unit tests*: functional tests (Docker), page tests and JavaScript unit tests |
 | LLMAI-TBD | Improvement | *Restrict which users may use the MCP server*: the MCP configuration can refuse administrators and allow or refuse groups |
 
