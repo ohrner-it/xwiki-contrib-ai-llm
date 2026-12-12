@@ -49,6 +49,7 @@ import org.xwiki.security.authorization.Right;
 
 import com.xpn.xwiki.XWikiContext;
 import com.xpn.xwiki.XWikiException;
+import com.xpn.xwiki.doc.XWikiDocument;
 
 /**
  * Default implementation of {@link RAGTraceResource}.
@@ -102,8 +103,12 @@ public class DefaultRAGTraceResource extends XWikiResource implements RAGTraceRe
             DocumentReference modelReference = getModelReference(wikiName, request);
             RAGChatRequestFilter filter = getAllowedFilter(modelReference, request);
             HybridSearchParameters parameters = getSearchParameters(filter.getSearchParameters(), request);
-            return Response.ok(trace(filter.withSearchParameters(parameters), request, modelReference),
-                MediaType.APPLICATION_JSON).build();
+            RAGChatRequestFilter traced = filter.withSearchParameters(parameters)
+                .withMaxSearchResultsLength(getMaxSearchResultsLength(filter, request));
+            if (request.rewriteQuestions() != null) {
+                traced = traced.withQuestionRewriting(request.rewriteQuestions());
+            }
+            return Response.ok(trace(traced, request, modelReference), MediaType.APPLICATION_JSON).build();
         } catch (TraceError error) {
             String message =
                 this.localization.getTranslationPlain(TRANSLATION_PREFIX + error.reason, error.parameters);
@@ -145,7 +150,7 @@ public class DefaultRAGTraceResource extends XWikiResource implements RAGTraceRe
         if (!this.authorization.hasAccess(Right.EDIT, modelReference)) {
             throw new TraceError(Response.Status.FORBIDDEN, "FORBIDDEN_MODEL", request.model());
         }
-        RAGChatRequestFilter filter = getFilter(modelReference);
+        RAGChatRequestFilter filter = getFilter(request.model(), modelReference);
         if (filter == null) {
             throw new TraceError(Response.Status.NOT_FOUND, "NO_FILTER", request.model());
         }
@@ -176,20 +181,35 @@ public class DefaultRAGTraceResource extends XWikiResource implements RAGTraceRe
             : filterParameters.minSemanticScore();
         try {
             return new HybridSearchParameters(limitSemantic, limitKeyword, filterParameters.locale(),
-                minSemanticScore);
+                minSemanticScore, filterParameters.limitsCountPages());
         } catch (IllegalArgumentException e) {
             throw new TraceError(Response.Status.BAD_REQUEST, "INVALID_MIN_SCORE");
         }
     }
 
     /**
-     * @return the RAG filter of the model, or {@code null} when the model has none, or an inactive one
+     * @return the maximum length of the search results of the filter, or the one of the request; 0 for no maximum
      */
-    private RAGChatRequestFilter getFilter(DocumentReference modelReference) throws XWikiRestException
+    private static Integer getMaxSearchResultsLength(RAGChatRequestFilter filter, RAGTraceRequest request)
+        throws TraceError
+    {
+        Integer result = request.maxSearchResultsLength();
+        if (result == null) {
+            result = filter.getMaxSearchResultsLength();
+        } else if (result < 0) {
+            throw new TraceError(Response.Status.BAD_REQUEST, "INVALID_MAX_LENGTH");
+        }
+        return result;
+    }
+
+    /**
+     * @return the RAG filter of the model, see {@link RAGChatRequestFilterBuilder#getModelFilter(String, XWikiDocument)}
+     */
+    private RAGChatRequestFilter getFilter(String model, DocumentReference modelReference) throws XWikiRestException
     {
         XWikiContext context = getXWikiContext();
         try {
-            return this.filterBuilder.buildFilter(context.getWiki().getDocument(modelReference, context));
+            return this.filterBuilder.getModelFilter(model, context.getWiki().getDocument(modelReference, context));
         } catch (XWikiException e) {
             throw new XWikiRestException(String.format("Failed to load the model page [%s].", modelReference), e);
         }

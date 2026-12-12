@@ -51,6 +51,8 @@ import com.fasterxml.jackson.databind.annotation.JsonNaming;
  * @param reasoningEffort how much effort a reasoning model spends on reasoning before it answers, sent as
  * {@code reasoning_effort}; the accepted values depend on the provider and the model, e.g. {@code none},
  * {@code minimal}, {@code low}, {@code medium} or {@code high} for OpenAI (since 1.0.2)
+ * @param responseFormat the format the answer must have, sent as {@code response_format}, e.g. a JSON schema, or
+ * {@code null} for none (since 1.0.2)
  *
  * @version $Id$
  * @since 0.3
@@ -71,7 +73,8 @@ public record ChatCompletionRequest(
     Double frequencyPenalty,
     Map<String, Integer> logitBias,
     StreamOptions streamOptions,
-    String reasoningEffort
+    String reasoningEffort,
+    ResponseFormat responseFormat
     // Tools are currently missing
 ) {
     /**
@@ -92,7 +95,8 @@ public record ChatCompletionRequest(
             .frequencyPenalty(this.frequencyPenalty())
             .logitBias(this.logitBias())
             .streamOptions(this.streamOptions)
-            .reasoningEffort(this.reasoningEffort);
+            .reasoningEffort(this.reasoningEffort)
+            .responseFormat(this.responseFormat);
 
     }
 
@@ -122,6 +126,8 @@ public record ChatCompletionRequest(
         private Map<String, Integer> logitBias;
         private StreamOptions streamOptions;
         private String reasoningEffort;
+
+        private ResponseFormat responseFormat;
 
         /**
          * @param model the model to use for completion
@@ -261,6 +267,17 @@ public record ChatCompletionRequest(
         }
 
         /**
+         * @param responseFormat the format the answer must have, e.g. a JSON schema; {@code null} for none
+         * @return the builder with the updated response format
+         * @since 1.0.2
+         */
+        public Builder responseFormat(ResponseFormat responseFormat)
+        {
+            this.responseFormat = responseFormat;
+            return this;
+        }
+
+        /**
          * Builds an instance of ChatCompletionRequest with the current settings.
          *
          * @return a new ChatCompletionRequest with the specified settings
@@ -280,7 +297,8 @@ public record ChatCompletionRequest(
                 this.frequencyPenalty,
                 this.logitBias,
                 this.streamOptions,
-                this.reasoningEffort
+                this.reasoningEffort,
+                this.responseFormat
             );
         }
     }

@@ -29,6 +29,8 @@ import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
 import java.util.Base64;
 import java.util.List;
+import java.util.Map;
+import java.util.regex.Pattern;
 
 import org.junit.jupiter.api.AfterAll;
 import org.junit.jupiter.api.BeforeAll;
@@ -38,6 +40,7 @@ import org.openqa.selenium.TimeoutException;
 import org.xwiki.contrib.llm.test.AIFixtures;
 import org.xwiki.contrib.llm.test.OpenAIStubServer;
 import org.xwiki.contrib.llm.test.po.ChatWidgetElement;
+import org.xwiki.contrib.llm.test.po.RAGTraceFormElement;
 import org.xwiki.model.reference.DocumentReference;
 import org.xwiki.model.reference.SpaceReference;
 import org.xwiki.test.docker.junit5.TestConfiguration;
@@ -51,9 +54,15 @@ import com.fasterxml.jackson.databind.ObjectMapper;
 import static org.hamcrest.MatcherAssert.assertThat;
 import static org.hamcrest.Matchers.allOf;
 import static org.hamcrest.Matchers.containsString;
+import static org.hamcrest.Matchers.endsWith;
+import static org.hamcrest.Matchers.greaterThan;
 import static org.hamcrest.Matchers.hasItem;
+import static org.hamcrest.Matchers.lessThanOrEqualTo;
 import static org.hamcrest.Matchers.not;
+import static org.hamcrest.Matchers.startsWith;
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 
 /**
  * Chats with a model that searches a collection of wiki pages for the context of its answers, against an AI server
@@ -78,6 +87,30 @@ class RAGIT
     private static final String ALL_USERS = "XWiki.XWikiAllGroup";
 
     private static final String FACT = "The keeper of the Blauberg lighthouse is called Ottilie.";
+
+    private static final String DUTIES_QUESTION = "What are the duties of the Blauberg lighthouse keeper?";
+
+    private static final String KEEPER_QUESTION = "Who keeps the Blauberg lighthouse?";
+
+    private static final String FOLLOW_UP = "And what is her name?";
+
+    private static final String SYSTEM = "system";
+
+    private static final String USER = "user";
+
+    /** The start of the search results in a user message. */
+    private static final String DOCUMENTS = "<documents>\n";
+
+    /** The text around the search results in the last user message, before the question. */
+    private static final String DOCUMENTS_WRAPPING = "<documents>\n</documents>\n\n";
+
+    private static final List<String> MANUAL_STEPS = List.of(
+        "Step 1: the duties of the Blauberg lighthouse keeper include cleaning the lamp.",
+        "Step 2: the duties of the Blauberg lighthouse keeper include winding the clock.",
+        "Step 3: the duties of the Blauberg lighthouse keeper include logging the ships.",
+        "Step 4: the duties of the Blauberg lighthouse keeper include painting the door.",
+        "Step 5: the duties of the Blauberg lighthouse keeper include checking the fog horn.",
+        "Step 6: the duties of the Blauberg lighthouse keeper include sweeping the stairs.");
 
     private static OpenAIStubServer aiServer;
 
@@ -129,13 +162,18 @@ class RAGIT
         setup.createUserAndLogin("RAGUser", PASSWORD);
         setup.gotoPage(testReference);
         ChatWidgetElement chat = new ChatWidgetElement().open();
-        chat.selectModel("RAG model").setStream(true).send("Who keeps the Blauberg lighthouse?");
+        chat.selectModel("RAG model").setStream(true).send(KEEPER_QUESTION);
 
         // The page found is shown as the source of the answer...
         assertThat(chat.getLastAnswerSources(), hasItem(containsString("/Content/Lighthouse")));
-        assertEquals(OpenAIStubServer.ANSWER_PREFIX + "Who keeps the Blauberg lighthouse?", chat.getLastAnswer());
-        // ... and its content was sent to the model as the context of the question.
-        assertThat(lastSystemMessages(), hasItem(containsString(FACT)));
+        // (The AI server stub answers with the last user message, which starts with the search results.)
+        assertThat(chat.getLastAnswer(), endsWith(KEEPER_QUESTION));
+        // ... and its content was sent to the model with the question, after the instructions in a system message.
+        List<JsonNode> messages = lastRequestMessages();
+        assertEquals(List.of(SYSTEM, USER), messages.stream().map(message -> message.path("role").asText()).toList());
+        assertThat(messages.get(0).path("content").asText(), not(containsString(FACT)));
+        assertThat(lastUserMessage(), allOf(startsWith(DOCUMENTS), containsString(FACT),
+            endsWith("</documents>\n\n" + KEEPER_QUESTION)));
     }
 
     @Test
@@ -153,14 +191,14 @@ class RAGIT
         setup.login("RAGUser", PASSWORD);
         setup.gotoPage(testReference);
         ChatWidgetElement chat = new ChatWidgetElement().open();
-        chat.selectModel("Strict model").setStream(true).send("Who keeps the Blauberg lighthouse?");
+        chat.selectModel("Strict model").setStream(true).send(KEEPER_QUESTION);
         // The model answers without the page as context.
-        assertEquals(OpenAIStubServer.ANSWER_PREFIX + "Who keeps the Blauberg lighthouse?", chat.getLastAnswer());
+        assertThat(chat.getLastAnswer(), endsWith(KEEPER_QUESTION));
         assertEquals(List.of(), chat.getErrors());
-        assertThat(lastSystemMessages(), not(hasItem(containsString(FACT))));
+        assertThat(lastUserMessage(), not(containsString(FACT)));
 
-        chat.selectModel("Lenient model").send("Who keeps the Blauberg lighthouse?");
-        assertThat(lastSystemMessages(), hasItem(containsString(FACT)));
+        chat.selectModel("Lenient model").send(KEEPER_QUESTION);
+        assertThat(lastUserMessage(), containsString(FACT));
     }
 
     private static void addSimilarityOnlyModel(TestUtils setup, DocumentReference page, String title,
@@ -172,18 +210,31 @@ class RAGIT
     }
 
     /**
-     * @return the system messages of the last chat request the AI server received, which carry the context
+     * @return the messages of the last chat request the AI server received
      */
-    private static List<String> lastSystemMessages()
+    private static List<JsonNode> lastRequestMessages()
     {
         List<JsonNode> requests = aiServer.getChatRequests();
-        List<String> systemMessages = new ArrayList<>();
-        for (JsonNode message : requests.get(requests.size() - 1).path("messages")) {
-            if ("system".equals(message.path("role").asText())) {
-                systemMessages.add(message.path("content").asText());
-            }
-        }
-        return systemMessages;
+        return messages(requests.get(requests.size() - 1));
+    }
+
+    private static List<JsonNode> messages(JsonNode request)
+    {
+        List<JsonNode> messages = new ArrayList<>();
+        request.path("messages").forEach(messages::add);
+        return messages;
+    }
+
+    /**
+     * @return the content of the last message of the last chat request the AI server received, which carries the
+     *     search results before the question
+     */
+    private static String lastUserMessage()
+    {
+        List<JsonNode> messages = lastRequestMessages();
+        JsonNode last = messages.get(messages.size() - 1);
+        assertEquals(USER, last.path("role").asText(), messages.toString());
+        return last.path("content").asText();
     }
 
     @Test
@@ -219,14 +270,268 @@ class RAGIT
         new ChatWidgetElement().open().selectModel("Sections model").setStream(true).send("Who is the keeper?");
 
         // The chunk sent as context starts with where it is: the title of the page and the heading of the section.
+        assertThat(lastUserMessage(), allOf(containsString("Lighthouse > Keepers"), containsString(FACT)));
+    }
+
+    @Test
+    @Order(3)
+    void pagesFoundInManyChunksLeaveRoomForOtherPages(TestUtils setup, TestReference testReference) throws Exception
+    {
+        setup.login(ADMIN, PASSWORD);
+        SpaceReference testSpace = testReference.getLastSpaceReference();
+        DocumentReference embeddingModel = new DocumentReference("Embeddings", testSpace);
+        AIFixtures.addEmbeddingModel(setup, embeddingModel, "Stub embeddings", SERVER, "stub-embeddings", ALL_USERS);
+        // A collection of its own pages, in small overlapping chunks.
+        SpaceReference pagesSpace = new SpaceReference("Pages", testSpace);
+        String pagesCollection = "Pages";
+        DocumentReference collection = new DocumentReference("WebHome",
+            new SpaceReference(pagesCollection, new SpaceReference("Collections", new SpaceReference("AI",
+                testReference.getWikiReference()))));
+        setup.createPage(collection, "", "Pages");
+        setup.addObject(collection, "AI.Collections.Code.CollectionsClass", "id", pagesCollection, "documentStore",
+            "xwiki", "embeddingModel", setup.serializeLocalReference(embeddingModel), "documentSpaces",
+            setup.serializeLocalReference(pagesSpace), "chunkingMethod", "maxChars", "chunkingMaxSize", "200",
+            "chunkingOverlapOffset", "60", "rightsCheckMethod", "public", "queryGroups", ALL_USERS);
+        // Every chunk of the manual is more similar to the question than the page with the fact: with a limit of 2
+        // chunks, both would come from the manual. The manual has at most 5 chunks, which a page contributes at most.
+        setup.createPage(new DocumentReference("Manual", pagesSpace), String.join("\n\n", MANUAL_STEPS), "Manual");
+        setup.createPage(new DocumentReference("Keeper", pagesSpace), FACT, "Keeper");
+        waitUntilIndexed(setup, testReference.getWikiReference().getName(), pagesCollection, MANUAL_STEPS.get(5),
+            MANUAL_STEPS.get(5));
+        waitUntilIndexed(setup, testReference.getWikiReference().getName(), pagesCollection, FACT, FACT);
+        DocumentReference pagesModel = new DocumentReference("PagesModel", testSpace);
+        addPagesModel(setup, pagesModel, "Pages model", null);
+        DocumentReference shortModel = new DocumentReference("ShortModel", testSpace);
+        addPagesModel(setup, shortModel, "Short model", "400");
+
+        setup.login("RAGUser", PASSWORD);
+        setup.gotoPage(testReference);
+        ChatWidgetElement chat = new ChatWidgetElement().open();
+        chat.selectModel("Pages model").setStream(true).send(DUTIES_QUESTION);
+
+        // Both pages are in the context, each as one search result: the chunks of the manual are joined, and each
+        // step is there once, in the order of the page.
+        String searchResults = lastUserMessage();
+        assertThat(searchResults, containsString(FACT));
+        assertEquals(2, searchResults.split("<document index=", -1).length - 1, searchResults);
+        int previous = -1;
+        for (String manualStep : MANUAL_STEPS) {
+            assertEquals(1, searchResults.split(Pattern.quote(manualStep), -1).length - 1, searchResults);
+            assertTrue(searchResults.indexOf(manualStep) > previous, searchResults);
+            previous = searchResults.indexOf(manualStep);
+        }
+
+        // With a maximum length, the best page is cut and the other one is left out.
+        chat.selectModel("Short model").send(DUTIES_QUESTION);
+        searchResults = lastUserMessage();
+        assertThat(searchResults.length(),
+            lessThanOrEqualTo(400 + DOCUMENTS_WRAPPING.length() + DUTIES_QUESTION.length()));
+        assertThat(searchResults, allOf(containsString(MANUAL_STEPS.get(0)), not(containsString(FACT))));
+
+        // The trace of the search shows the pages and what became of their passages.
+        setup.login(ADMIN, PASSWORD);
+        JsonNode trace = traceSearch(setup, testReference.getWikiReference().getName(), shortModel);
+        // The system message of the request follows the instructions in one system message.
+        JsonNode traced = trace.path("messages");
+        assertEquals(2, traced.size(), traced.toString());
+        assertEquals(SYSTEM, traced.get(0).path("role").asText());
+        assertThat(traced.get(0).path("content").asText(), endsWith("\n\nBe brief."));
+        JsonNode pages = trace.path("search_results").path("pages");
+        assertEquals(List.of("Manual", "Keeper"), List.of(pageName(pages.get(0)), pageName(pages.get(1))));
+        JsonNode manual = pages.get(0).path("passages");
+        assertEquals(1, manual.size(), pages.toString());
+        assertThat(manual.get(0).path("chunks").size(), greaterThan(1));
+        assertEquals("CUT", manual.get(0).path("use").asText());
+        assertEquals("LEFT_OUT", pages.get(1).path("passages").get(0).path("use").asText());
+
+        setup.gotoPage(shortModel);
+        List<String> uses = new RAGTraceFormElement().search(DUTIES_QUESTION).getPassageUses();
+        assertEquals(2, uses.size(), uses.toString());
+        assertThat(uses.get(0), startsWith("Cut after"));
+        assertThat(uses.get(1), startsWith("Left out"));
+    }
+
+    @Test
+    @Order(4)
+    void followUpQuestionsReuseTheBeginningOfTheRequest(TestUtils setup, TestReference testReference)
+    {
+        // The model of the first scenario, in one conversation.
+        setup.login("RAGUser", PASSWORD);
+        setup.gotoPage(testReference);
+        ChatWidgetElement chat = new ChatWidgetElement().open().selectModel("RAG model").setStream(true);
+        List<String> questions = List.of(KEEPER_QUESTION, DUTIES_QUESTION, "Is the Blauberg lighthouse still lit?");
+        int before = aiServer.getChatRequests().size();
+        for (String question : questions) {
+            chat.send(question);
+        }
+
         List<JsonNode> requests = aiServer.getChatRequests();
-        List<String> systemMessages = new ArrayList<>();
-        for (JsonNode message : requests.get(requests.size() - 1).path("messages")) {
-            if ("system".equals(message.path("role").asText())) {
-                systemMessages.add(message.path("content").asText());
+        assertEquals(before + questions.size(), requests.size());
+        List<List<JsonNode>> stable = new ArrayList<>();
+        for (int i = 0; i < questions.size(); i++) {
+            List<JsonNode> messages = messages(requests.get(before + i));
+            JsonNode last = messages.get(messages.size() - 1);
+            assertThat(last.path("content").asText(), allOf(startsWith(DOCUMENTS), endsWith(questions.get(i))));
+            stable.add(messages.subList(0, messages.size() - 1));
+            // The search results are only in the last message: the chat sends its earlier questions without them.
+            // (The answers of the AI server stub repeat the questions with their search results; the system message
+            // names the <documents> element.)
+            for (JsonNode message : stable.get(i)) {
+                if (!"assistant".equals(message.path("role").asText())) {
+                    assertThat(message.toString(), message.path("content").asText(), not(containsString(DOCUMENTS)));
+                }
             }
         }
-        assertThat(systemMessages, hasItem(allOf(containsString("Lighthouse > Keepers"), containsString(FACT))));
+        // Everything before the last user message is the beginning of the next request.
+        for (int i = 1; i < questions.size(); i++) {
+            List<JsonNode> previous = stable.get(i - 1);
+            List<JsonNode> current = stable.get(i);
+            assertEquals(previous, current.subList(0, previous.size()), "Request " + (i + 1));
+            assertEquals(USER, current.get(previous.size()).path("role").asText());
+            assertEquals(questions.get(i - 1), current.get(previous.size()).path("content").asText());
+        }
+        assertEquals(SYSTEM, stable.get(0).get(0).path("role").asText());
+    }
+
+    @Test
+    @Order(5)
+    void questionsRewrittenByTheModelAreSearched(TestUtils setup, TestReference testReference) throws Exception
+    {
+        // Models of the collection of the first scenario that rewrite the question: a strict one, which finds the page
+        // only for a text close to its own, and a lenient one, which finds it for the question of the first scenario.
+        setup.login(ADMIN, PASSWORD);
+        SpaceReference testSpace = testReference.getLastSpaceReference();
+        DocumentReference strictModel = new DocumentReference("RewritingStrictModel", testSpace);
+        addRewritingModel(setup, strictModel, "Rewriting strict model", "0.95");
+        addRewritingModel(setup, new DocumentReference("RewritingLenientModel", testSpace), "Rewriting lenient model",
+            "0.5");
+        try {
+            setup.login("RAGUser", PASSWORD);
+            setup.gotoPage(testReference);
+            ChatWidgetElement chat = new ChatWidgetElement().open().selectModel("Rewriting strict model")
+                .setStream(true);
+            // The model rewrites every message into the text of the page, which the strict model finds.
+            aiServer.setStructuredAnswer(questions(FACT));
+            chat.send(KEEPER_QUESTION);
+            int before = aiServer.getChatRequests().size();
+            chat.send(FOLLOW_UP);
+
+            // A follow-up question naming neither the lighthouse nor its keeper: it is searched as rewritten.
+            List<JsonNode> requests = aiServer.getChatRequests().subList(before, aiServer.getChatRequests().size());
+            assertEquals(2, requests.size(), requests.toString());
+            JsonNode rewriting = requests.get(0);
+            assertEquals("json_schema", rewriting.path("response_format").path("type").asText());
+            assertFalse(rewriting.has("max_tokens"), rewriting.toString());
+            assertFalse(rewriting.has("temperature"), rewriting.toString());
+            List<JsonNode> rewritingMessages = messages(rewriting);
+            List<JsonNode> answerMessages = messages(requests.get(1));
+            // The rewriting shares the beginning of the request with the answer.
+            assertEquals(answerMessages.subList(0, answerMessages.size() - 1),
+                rewritingMessages.subList(0, rewritingMessages.size() - 1));
+            assertThat(rewritingMessages.get(rewritingMessages.size() - 1).path("content").asText(),
+                startsWith(FOLLOW_UP + "\n\nSearch step: "));
+            assertThat(lastUserMessage(), allOf(startsWith(DOCUMENTS), containsString(FACT), endsWith(FOLLOW_UP)));
+
+            // A message that needs no search is sent without search results.
+            aiServer.setStructuredAnswer("{\"questions\": []}");
+            chat.send("Thanks!");
+            assertEquals("Thanks!", lastUserMessage());
+
+            // When the answer of the model is not valid, the last message is searched as it is.
+            aiServer.setStructuredAnswer("This is not JSON.");
+            chat.selectModel("Rewriting lenient model").send(KEEPER_QUESTION);
+            assertThat(lastUserMessage(), allOf(containsString(FACT), endsWith(KEEPER_QUESTION)));
+            assertEquals(List.of(), chat.getErrors());
+
+            // The trace shows the failure and the answer of the model.
+            setup.login(ADMIN, PASSWORD);
+            JsonNode trace = traceSearch(setup, testReference.getWikiReference().getName(), strictModel,
+                List.of(Map.of("role", USER, "content", FOLLOW_UP)));
+            assertEquals("INVALID_JSON", trace.path("rewriting").path("failure").asText(), trace.toString());
+            assertEquals("This is not JSON.", trace.path("rewriting").path("answer").asText());
+            assertEquals(FOLLOW_UP, trace.path("search").path("searches").get(0).path("question").path("text")
+                .asText());
+
+            // The search test shows the questions of the model, and can do without them.
+            aiServer.setStructuredAnswer(questions(FACT));
+            setup.gotoPage(strictModel);
+            RAGTraceFormElement form = new RAGTraceFormElement();
+            assertEquals(List.of(FACT), form.setRewriteQuestions(true).search(FOLLOW_UP).getRewrittenQuestions());
+            int beforeSearch = aiServer.getChatRequests().size();
+            setup.gotoPage(strictModel);
+            assertEquals(List.of(), new RAGTraceFormElement().setRewriteQuestions(false).search(FOLLOW_UP)
+                .getRewrittenQuestions());
+            assertEquals(beforeSearch, aiServer.getChatRequests().size());
+        } finally {
+            aiServer.setStructuredAnswer(null);
+        }
+    }
+
+    private static void addRewritingModel(TestUtils setup, DocumentReference page, String title,
+        String minimumScore)
+    {
+        AIFixtures.addChatModel(setup, page, title, SERVER, "stub-chat", ALL_USERS);
+        setup.addObject(page, "AI.Code.RAGChatRequestFilterClass", "collections", COLLECTION, "maxResults", "3",
+            "maxKeywordResults", "0", "minSemanticScore", minimumScore, "rewriteQuestions", "1");
+    }
+
+    /**
+     * @return the answer of the rewriting with one question, with the name of the lighthouse as exact term
+     */
+    private static String questions(String question) throws IOException
+    {
+        return new ObjectMapper().writeValueAsString(Map.of("questions",
+            List.of(Map.of("question", question, "terms", List.of("Blauberg"), "alternatives", List.of()))));
+    }
+
+    private static void addPagesModel(TestUtils setup, DocumentReference page, String title, String maxLength)
+    {
+        AIFixtures.addChatModel(setup, page, title, SERVER, "stub-chat", ALL_USERS);
+        List<Object> properties = new ArrayList<>(List.of("collections", "Pages", "maxResults", "2",
+            "maxKeywordResults", "0"));
+        if (maxLength != null) {
+            properties.addAll(List.of("maxSearchResultsLength", maxLength));
+        }
+        setup.addObject(page, "AI.Code.RAGChatRequestFilterClass", properties.toArray());
+    }
+
+    private static String pageName(JsonNode page)
+    {
+        String documentId = page.path("document_id").asText();
+        // The identifier of a page of the wiki ends with its name and, after a semicolon, its language.
+        return documentId.substring(documentId.lastIndexOf('.') + 1, documentId.indexOf(';'));
+    }
+
+    /**
+     * @return the trace of the search of the model for {@link #DUTIES_QUESTION} after a system message, by the REST
+     *     resource of the trace
+     */
+    private static JsonNode traceSearch(TestUtils setup, String wiki, DocumentReference model) throws IOException
+    {
+        return traceSearch(setup, wiki, model, List.of(Map.of("role", SYSTEM, "content", "Be brief."),
+            Map.of("role", USER, "content", DUTIES_QUESTION)));
+    }
+
+    /**
+     * @return the trace of the search of the model for the given messages, by the REST resource of the trace
+     */
+    private static JsonNode traceSearch(TestUtils setup, String wiki, DocumentReference model,
+        List<Map<String, String>> messages) throws IOException
+    {
+        HttpClient client = HttpClient.newHttpClient();
+        ObjectMapper objectMapper = new ObjectMapper();
+        String body = objectMapper.writeValueAsString(Map.of("model", setup.serializeLocalReference(model),
+            "messages", messages));
+        HttpRequest request = HttpRequest.newBuilder(URI.create(setup.rest().getBaseURL() + "/wikis/" + wiki
+                + "/aiLLM/v1/rag-trace"))
+            .header("Accept", "application/json").header("Content-Type", "application/json")
+            .header("Authorization", credentials()).POST(HttpRequest.BodyPublishers.ofString(body)).build();
+        return objectMapper.readTree(send(client, request));
+    }
+
+    private static String credentials()
+    {
+        return "Basic " + Base64.getEncoder().encodeToString((ADMIN + ":" + PASSWORD).getBytes(StandardCharsets.UTF_8));
     }
 
     /**
@@ -238,9 +543,22 @@ class RAGIT
      */
     private static void waitUntilIndexed(TestUtils setup, String wiki, String collectionId, String query)
     {
+        waitUntilIndexed(setup, wiki, collectionId, query, FACT);
+    }
+
+    /**
+     * Waits until a search of the collection finds a text: the pages of a collection are indexed in the background.
+     *
+     * @param wiki the wiki of the collection
+     * @param collectionId the collection to search, as the collection administrator
+     * @param query the text to search
+     * @param expected the text a chunk found must contain
+     */
+    private static void waitUntilIndexed(TestUtils setup, String wiki, String collectionId, String query,
+        String expected)
+    {
         HttpClient client = HttpClient.newHttpClient();
-        String credentials = "Basic "
-            + Base64.getEncoder().encodeToString((ADMIN + ":" + PASSWORD).getBytes(StandardCharsets.UTF_8));
+        String credentials = credentials();
         String aiLLM = setup.rest().getBaseURL() + "/wikis/" + wiki + "/aiLLM/";
         HttpRequest search = HttpRequest.newBuilder(URI.create(aiLLM + "search?collection=" + collectionId + "&query="
                 + URLEncoder.encode(query, StandardCharsets.UTF_8)))
@@ -250,7 +568,7 @@ class RAGIT
         try {
             setup.getDriver().waitUntilCondition(driver -> {
                 lastResults[0] = send(client, search);
-                return foundFact(lastResults[0]);
+                return found(lastResults[0], expected);
             }, 60);
         } catch (TimeoutException e) {
             HttpRequest collection = HttpRequest.newBuilder(URI.create(aiLLM + "collections/" + collectionId))
@@ -262,13 +580,14 @@ class RAGIT
 
     /**
      * @param searchResults the JSON results of a search: a list of contexts, with their content
-     * @return whether a result holds the fact
+     * @param expected the text to find
+     * @return whether a result holds the text
      */
-    private static boolean foundFact(String searchResults)
+    private static boolean found(String searchResults, String expected)
     {
         try {
             for (JsonNode result : new ObjectMapper().readTree(searchResults)) {
-                if (result.path("content").asText().contains(FACT)) {
+                if (result.path("content").asText().contains(expected)) {
                     return true;
                 }
             }

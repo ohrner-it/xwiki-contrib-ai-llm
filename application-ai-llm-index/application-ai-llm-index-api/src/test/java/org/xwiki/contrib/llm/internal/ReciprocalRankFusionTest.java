@@ -19,13 +19,22 @@
  */
 package org.xwiki.contrib.llm.internal;
 
+import java.util.Arrays;
 import java.util.List;
 
 import org.junit.jupiter.api.Test;
+import org.xwiki.contrib.llm.HybridSearchParameters;
+import org.xwiki.contrib.llm.HybridSearchTrace;
+import org.xwiki.contrib.llm.HybridSearchTrace.LeftOut;
+import org.xwiki.contrib.llm.HybridSearchTrace.PageResult;
 import org.xwiki.contrib.llm.HybridSearchTrace.Result;
+import org.xwiki.contrib.llm.QuestionsSearchTrace;
+import org.xwiki.contrib.llm.QuestionsSearchTrace.MergedPage;
+import org.xwiki.contrib.llm.SearchQuestion;
 import org.xwiki.contrib.llm.openai.Context;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertSame;
 
 /**
@@ -38,6 +47,13 @@ class ReciprocalRankFusionTest
     private static final double RANK_1 = 1.0 / 61;
 
     private static final double RANK_2 = 1.0 / 62;
+
+    private static final double RANK_3 = 1.0 / 63;
+
+    /**
+     * Limits of 5 pages for each search: at most 10 pages in the merged result.
+     */
+    private static final HybridSearchParameters PAGES = new HybridSearchParameters(5, 5, null, 0, true);
 
     private static List<Context> fuseContexts(List<Context> semanticResults, List<Context> keywordResults)
     {
@@ -168,5 +184,172 @@ class ReciprocalRankFusionTest
         assertEquals(List.of(new Result(first, RANK_1, null, null, 1, RANK_1),
             new Result(second, RANK_2, null, null, 2, RANK_2)),
             ReciprocalRankFusion.fuse(List.of(), List.of(first, repeated, second)));
+    }
+
+    @Test
+    void pagesAreRankedByTheirPositionAmongThePagesOfEachSearch()
+    {
+        Context a1 = page("a", "a1");
+        Context a2 = page("a", "a2");
+        Context a3 = page("a", "a3");
+        Context b1 = page("b", "b1");
+        Context b2 = page("b", "b2");
+
+        // Page a has the best chunks of the semantic search, page b is first in the keyword search and second in the
+        // semantic search. Counted by chunks, b would have rank 4 in the semantic search; among pages it is second.
+        List<PageResult> pages = ReciprocalRankFusion.fusePages(List.of(a1, a2, a3, b1), List.of(b2, a3));
+
+        assertEquals(List.of(new PageResult("collection", "a", "url-a", RANK_1 + RANK_2, 1, RANK_1, 2, RANK_2),
+            new PageResult("collection", "b", "url-b", RANK_2 + RANK_1, 2, RANK_2, 1, RANK_1)), pages);
+    }
+
+    @Test
+    void pageFoundByOneSearchOnlyHasOneRank()
+    {
+        List<PageResult> pages = ReciprocalRankFusion.fusePages(List.of(page("a", "a1")), List.of());
+
+        assertEquals(List.of(new PageResult("collection", "a", "url-a", RANK_1, 1, RANK_1, null, null)), pages);
+    }
+
+    private static Context page(String document, String content)
+    {
+        return new Context("collection", document, null, "url-" + document, content, 0.5, null);
+    }
+
+    @Test
+    void mergedPageScoreIsTheSumOfItsScoresInTheQuestions()
+    {
+        Context a1 = page("a", "a1");
+        Context b1 = page("b", "b1");
+        Context c1 = page("c", "c1");
+        // Question 1: page a first in both of its searches, page b second in one; question 2: page b first, page c
+        // second, each in one search. The sums are those of a fusion of all four lists.
+        HybridSearchTrace first = search(PAGES, List.of(result(a1, 2 * RANK_1), result(b1, RANK_2)),
+            List.of(pageResult("a", 2 * RANK_1), pageResult("b", RANK_2)));
+        HybridSearchTrace second = search(PAGES, List.of(result(b1, RANK_1), result(c1, RANK_2)),
+            List.of(pageResult("b", RANK_1), pageResult("c", RANK_2)));
+
+        QuestionsSearchTrace merged = ReciprocalRankFusion.mergeQuestions(List.of(first, second), PAGES);
+
+        assertEquals(List.of(mergedPage("a", 2 * RANK_1, null, 2 * RANK_1, null),
+            mergedPage("b", RANK_2 + RANK_1, null, RANK_2, RANK_1), mergedPage("c", RANK_2, null, null, RANK_2)),
+            merged.pages());
+        assertEquals(List.of(a1, b1, c1), merged.results());
+        assertEquals(List.of(first, second), merged.searches());
+    }
+
+    @Test
+    void pagesBeyondTheSumOfTheLimitsAreLeftOutWithTheirChunks()
+    {
+        HybridSearchParameters parameters = new HybridSearchParameters(1, 1, null, 0, true);
+        Context a1 = page("a", "a1");
+        Context b1 = page("b", "b1");
+        Context c1 = page("c", "c1");
+        HybridSearchTrace first = search(parameters, List.of(result(a1, RANK_1), result(b1, RANK_2)),
+            List.of(pageResult("a", RANK_1), pageResult("b", RANK_2)));
+        HybridSearchTrace second = search(parameters, List.of(result(c1, RANK_3)), List.of(pageResult("c", RANK_3)));
+
+        QuestionsSearchTrace merged = ReciprocalRankFusion.mergeQuestions(List.of(first, second), parameters);
+
+        assertEquals(List.of(mergedPage("a", RANK_1, null, RANK_1, null), mergedPage("b", RANK_2, null, RANK_2, null),
+            mergedPage("c", RANK_3, LeftOut.PAGE_LIMIT, null, RANK_3)), merged.pages());
+        assertEquals(List.of(a1, b1), merged.results());
+    }
+
+    @Test
+    void bestPageOfEachQuestionIsKept()
+    {
+        HybridSearchParameters parameters = new HybridSearchParameters(1, 1, null, 0, true);
+        HybridSearchTrace first = search(parameters, List.of(result(page("a", "a1"), RANK_1),
+            result(page("b", "b1"), RANK_2)), List.of(pageResult("a", RANK_1), pageResult("b", RANK_2)));
+        HybridSearchTrace second = search(parameters, List.of(result(page("c", "c1"), RANK_1)),
+            List.of(pageResult("c", RANK_1)));
+
+        QuestionsSearchTrace merged = ReciprocalRankFusion.mergeQuestions(List.of(first, second), parameters);
+
+        assertEquals(List.of("a", "c", "b"), merged.pages().stream().map(MergedPage::documentId).toList());
+        assertEquals(LeftOut.PAGE_LIMIT, merged.pages().get(2).leftOut());
+    }
+
+    @Test
+    void chunksOfAPageFollowTheirMergedScore()
+    {
+        Context a1 = page("a", "a1");
+        Context a2 = page("a", "a2");
+        HybridSearchTrace first = search(PAGES, List.of(result(a1, RANK_1), result(a2, RANK_2)),
+            List.of(pageResult("a", RANK_1)));
+        HybridSearchTrace second = search(PAGES, List.of(result(a2, RANK_1)), List.of(pageResult("a", RANK_1)));
+
+        QuestionsSearchTrace merged = ReciprocalRankFusion.mergeQuestions(List.of(first, second), PAGES);
+
+        // a2 has RANK_2 + RANK_1, more than RANK_1 of a1.
+        assertEquals(List.of(a2, a1), merged.results());
+    }
+
+    @Test
+    void contentFoundByTwoQuestionsIsKeptOnceAsTheInstanceMetFirst()
+    {
+        Context fromFirst = page("a", "shared");
+        Context fromSecond = new Context("collection", "a", null, "url-a", "shared", 0.9, null);
+        HybridSearchTrace first = search(PAGES, List.of(result(fromFirst, RANK_1)), List.of(pageResult("a", RANK_1)));
+        HybridSearchTrace second =
+            search(PAGES, List.of(result(fromSecond, RANK_1)), List.of(pageResult("a", RANK_1)));
+
+        QuestionsSearchTrace merged = ReciprocalRankFusion.mergeQuestions(List.of(first, second), PAGES);
+
+        assertEquals(1, merged.results().size());
+        assertSame(fromFirst, merged.results().get(0));
+    }
+
+    @Test
+    void oneQuestionKeepsItsPagesAndResults()
+    {
+        Context a1 = page("a", "a1");
+        Context b1 = page("b", "b1");
+        HybridSearchTrace only = search(PAGES, List.of(result(b1, RANK_1), result(a1, RANK_2)),
+            List.of(pageResult("b", RANK_1), pageResult("a", RANK_2)));
+
+        QuestionsSearchTrace merged = ReciprocalRankFusion.mergeQuestions(List.of(only), PAGES);
+
+        assertEquals(List.of(mergedPage("b", RANK_1, null, RANK_1), mergedPage("a", RANK_2, null, RANK_2)),
+            merged.pages());
+        assertEquals(List.of(b1, a1), merged.results());
+    }
+
+    @Test
+    void chunkSearchesAreMergedByTheSumOfTheChunkScoresWithoutPages()
+    {
+        HybridSearchParameters chunks = new HybridSearchParameters(5, 5, null, 0, false);
+        Context x = page("a", "x");
+        Context y = page("b", "y");
+        HybridSearchTrace first = search(chunks, List.of(result(x, RANK_1), result(y, RANK_2)), null);
+        HybridSearchTrace second = search(chunks, List.of(result(y, RANK_1)), null);
+
+        QuestionsSearchTrace merged = ReciprocalRankFusion.mergeQuestions(List.of(first, second), chunks);
+
+        assertNull(merged.pages());
+        assertEquals(List.of(y, x), merged.results());
+    }
+
+    private static HybridSearchTrace search(HybridSearchParameters parameters, List<Result> results,
+        List<PageResult> pages)
+    {
+        return new HybridSearchTrace(SearchQuestion.of("question"), parameters, List.of("collection"), List.of(),
+            null, null, results, pages);
+    }
+
+    private static Result result(Context context, double score)
+    {
+        return new Result(context, score, null, null, null, null);
+    }
+
+    private static PageResult pageResult(String document, double score)
+    {
+        return new PageResult("collection", document, "url-" + document, score, null, null, null, null);
+    }
+
+    private static MergedPage mergedPage(String document, double score, LeftOut leftOut, Double... scores)
+    {
+        return new MergedPage("collection", document, "url-" + document, score, Arrays.asList(scores), leftOut);
     }
 }

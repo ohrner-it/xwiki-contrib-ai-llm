@@ -19,6 +19,8 @@
  */
 package org.xwiki.contrib.llm.internal.rest;
 
+import java.io.IOException;
+import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
 
@@ -30,15 +32,23 @@ import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.RegisterExtension;
 import org.mockito.Mock;
+import org.apache.commons.lang3.function.FailableConsumer;
 import org.xwiki.component.manager.ComponentManager;
+import org.xwiki.contrib.llm.ChatRequestFilter;
 import org.xwiki.contrib.llm.CollectionManager;
 import org.xwiki.contrib.llm.HybridSearchParameters;
-import org.xwiki.contrib.llm.HybridSearchTrace;
 import org.xwiki.contrib.llm.IndexException;
+import org.xwiki.contrib.llm.QuestionsSearchTrace;
+import org.xwiki.contrib.llm.SearchQuestion;
 import org.xwiki.contrib.llm.internal.RAGChatRequestFilter;
 import org.xwiki.contrib.llm.internal.RAGChatRequestFilterBuilder;
+import org.xwiki.contrib.llm.openai.ChatCompletionChoice;
+import org.xwiki.contrib.llm.openai.ChatCompletionChunk;
+import org.xwiki.contrib.llm.openai.ChatCompletionRequest;
+import org.xwiki.contrib.llm.openai.ChatCompletionResult;
 import org.xwiki.contrib.llm.openai.ChatMessage;
 import org.xwiki.contrib.llm.rest.RAGTrace;
+import org.xwiki.contrib.llm.rest.RAGTrace.Rewriting.Failure;
 import org.xwiki.contrib.llm.rest.RAGTraceRequest;
 import org.xwiki.localization.ContextualLocalizationManager;
 import org.xwiki.model.reference.DocumentReference;
@@ -59,8 +69,11 @@ import com.xpn.xwiki.XWikiContext;
 import com.xpn.xwiki.doc.XWikiDocument;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertNotNull;
+import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyString;
+import static org.mockito.Mockito.doReturn;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.verifyNoInteractions;
@@ -92,9 +105,19 @@ class DefaultRAGTraceResourceTest
 
     private static final List<ChatMessage> MESSAGES = List.of(new ChatMessage("user", QUESTION));
 
-    private static final HybridSearchParameters FILTER_PARAMETERS = new HybridSearchParameters(2, 4, null, 0.3);
+    private static final HybridSearchParameters FILTER_PARAMETERS = new HybridSearchParameters(2, 4, null, 0.3, false);
+
+    /**
+     * The parameters the filter searches with: its limits always count pages.
+     */
+    private static final HybridSearchParameters SEARCHED = new HybridSearchParameters(2, 4, null, 0.3, true);
 
     private static final String REASON = "reason";
+
+    private static final String NO_ACCESS =
+        "User [XWiki.Alice] does not have access to chat model [AI.Models.Assistant].";
+
+    private static final List<SearchQuestion> LAST_MESSAGE = List.of(SearchQuestion.of(QUESTION));
 
     @RegisterExtension
     private LogCaptureExtension logCapture = new LogCaptureExtension(LogLevel.WARN);
@@ -123,6 +146,37 @@ class DefaultRAGTraceResourceTest
 
     @MockComponent
     private SecurityConfiguration securityConfiguration;
+
+    private ComponentManager filterComponentManager;
+
+    /**
+     * Stands in for the model after the RAG filter of a running model: answers the rewriting with one question.
+     */
+    private static final class Model implements ChatRequestFilter
+    {
+        private final List<ChatCompletionRequest> requests = new ArrayList<>();
+
+        @Override
+        public void setNext(ChatRequestFilter next)
+        {
+            // The last one.
+        }
+
+        @Override
+        public void processStreaming(ChatCompletionRequest request,
+            FailableConsumer<ChatCompletionChunk, IOException> consumer)
+        {
+            this.requests.add(request);
+        }
+
+        @Override
+        public ChatCompletionResult process(ChatCompletionRequest request)
+        {
+            this.requests.add(request);
+            return new ChatCompletionResult(null, null, 0, null, List.of(new ChatCompletionChoice(0,
+                new ChatMessage("assistant", "{\"questions\":[{\"question\":\"Installing zsh\"}]}"), "stop")), null);
+        }
+    }
 
     @Mock
     private XWiki xwiki;
@@ -154,21 +208,52 @@ class DefaultRAGTraceResourceTest
         when(this.localization.getTranslationPlain(anyString(), any(Object[].class)))
             .then(invocation -> invocation.getArgument(0));
 
-        ComponentManager componentManager = mock();
-        when(componentManager.getInstance(CollectionManager.class)).thenReturn(this.collectionManager);
-        when(componentManager.getInstance(XWikiContext.TYPE_PROVIDER)).thenReturn(this.contextProvider);
-        RAGChatRequestFilter filter = new RAGChatRequestFilter(List.of(COLLECTION), FILTER_PARAMETERS, null, null,
-            new WikiReference(WIKI), componentManager);
-        when(this.filterBuilder.buildFilter(this.modelDocument)).thenReturn(filter);
-        when(this.collectionManager.traceHybridSearch(any(), any(), any())).then(invocation -> new HybridSearchTrace(
-            invocation.getArgument(0), invocation.getArgument(2), List.of(COLLECTION), List.of(), null, null,
-            List.of()));
+        this.filterComponentManager = mock();
+        when(this.filterComponentManager.getInstance(CollectionManager.class)).thenReturn(this.collectionManager);
+        when(this.filterComponentManager.getInstance(XWikiContext.TYPE_PROVIDER)).thenReturn(this.contextProvider);
+        // Unless a test says otherwise, the model is not running, or not usable by the current user: the filter is
+        // the one of the page.
+        RAGChatRequestFilter pageFilter = createFilter(false).withUnavailableModel(NO_ACCESS);
+        when(this.filterBuilder.getModelFilter(MODEL, this.modelDocument)).thenReturn(pageFilter);
+        when(this.collectionManager.searchQuestions(any(), any(), any()))
+            .thenReturn(new QuestionsSearchTrace(List.of(), List.of(), List.of()));
+    }
+
+    private RAGChatRequestFilter createFilter(boolean rewriteQuestions) throws Exception
+    {
+        return new RAGChatRequestFilter(List.of(COLLECTION), FILTER_PARAMETERS, null, null, null, rewriteQuestions,
+            new WikiReference(WIKI), this.filterComponentManager);
+    }
+
+    /**
+     * Lets the model run with the given RAG filter, connected to a model that rewrites questions.
+     */
+    private Model runModel(RAGChatRequestFilter filter) throws Exception
+    {
+        Model model = new Model();
+        filter.setNext(model);
+        doReturn(filter).when(this.filterBuilder).getModelFilter(MODEL, this.modelDocument);
+        return model;
+    }
+
+    private RAGTrace traceRewriting(Boolean rewriteQuestions) throws Exception
+    {
+        Response response = this.resource.trace(WIKI,
+            new RAGTraceRequest(MODEL, MESSAGES, null, null, null, null, rewriteQuestions));
+        assertEquals(200, response.getStatus());
+        return (RAGTrace) response.getEntity();
     }
 
     private Response trace(Integer limitSemantic, Integer limitKeyword, Double minSemanticScore) throws Exception
     {
         return this.resource.trace(WIKI,
-            new RAGTraceRequest(MODEL, MESSAGES, limitSemantic, limitKeyword, minSemanticScore));
+            new RAGTraceRequest(MODEL, MESSAGES, limitSemantic, limitKeyword, minSemanticScore, null, null));
+    }
+
+    private Response traceWithMaximumLength(Integer maxSearchResultsLength) throws Exception
+    {
+        return this.resource.trace(WIKI,
+            new RAGTraceRequest(MODEL, MESSAGES, null, null, null, maxSearchResultsLength, null));
     }
 
     private static Object reason(Response response)
@@ -179,10 +264,8 @@ class DefaultRAGTraceResourceTest
     @Test
     void traceUsesTheParametersOfTheFilter() throws Exception
     {
-        HybridSearchTrace search =
-            new HybridSearchTrace(QUESTION, FILTER_PARAMETERS, List.of(COLLECTION), List.of(), null, null, List.of());
-        when(this.collectionManager.traceHybridSearch(QUESTION, List.of(COLLECTION), FILTER_PARAMETERS))
-            .thenReturn(search);
+        QuestionsSearchTrace search = new QuestionsSearchTrace(List.of(), List.of(), List.of());
+        when(this.collectionManager.searchQuestions(LAST_MESSAGE, List.of(COLLECTION), SEARCHED)).thenReturn(search);
 
         Response response = trace(null, null, null);
 
@@ -196,14 +279,33 @@ class DefaultRAGTraceResourceTest
     {
         trace(5, 0, 0.6);
 
-        verify(this.collectionManager).traceHybridSearch(QUESTION, List.of(COLLECTION),
-            new HybridSearchParameters(5, 0, null, 0.6));
+        // Like the chat, the trace searches with limits that count pages.
+        verify(this.collectionManager).searchQuestions(LAST_MESSAGE, List.of(COLLECTION),
+            new HybridSearchParameters(5, 0, null, 0.6, true));
+    }
+
+    @Test
+    void traceReplacesTheMaximumLengthOfTheSearchResults() throws Exception
+    {
+        assertEquals(50, ((RAGTrace) traceWithMaximumLength(50).getEntity()).searchResults().maxLength());
+        // 0 is no maximum, as for the filter.
+        assertNull(((RAGTrace) traceWithMaximumLength(0).getEntity()).searchResults().maxLength());
+        assertNull(((RAGTrace) traceWithMaximumLength(null).getEntity()).searchResults().maxLength());
+    }
+
+    @Test
+    void negativeMaximumLengthIsInvalid() throws Exception
+    {
+        Response response = traceWithMaximumLength(-1);
+
+        assertEquals(400, response.getStatus());
+        assertEquals("INVALID_MAX_LENGTH", reason(response));
     }
 
     @Test
     void traceWithoutModelIsInvalid() throws Exception
     {
-        Response response = this.resource.trace(WIKI, new RAGTraceRequest(" ", MESSAGES, null, null, null));
+        Response response = this.resource.trace(WIKI, new RAGTraceRequest(" ", MESSAGES, null, null, null, null, null));
 
         assertEquals(400, response.getStatus());
         assertEquals("INVALID_REQUEST", reason(response));
@@ -213,7 +315,7 @@ class DefaultRAGTraceResourceTest
     @Test
     void traceWithoutMessagesIsInvalid() throws Exception
     {
-        Response response = this.resource.trace(WIKI, new RAGTraceRequest(MODEL, null, null, null, null));
+        Response response = this.resource.trace(WIKI, new RAGTraceRequest(MODEL, null, null, null, null, null, null));
 
         assertEquals(400, response.getStatus());
         assertEquals("INVALID_REQUEST", reason(response));
@@ -234,7 +336,7 @@ class DefaultRAGTraceResourceTest
     @Test
     void traceRequiresAnActiveRAGFilter() throws Exception
     {
-        when(this.filterBuilder.buildFilter(this.modelDocument)).thenReturn(null);
+        when(this.filterBuilder.getModelFilter(MODEL, this.modelDocument)).thenReturn(null);
 
         Response response = trace(null, null, null);
 
@@ -285,7 +387,7 @@ class DefaultRAGTraceResourceTest
     @Test
     void traceReportsAFailedSearch() throws Exception
     {
-        when(this.collectionManager.traceHybridSearch(any(), any(), any()))
+        when(this.collectionManager.searchQuestions(any(), any(), any()))
             .thenThrow(new IndexException("Search failed", new IllegalStateException("Solr is down")));
 
         Response response = trace(null, null, null);
@@ -296,5 +398,50 @@ class DefaultRAGTraceResourceTest
             "IllegalStateException: Solr is down");
         assertEquals("Failed to trace the RAG filter of the model [subwiki:AI.Models.Assistant]",
             this.logCapture.getMessage(0));
+    }
+
+    @Test
+    void traceUsesTheFilterOfTheRunningModelWhichCallsTheModelForTheRewritingOnly() throws Exception
+    {
+        Model model = runModel(createFilter(true));
+
+        RAGTrace trace = traceRewriting(null);
+
+        assertEquals(List.of(SearchQuestion.of("Installing zsh")), trace.rewriting().questions());
+        assertEquals(1, model.requests.size());
+        verify(this.collectionManager).searchQuestions(List.of(SearchQuestion.of("Installing zsh")),
+            List.of(COLLECTION), SEARCHED);
+    }
+
+    @Test
+    void requestSwitchesTheRewritingOnAndOff() throws Exception
+    {
+        RAGChatRequestFilter off = createFilter(false);
+        runModel(off);
+        assertNotNull(traceRewriting(true).rewriting());
+
+        RAGChatRequestFilter on = createFilter(true);
+        runModel(on);
+        assertNull(traceRewriting(false).rewriting());
+    }
+
+    @Test
+    void withoutRunningModelTheTraceWorksWithRewritingOff() throws Exception
+    {
+        RAGTrace trace = traceRewriting(null);
+
+        assertNull(trace.rewriting());
+        verify(this.collectionManager).searchQuestions(LAST_MESSAGE, List.of(COLLECTION), SEARCHED);
+    }
+
+    @Test
+    void withoutRunningModelRewritingFailsAndTheLastMessageIsSearched() throws Exception
+    {
+        RAGTrace trace = traceRewriting(true);
+
+        assertEquals(Failure.MODEL_UNAVAILABLE, trace.rewriting().failure());
+        assertEquals(NO_ACCESS, trace.rewriting().failureDetail());
+        verify(this.collectionManager).searchQuestions(LAST_MESSAGE, List.of(COLLECTION), SEARCHED);
+        // Logged as debug only, which the warnings captured here do not include.
     }
 }

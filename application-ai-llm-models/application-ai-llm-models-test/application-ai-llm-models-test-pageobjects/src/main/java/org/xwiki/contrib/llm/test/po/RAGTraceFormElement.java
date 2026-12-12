@@ -1,0 +1,105 @@
+/*
+ * See the NOTICE file distributed with this work for additional
+ * information regarding copyright ownership.
+ *
+ * This is free software; you can redistribute it and/or modify it
+ * under the terms of the GNU Lesser General Public License as
+ * published by the Free Software Foundation; either version 2.1 of
+ * the License, or (at your option) any later version.
+ *
+ * This software is distributed in the hope that it will be useful,
+ * but WITHOUT ANY WARRANTY; without even the implied warranty of
+ * MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE. See the GNU
+ * Lesser General Public License for more details.
+ *
+ * You should have received a copy of the GNU Lesser General Public
+ * License along with this software; if not, write to the Free
+ * Software Foundation, Inc., 51 Franklin St, Fifth Floor, Boston, MA
+ * 02110-1301 USA, or see the FSF site: http://www.fsf.org.
+ */
+package org.xwiki.contrib.llm.test.po;
+
+import java.util.List;
+
+import org.openqa.selenium.By;
+import org.openqa.selenium.WebElement;
+import org.xwiki.test.ui.po.BaseElement;
+
+/**
+ * The form "Test the search" on the page of a model with a context configuration: it traces the search of the model
+ * for a question and shows its steps.
+ *
+ * @version $Id$
+ * @since 1.0.2
+ */
+public class RAGTraceFormElement extends BaseElement
+{
+    private static final By FORM = By.cssSelector("form.llm-rag-trace-form");
+
+    private static final By TRACE = By.cssSelector(".llm-rag-trace-output .llm-rag-trace");
+
+    /**
+     * Searches a question as the chat would, and waits until the trace is shown.
+     *
+     * @param question the question to search
+     * @return this form
+     */
+    public RAGTraceFormElement search(String question)
+    {
+        waitUntilPageIsReady();
+        WebElement form = getDriver().findElement(FORM);
+        getDriver().findElementWithoutWaiting(form, By.name("question")).sendKeys(question);
+        getDriver().findElementWithoutWaiting(form, By.cssSelector("button[type=submit]")).click();
+        getDriver().waitUntilElementIsVisible(TRACE);
+        return this;
+    }
+
+    /**
+     * Switches the rewriting of the question for the next search on or off.
+     *
+     * @param rewrite whether the model rewrites the question for the search
+     * @return this form
+     */
+    public RAGTraceFormElement setRewriteQuestions(boolean rewrite)
+    {
+        waitUntilPageIsReady();
+        WebElement checkbox = getDriver().findElement(FORM).findElement(By.name("rewriteQuestions"));
+        if (checkbox.isSelected() != rewrite) {
+            checkbox.click();
+        }
+        return this;
+    }
+
+    /**
+     * @return the questions the model wrote for the search, as the trace lists them in its step of the rewriting,
+     *     which is closed; none without rewriting
+     */
+    public List<String> getRewrittenQuestions()
+    {
+        // The text content, as the text of an element in a closed step is not displayed.
+        return getDriver()
+            .findElementsWithoutWaiting(By.cssSelector(".llm-rag-trace-output .llm-rag-trace-questions > li > div"))
+            .stream().filter(text -> !text.getAttribute("class").contains("xHint"))
+            .map(text -> text.getAttribute("textContent")).toList();
+    }
+
+    /**
+     * @return what became of each passage of the search results, in the order shown: used, cut or left out, as the
+     *     trace words it
+     */
+    public List<String> getPassageUses()
+    {
+        return getDriver().findElementsWithoutWaiting(By.cssSelector(".llm-rag-trace-output .llm-rag-trace-use"))
+            .stream().map(WebElement::getText).toList();
+    }
+
+    /**
+     * @return the chunks of each passage of the search results, in the order shown, as the trace words them
+     */
+    public List<String> getPassageChunks()
+    {
+        return getDriver()
+            .findElementsWithoutWaiting(By.cssSelector(".llm-rag-trace-output .llm-rag-trace-passage-chunks"))
+            .stream().map(WebElement::getText).toList();
+    }
+}

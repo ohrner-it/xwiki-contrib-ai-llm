@@ -29,6 +29,7 @@ import java.util.Arrays;
 import java.util.List;
 import java.util.Locale;
 import java.util.concurrent.CopyOnWriteArrayList;
+import java.util.concurrent.atomic.AtomicReference;
 
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
@@ -41,7 +42,8 @@ import com.sun.net.httpserver.HttpServer;
 /**
  * An AI server speaking the OpenAI API, standing in for a real one in the functional tests. It answers every chat
  * request with {@link #ANSWER_PREFIX} followed by the last user message, as a single JSON response or as a stream of
- * server-sent events, and keeps the requests it received. It lists one model, and computes
+ * server-sent events, and keeps the requests it received. A request asking for a response format can be answered
+ * with a given text instead, see {@link #setStructuredAnswer(String)}. It lists one model, and computes
  * embeddings of {@link #EMBEDDING_DIMENSIONS} dimensions from the words of a text, so that texts sharing words are
  * similar.
  *
@@ -64,6 +66,8 @@ public final class OpenAIStubServer implements AutoCloseable
     private final HttpServer server;
 
     private final List<JsonNode> chatRequests = new CopyOnWriteArrayList<>();
+
+    private final AtomicReference<String> structuredAnswer = new AtomicReference<>();
 
     /**
      * Starts the server.
@@ -106,11 +110,22 @@ public final class OpenAIStubServer implements AutoCloseable
         return List.copyOf(this.chatRequests);
     }
 
+    /**
+     * @param answer the content of the answer to every chat request with a {@code response_format}, e.g. the JSON
+     *     the request asks for, or {@code null} to answer such a request like any other
+     */
+    public void setStructuredAnswer(String answer)
+    {
+        this.structuredAnswer.set(answer);
+    }
+
     private void answerChat(HttpExchange exchange) throws IOException
     {
         JsonNode request = OBJECT_MAPPER.readTree(exchange.getRequestBody());
         this.chatRequests.add(request);
-        String answer = ANSWER_PREFIX + lastUserMessage(request);
+        String structured = this.structuredAnswer.get();
+        String answer = request.has("response_format") && structured != null ? structured
+            : ANSWER_PREFIX + lastUserMessage(request);
         String model = request.path("model").asText();
         if (request.path("stream").asBoolean()) {
             exchange.getResponseHeaders().add("Content-Type", "text/event-stream");

@@ -124,7 +124,7 @@ public class DefaultSearchResource extends XWikiResource implements SearchResour
             double parsedMinSemanticScore =
                 StringUtils.isBlank(minSemanticScore) ? 0 : Double.parseDouble(minSemanticScore);
             return new HybridSearchParameters(limitSemanticResults, limitKeywordResults, locale,
-                parsedMinSemanticScore);
+                parsedMinSemanticScore, false);
         } catch (IllegalArgumentException e) {
             // Static message on purpose: the invalid value is not reflected back.
             throw badRequest("The minSemanticScore parameter must be a number between 0 and 1.");

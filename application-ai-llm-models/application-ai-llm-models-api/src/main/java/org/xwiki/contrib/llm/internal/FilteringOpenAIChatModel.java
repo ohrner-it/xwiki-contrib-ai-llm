@@ -22,6 +22,7 @@ package org.xwiki.contrib.llm.internal;
 import java.io.IOException;
 import java.lang.reflect.Type;
 import java.util.List;
+import java.util.Optional;
 
 import org.apache.commons.lang3.function.FailableConsumer;
 import org.xwiki.component.manager.ComponentLookupException;
@@ -43,6 +44,8 @@ import org.xwiki.contrib.llm.openai.ChatCompletionResult;
 public class FilteringOpenAIChatModel extends AbstractModel implements ChatModel
 {
     private final ChatRequestFilter firstFilter;
+
+    private final List<ChatRequestFilter> filters;
 
     /**
      * Initialize the model.
@@ -72,6 +75,7 @@ public class FilteringOpenAIChatModel extends AbstractModel implements ChatModel
         }
 
         this.firstFilter = filters.isEmpty() ? chatModel : filters.get(0);
+        this.filters = List.copyOf(filters);
     }
 
     @Override
@@ -91,6 +95,12 @@ public class FilteringOpenAIChatModel extends AbstractModel implements ChatModel
     public ChatCompletionResult process(ChatCompletionRequest request) throws IOException
     {
         return this.firstFilter.process(request);
+    }
+
+    @Override
+    public <T extends ChatRequestFilter> Optional<T> getFilter(Class<T> type)
+    {
+        return this.filters.stream().filter(type::isInstance).map(type::cast).findFirst();
     }
 
     @Override

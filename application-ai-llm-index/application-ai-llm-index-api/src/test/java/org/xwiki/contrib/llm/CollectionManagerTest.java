@@ -63,7 +63,7 @@ class CollectionManagerTest
         List<Context> results = List.of(new Context("handbook", "doc", "fr", "url", "content", 0.5, null));
         when(this.collectionManager.hybridSearch(QUERY, COLLECTIONS, 4, 3, Locale.FRENCH)).thenReturn(results);
 
-        HybridSearchParameters parameters = new HybridSearchParameters(4, 3, Locale.FRENCH, 0);
+        HybridSearchParameters parameters = new HybridSearchParameters(4, 3, Locale.FRENCH, 0, false);
 
         assertEquals(results, this.collectionManager.hybridSearch(QUERY, COLLECTIONS, parameters));
     }
@@ -71,7 +71,7 @@ class CollectionManagerTest
     @Test
     void hybridSearchWithMinimumFailsAsAnIndexError() throws Exception
     {
-        HybridSearchParameters parameters = new HybridSearchParameters(4, 3, null, 0.5);
+        HybridSearchParameters parameters = new HybridSearchParameters(4, 3, null, 0.5, false);
 
         IndexException exception = assertThrows(IndexException.class,
             () -> this.collectionManager.hybridSearch(QUERY, COLLECTIONS, parameters));
@@ -80,13 +80,25 @@ class CollectionManagerTest
     }
 
     @Test
-    void traceHybridSearchFailsAsAnIndexError() throws Exception
+    void hybridSearchWithLimitsThatCountPagesFailsAsAnIndexError() throws Exception
     {
-        HybridSearchParameters parameters = new HybridSearchParameters(4, 3, null, 0);
-        when(this.collectionManager.traceHybridSearch(QUERY, COLLECTIONS, parameters)).thenCallRealMethod();
+        HybridSearchParameters parameters = new HybridSearchParameters(4, 3, null, 0, true);
 
         IndexException exception = assertThrows(IndexException.class,
-            () -> this.collectionManager.traceHybridSearch(QUERY, COLLECTIONS, parameters));
-        assertEquals("This collection manager cannot trace a search.", exception.getMessage());
+            () -> this.collectionManager.hybridSearch(QUERY, COLLECTIONS, parameters));
+        assertEquals("This collection manager supports no limits that count pages.", exception.getMessage());
+        verify(this.collectionManager, never()).hybridSearch(anyString(), anyList(), anyInt(), anyInt(), any());
+    }
+
+    @Test
+    void searchQuestionsFailsAsAnIndexError() throws Exception
+    {
+        HybridSearchParameters parameters = new HybridSearchParameters(4, 3, null, 0, true);
+        List<SearchQuestion> questions = List.of(SearchQuestion.of(QUERY));
+        when(this.collectionManager.searchQuestions(questions, COLLECTIONS, parameters)).thenCallRealMethod();
+
+        IndexException exception = assertThrows(IndexException.class,
+            () -> this.collectionManager.searchQuestions(questions, COLLECTIONS, parameters));
+        assertEquals("This collection manager cannot search for questions.", exception.getMessage());
     }
 }

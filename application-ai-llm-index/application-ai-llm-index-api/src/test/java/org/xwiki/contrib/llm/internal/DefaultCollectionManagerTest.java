@@ -20,6 +20,7 @@
 package org.xwiki.contrib.llm.internal;
 
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
@@ -44,10 +45,15 @@ import org.xwiki.contrib.llm.HybridSearchParameters;
 import org.xwiki.contrib.llm.HybridSearchTrace;
 import org.xwiki.contrib.llm.HybridSearchTrace.Hit;
 import org.xwiki.contrib.llm.HybridSearchTrace.KeywordSearch;
+import org.xwiki.contrib.llm.HybridSearchTrace.LeftOut;
+import org.xwiki.contrib.llm.HybridSearchTrace.PageResult;
 import org.xwiki.contrib.llm.HybridSearchTrace.Result;
 import org.xwiki.contrib.llm.HybridSearchTrace.SemanticQuery;
 import org.xwiki.contrib.llm.HybridSearchTrace.SemanticSearch;
 import org.xwiki.contrib.llm.IndexException;
+import org.xwiki.contrib.llm.QuestionsSearchTrace;
+import org.xwiki.contrib.llm.QuestionsSearchTrace.MergedPage;
+import org.xwiki.contrib.llm.SearchQuestion;
 import org.xwiki.contrib.llm.SolrConnector;
 import org.xwiki.contrib.llm.authorization.AuthorizationManager;
 import org.xwiki.contrib.llm.authorization.AuthorizationManagerBuilder;
@@ -88,9 +94,11 @@ import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyInt;
+import static org.mockito.ArgumentMatchers.anyList;
 import static org.mockito.ArgumentMatchers.anyMap;
 import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.ArgumentMatchers.eq;
+import static org.mockito.ArgumentMatchers.intThat;
 import static org.mockito.Mockito.doThrow;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.never;
@@ -421,8 +429,10 @@ class DefaultCollectionManagerTest
         when(authorization2.canView(Set.of("forbidden2", "allowed4")))
             .thenReturn(Map.of("forbidden2", false, "allowed4", true));
 
-        when(this.solrConnector.similaritySearch(any(), any(), anyMap(), anyInt(), any())).thenReturn(contextList.subList(0, 3));
-        when(this.solrConnector.keywordSearch(any(), anyMap(), anyInt(), any())).thenReturn(contextList.subList(1, 4));
+        when(this.solrConnector.similaritySearch(anyList(), anyMap(), anyMap(), anyInt(), any()))
+            .thenReturn(List.of(contextList.subList(0, 3)));
+        when(this.solrConnector.keywordSearch(any(SearchQuestion.class), anyMap(), anyInt(), any()))
+            .thenReturn(contextList.subList(1, 4));
 
         // The locale-free entry point must forward a null locale; the locale-aware one must forward its locale
         // into both search paths.
@@ -438,8 +448,8 @@ class DefaultCollectionManagerTest
         // The collections have no stored document store: each one is searched in the internal store only.
         Map<String, String> storeHintMap =
             Map.of(COLLECTION_ID, InternalDocumentStore.NAME, collectionId2, InternalDocumentStore.NAME);
-        verify(this.solrConnector).similaritySearch("query", embeddingModelMap, storeHintMap, 4, locale);
-        verify(this.solrConnector).keywordSearch("query", storeHintMap, 3, locale);
+        verify(this.solrConnector).similaritySearch(List.of("query"), embeddingModelMap, storeHintMap, 4, locale);
+        verify(this.solrConnector).keywordSearch(SearchQuestion.of("query"), storeHintMap, 3, locale);
     }
 
     @ParameterizedTest
@@ -453,8 +463,8 @@ class DefaultCollectionManagerTest
         assertEquals(List.of(), this.collectionManager.hybridSearch(blankQuery, List.of(COLLECTION_ID), 4, 3));
         assertEquals(List.of(), this.collectionManager.similaritySearch(blankQuery, List.of(COLLECTION_ID), 4));
 
-        verify(this.solrConnector, never()).similaritySearch(any(), any(), anyMap(), anyInt(), any());
-        verify(this.solrConnector, never()).keywordSearch(any(), anyMap(), anyInt(), any());
+        verify(this.solrConnector, never()).similaritySearch(anyList(), anyMap(), anyMap(), anyInt(), any());
+        verify(this.solrConnector, never()).keywordSearch(any(SearchQuestion.class), anyMap(), anyInt(), any());
     }
 
     @Test
@@ -466,9 +476,9 @@ class DefaultCollectionManagerTest
         Context semanticB = new Context(COLLECTION_ID, "documentB", null, "urlB", "contentB", 0.80, List.of(0.1f));
         Context keywordC = new Context(COLLECTION_ID, "documentC", null, "urlC", "contentC", 14.0, List.of(0.1f));
         Context keywordB = new Context(COLLECTION_ID, "documentB", null, "urlB", "contentB", 9.0, List.of(0.1f));
-        when(this.solrConnector.similaritySearch(any(), any(), anyMap(), anyInt(), any()))
-            .thenReturn(List.of(semanticA, semanticB));
-        when(this.solrConnector.keywordSearch(any(), anyMap(), anyInt(), any()))
+        when(this.solrConnector.similaritySearch(anyList(), anyMap(), anyMap(), anyInt(), any()))
+            .thenReturn(List.of(List.of(semanticA, semanticB)));
+        when(this.solrConnector.keywordSearch(any(SearchQuestion.class), anyMap(), anyInt(), any()))
             .thenReturn(List.of(keywordC, keywordB));
 
         List<Context> result = this.collectionManager.hybridSearch(QUERY, List.of(COLLECTION_ID), 4, 3);
@@ -496,9 +506,10 @@ class DefaultCollectionManagerTest
         String sharedContent = "shared content";
         Context forbidden = new Context(COLLECTION_ID, "forbidden", null, "url0", sharedContent, 0.9, List.of(0.1f));
         Context allowed = new Context(COLLECTION_ID, "allowed", null, "url1", sharedContent, 7.0, List.of(0.1f));
-        when(this.solrConnector.similaritySearch(any(), any(), anyMap(), anyInt(), any()))
-            .thenReturn(List.of(forbidden));
-        when(this.solrConnector.keywordSearch(any(), anyMap(), anyInt(), any())).thenReturn(List.of(allowed));
+        when(this.solrConnector.similaritySearch(anyList(), anyMap(), anyMap(), anyInt(), any()))
+            .thenReturn(List.of(List.of(forbidden)));
+        when(this.solrConnector.keywordSearch(any(SearchQuestion.class), anyMap(), anyInt(), any()))
+            .thenReturn(List.of(allowed));
 
         List<Context> result = this.collectionManager.hybridSearch(QUERY, List.of(COLLECTION_ID), 4, 3);
 
@@ -520,9 +531,10 @@ class DefaultCollectionManagerTest
             new Context(COLLECTION_ID, "document1", null, "url1", "content1", 0.9, List.of(0.1f)),
             new Context(collectionId2, "document2", null, "url2", "content2", 0.7, List.of(0.1f)),
             new Context(COLLECTION_ID, "document3", null, "url3", "content3", 0.6, List.of(0.1f)));
-        when(this.solrConnector.similaritySearch(any(), any(), anyMap(), anyInt(), any()))
-            .thenReturn(semanticResults);
-        when(this.solrConnector.keywordSearch(any(), anyMap(), anyInt(), any())).thenReturn(List.of());
+        when(this.solrConnector.similaritySearch(anyList(), anyMap(), anyMap(), anyInt(), any()))
+            .thenReturn(List.of(semanticResults));
+        when(this.solrConnector.keywordSearch(any(SearchQuestion.class), anyMap(), anyInt(), any()))
+            .thenReturn(List.of());
 
         List<Context> result =
             this.collectionManager.similaritySearch(QUERY, List.of(COLLECTION_ID, collectionId2), 4);
@@ -531,7 +543,7 @@ class DefaultCollectionManagerTest
         // A semantic search asks the connector for no keyword result.
         Map<String, String> storeHintMap =
             Map.of(COLLECTION_ID, InternalDocumentStore.NAME, collectionId2, InternalDocumentStore.NAME);
-        verify(this.solrConnector).keywordSearch(QUERY, storeHintMap, 0, null);
+        verify(this.solrConnector).keywordSearch(SearchQuestion.of(QUERY), storeHintMap, 0, null);
     }
 
     @Test
@@ -564,8 +576,8 @@ class DefaultCollectionManagerTest
         // Only the collection with a working rights method is searched.
         Map<String, String> storeHintMap = Map.of(COLLECTION_ID, InternalDocumentStore.NAME);
         verify(this.solrConnector)
-            .similaritySearch(QUERY, Map.of(COLLECTION_ID, EMBEDDING_MODEL), storeHintMap, 4, null);
-        verify(this.solrConnector).keywordSearch(QUERY, storeHintMap, 3, null);
+            .similaritySearch(List.of(QUERY), Map.of(COLLECTION_ID, EMBEDDING_MODEL), storeHintMap, 4, null);
+        verify(this.solrConnector).keywordSearch(SearchQuestion.of(QUERY), storeHintMap, 3, null);
         assertEquals(1, this.logCapture.size());
         assertEquals("Failed to get authorization manager for collection [brokencollection], excluding it from the"
             + " similarity search: [IllegalStateException: broken rights method]", this.logCapture.getMessage(0));
@@ -685,8 +697,8 @@ class DefaultCollectionManagerTest
         // Only the chunks indexed from the XWiki document store are searched.
         Map<String, String> storeHintMap = Map.of(COLLECTION_ID, XWikiDocumentStore.NAME);
         verify(this.solrConnector)
-            .similaritySearch(QUERY, Map.of(COLLECTION_ID, EMBEDDING_MODEL), storeHintMap, 4, null);
-        verify(this.solrConnector).keywordSearch(QUERY, storeHintMap, 3, null);
+            .similaritySearch(List.of(QUERY), Map.of(COLLECTION_ID, EMBEDDING_MODEL), storeHintMap, 4, null);
+        verify(this.solrConnector).keywordSearch(SearchQuestion.of(QUERY), storeHintMap, 3, null);
     }
 
     @Test
@@ -697,8 +709,8 @@ class DefaultCollectionManagerTest
 
         assertEquals(List.of(), this.collectionManager.hybridSearch(QUERY, List.of(COLLECTION_ID), 4, 3));
 
-        verify(this.solrConnector, never()).similaritySearch(any(), any(), anyMap(), anyInt(), any());
-        verify(this.solrConnector, never()).keywordSearch(any(), anyMap(), anyInt(), any());
+        verify(this.solrConnector, never()).similaritySearch(anyList(), anyMap(), anyMap(), anyInt(), any());
+        verify(this.solrConnector, never()).keywordSearch(any(SearchQuestion.class), anyMap(), anyInt(), any());
         assertEquals(1, this.logCapture.size());
         assertTrue(this.logCapture.getMessage(0).startsWith("Failed to get authorization manager for collection "
             + "[testcollection], excluding it from the similarity search: "));
@@ -801,8 +813,8 @@ class DefaultCollectionManagerTest
         assertEquals(List.of("document1"), result.stream().map(Context::documentId).toList());
         Map<String, String> storeHintMap = Map.of(COLLECTION_ID, InternalDocumentStore.NAME);
         verify(this.solrConnector)
-            .similaritySearch(QUERY, Map.of(COLLECTION_ID, EMBEDDING_MODEL), storeHintMap, 4, null);
-        verify(this.solrConnector).keywordSearch(QUERY, storeHintMap, 3, null);
+            .similaritySearch(List.of(QUERY), Map.of(COLLECTION_ID, EMBEDDING_MODEL), storeHintMap, 4, null);
+        verify(this.solrConnector).keywordSearch(SearchQuestion.of(QUERY), storeHintMap, 3, null);
     }
 
     @Test
@@ -814,12 +826,13 @@ class DefaultCollectionManagerTest
         Context bKeyword = new Context(COLLECTION_ID, "document2", null, "url2", "b", 7.0, List.of());
         // A keyword result below the minimum stays: the minimum only applies to the semantic search.
         Context c = new Context(COLLECTION_ID, "document3", null, "url3", "c", 0.4, List.of());
-        when(this.solrConnector.similaritySearch(any(), any(), anyMap(), anyInt(), any()))
-            .thenReturn(List.of(a, bSemantic));
-        when(this.solrConnector.keywordSearch(any(), anyMap(), anyInt(), any())).thenReturn(List.of(bKeyword, c));
+        when(this.solrConnector.similaritySearch(anyList(), anyMap(), anyMap(), anyInt(), any()))
+            .thenReturn(List.of(List.of(a, bSemantic)));
+        when(this.solrConnector.keywordSearch(any(SearchQuestion.class), anyMap(), anyInt(), any()))
+            .thenReturn(List.of(bKeyword, c));
 
         List<Context> result = this.collectionManager.hybridSearch(QUERY, List.of(COLLECTION_ID),
-            new HybridSearchParameters(4, 3, null, 0.7));
+            new HybridSearchParameters(4, 3, null, 0.7, false));
 
         // Without the minimum, b would be first, found by both searches. Without its semantic rank, it ties with a,
         // both first in their list, and a is met first.
@@ -833,7 +846,7 @@ class DefaultCollectionManagerTest
         mockSearchResults("document1", "document2", "document3");
 
         List<Context> result = this.collectionManager.hybridSearch(QUERY, List.of(COLLECTION_ID),
-            new HybridSearchParameters(4, 0, null, 0.9));
+            new HybridSearchParameters(4, 0, null, 0.9, false));
 
         // The mocked scores are 1.0, 0.9 and 0.8: the minimum is inclusive.
         assertEquals(List.of("document1", "document2"), result.stream().map(Context::documentId).toList());
@@ -851,32 +864,34 @@ class DefaultCollectionManagerTest
         Context bSemantic = new Context(COLLECTION_ID, OTHER_VIEWABLE_ID, null, "url2", "b", 0.6, List.of());
         Context bKeyword = new Context(COLLECTION_ID, OTHER_VIEWABLE_ID, null, "url2", "b", 7.0, List.of());
         Context deniedKeyword = new Context(COLLECTION_ID, DENIED_TRANSLATION_ID, null, "url0", "d", 5.0, List.of());
-        when(this.solrConnector.similaritySearch(any(), any(), anyMap(), anyInt(), any()))
-            .thenReturn(List.of(a, deniedSemantic, bSemantic));
-        when(this.solrConnector.keywordSearch(any(), anyMap(), anyInt(), any()))
+        when(this.solrConnector.similaritySearch(anyList(), anyMap(), anyMap(), anyInt(), any()))
+            .thenReturn(List.of(List.of(a, deniedSemantic, bSemantic)));
+        when(this.solrConnector.keywordSearch(any(SearchQuestion.class), anyMap(), anyInt(), any()))
             .thenReturn(List.of(bKeyword, deniedKeyword));
         List<SemanticQuery> semanticQueries =
             List.of(new SemanticQuery(EMBEDDING_MODEL, List.of(COLLECTION_ID), "query: query"));
         when(this.solrConnector.getSemanticQueries(QUERY, Map.of(COLLECTION_ID, EMBEDDING_MODEL)))
             .thenReturn(semanticQueries);
-        when(this.solrConnector.getKeywordQuery(QUERY, null)).thenReturn(QUERY);
-        HybridSearchParameters parameters = new HybridSearchParameters(4, 3, null, 0.7);
+        when(this.solrConnector.getKeywordQuery(SearchQuestion.of(QUERY), null)).thenReturn(QUERY);
+        HybridSearchParameters parameters = new HybridSearchParameters(4, 3, null, 0.7, false);
 
         HybridSearchTrace trace =
-            this.collectionManager.traceHybridSearch(QUERY, List.of(COLLECTION_ID, UNKNOWN_COLLECTION), parameters);
+            trace(List.of(COLLECTION_ID, UNKNOWN_COLLECTION), parameters);
 
         // b is below the minimum semantic score: it only counts for the keyword search, where it ties with a, both
         // first in their list, and a is met first.
-        assertEquals(new HybridSearchTrace(QUERY, parameters, List.of(COLLECTION_ID), List.of(UNKNOWN_COLLECTION),
-            new SemanticSearch(semanticQueries, List.of(new Hit(a, false), new Hit(bSemantic, true)), 1),
-            new KeywordSearch(QUERY, List.of(new Hit(bKeyword, false)), 1),
+        assertEquals(new HybridSearchTrace(SearchQuestion.of(QUERY), parameters, List.of(COLLECTION_ID),
+            List.of(UNKNOWN_COLLECTION),
+            new SemanticSearch(semanticQueries,
+                List.of(new Hit(a, null), new Hit(bSemantic, LeftOut.BELOW_MINIMUM_SCORE)), 1, 4),
+            new KeywordSearch(QUERY, List.of(new Hit(bKeyword, null)), 1, 3),
             List.of(new Result(a, 1.0 / 61, 1, 1.0 / 61, null, null),
-                new Result(bKeyword, 1.0 / 61, null, null, 1, 1.0 / 61))), trace);
+                new Result(bKeyword, 1.0 / 61, null, null, 1, 1.0 / 61)), null), trace);
         assertEquals(trace.getContexts(), this.collectionManager.hybridSearch(QUERY,
             List.of(COLLECTION_ID, UNKNOWN_COLLECTION), parameters));
         // Only the trace describes the queries.
         verify(this.solrConnector).getSemanticQueries(any(), anyMap());
-        verify(this.solrConnector).getKeywordQuery(any(), any());
+        verify(this.solrConnector).getKeywordQuery(any(SearchQuestion.class), any());
     }
 
     @Test
@@ -885,13 +900,14 @@ class DefaultCollectionManagerTest
         createAndSavePublicCollection(COLLECTION_ID);
         mockSearchResults("document1", "document2");
         when(this.solrConnector.getSemanticQueries(any(), anyMap())).thenReturn(List.of());
-        HybridSearchParameters parameters = new HybridSearchParameters(4, 0, null, 0.95);
+        HybridSearchParameters parameters = new HybridSearchParameters(4, 0, null, 0.95, false);
 
-        HybridSearchTrace trace = this.collectionManager.traceHybridSearch(QUERY, List.of(COLLECTION_ID), parameters);
+        HybridSearchTrace trace = trace(List.of(COLLECTION_ID), parameters);
 
         Context first = new Context(COLLECTION_ID, "document1", null, "url0", "content0", 1.0, List.of(0.1f));
         Context second = new Context(COLLECTION_ID, "document2", null, "url1", "content1", 0.9, List.of(0.1f));
-        assertEquals(new SemanticSearch(List.of(), List.of(new Hit(first, false), new Hit(second, true)), 0),
+        assertEquals(new SemanticSearch(List.of(),
+            List.of(new Hit(first, null), new Hit(second, LeftOut.BELOW_MINIMUM_SCORE)), 0, 4),
             trace.semanticSearch());
         assertNull(trace.keywordSearch());
         assertEquals(List.of(new Result(first, 1.0 / 61, 1, 1.0 / 61, null, null)), trace.results());
@@ -904,17 +920,19 @@ class DefaultCollectionManagerTest
         Context first = new Context(COLLECTION_ID, "document1", null, "url1", "same", 12.5, List.of());
         Context duplicate = new Context(COLLECTION_ID, "document2", null, "url2", "same", 8.0, List.of());
         Context third = new Context(COLLECTION_ID, "document3", null, "url3", "other", 3.25, List.of());
-        when(this.solrConnector.similaritySearch(any(), any(), anyMap(), anyInt(), any())).thenReturn(List.of());
-        when(this.solrConnector.keywordSearch(any(), anyMap(), anyInt(), any()))
+        when(this.solrConnector.similaritySearch(anyList(), anyMap(), anyMap(), anyInt(), any()))
+            .thenReturn(List.of(List.of()));
+        when(this.solrConnector.keywordSearch(any(SearchQuestion.class), anyMap(), anyInt(), any()))
             .thenReturn(List.of(first, duplicate, third));
-        when(this.solrConnector.getKeywordQuery(QUERY, null)).thenReturn(QUERY);
+        when(this.solrConnector.getKeywordQuery(SearchQuestion.of(QUERY), null)).thenReturn(QUERY);
 
-        HybridSearchTrace trace = this.collectionManager.traceHybridSearch(QUERY, List.of(COLLECTION_ID),
-            new HybridSearchParameters(0, 3, null, 0));
+        HybridSearchTrace trace = trace(List.of(COLLECTION_ID),
+            new HybridSearchParameters(0, 3, null, 0, false));
 
         assertNull(trace.semanticSearch());
         assertEquals(new KeywordSearch(QUERY,
-            List.of(new Hit(first, false), new Hit(duplicate, false), new Hit(third, false)), 0), trace.keywordSearch());
+            List.of(new Hit(first, null), new Hit(duplicate, null), new Hit(third, null)), 0, 3),
+            trace.keywordSearch());
         // The repeated content does not take a rank.
         assertEquals(List.of(new Result(first, 1.0 / 61, null, null, 1, 1.0 / 61),
             new Result(third, 1.0 / 62, null, null, 2, 1.0 / 62)), trace.results());
@@ -924,11 +942,242 @@ class DefaultCollectionManagerTest
     void traceWithoutAccessibleCollectionSearchesNothing() throws Exception
     {
         this.oldcore.getXWikiContext().setWikiId(WIKI_NAME);
-        HybridSearchParameters parameters = new HybridSearchParameters(4, 3, null, 0);
+        HybridSearchParameters parameters = new HybridSearchParameters(4, 3, null, 0, false);
 
-        assertEquals(new HybridSearchTrace(QUERY, parameters, List.of(), List.of(UNKNOWN_COLLECTION), null, null,
-            List.of()), this.collectionManager.traceHybridSearch(QUERY, List.of(UNKNOWN_COLLECTION), parameters));
+        assertEquals(new HybridSearchTrace(SearchQuestion.of(QUERY), parameters, List.of(),
+            List.of(UNKNOWN_COLLECTION), null, null,
+            List.of(), null), trace(List.of(UNKNOWN_COLLECTION), parameters));
         verifyNoInteractions(this.solrConnector);
+    }
+
+    @Test
+    void pageLimitsKeepTheChunksOfTheBestPagesAmongMoreCandidates() throws Exception
+    {
+        createAndSavePublicCollection(COLLECTION_ID);
+        Context a1 = chunk("a", "a1", 0.9);
+        Context a2 = chunk("a", "a2", 0.8);
+        Context b1 = chunk("b", "b1", 0.7);
+        Context a3 = chunk("a", "a3", 0.6);
+        Context c1 = chunk("c", "c1", 0.5);
+        // Asked for as many chunks as pages, the search would only find chunks of page a.
+        when(this.solrConnector.similaritySearch(anyList(), anyMap(), anyMap(), anyInt(), any()))
+            .thenReturn(List.of(List.of(a1, a2)));
+        when(this.solrConnector.similaritySearch(anyList(), anyMap(), anyMap(), intThat(limit -> limit >= 100), any()))
+            .thenReturn(List.of(List.of(a1, a2, b1, a3, c1)));
+        when(this.solrConnector.keywordSearch(any(SearchQuestion.class), anyMap(), anyInt(), any()))
+            .thenReturn(List.of());
+
+        List<Context> result = this.collectionManager.hybridSearch(QUERY, List.of(COLLECTION_ID),
+            new HybridSearchParameters(2, 0, null, 0, true));
+
+        assertEquals(List.of(a1, a2, a3, b1), result);
+    }
+
+    @Test
+    void candidatesAreBounded() throws Exception
+    {
+        createAndSavePublicCollection(COLLECTION_ID);
+        Context a1 = chunk("a", "a1", 0.9);
+        when(this.solrConnector.similaritySearch(anyList(), anyMap(), anyMap(), anyInt(), any()))
+            .thenReturn(List.of(List.of()));
+        when(this.solrConnector.similaritySearch(anyList(), anyMap(), anyMap(), eq(1000), any()))
+            .thenReturn(List.of(List.of(a1)));
+        when(this.solrConnector.keywordSearch(any(SearchQuestion.class), anyMap(), anyInt(), any()))
+            .thenReturn(List.of());
+
+        // 20 candidates per page would be 2000.
+        List<Context> result = this.collectionManager.hybridSearch(QUERY, List.of(COLLECTION_ID),
+            new HybridSearchParameters(100, 0, null, 0, true));
+
+        assertEquals(List.of(a1), result);
+    }
+
+    @Test
+    void pageLimitAppliesToEachSearchBeforeTheFusion() throws Exception
+    {
+        createAndSavePublicCollection(COLLECTION_ID);
+        Context a1 = chunk("a", "a1", 0.9);
+        Context b1 = chunk("b", "b1", 0.8);
+        Context b2 = chunk("b", "b2", 9.0);
+        Context c1 = chunk("c", "c1", 8.0);
+        when(this.solrConnector.similaritySearch(anyList(), anyMap(), anyMap(), anyInt(), any()))
+            .thenReturn(List.of(List.of(a1, b1)));
+        when(this.solrConnector.keywordSearch(any(SearchQuestion.class), anyMap(), anyInt(), any()))
+            .thenReturn(List.of(b2, c1));
+
+        List<Context> result = this.collectionManager.hybridSearch(QUERY, List.of(COLLECTION_ID),
+            new HybridSearchParameters(1, 1, null, 0, true));
+
+        // Each search contributes the chunks of its best page; b1 is left out although page b is kept, by the other
+        // search.
+        assertEquals(List.of(a1, b2), result);
+    }
+
+    @Test
+    void resultsAreOrderedByPageThenByChunk() throws Exception
+    {
+        createAndSavePublicCollection(COLLECTION_ID);
+        Context a1 = chunk("a", "a1", 0.9);
+        Context b1 = chunk("b", "b1", 0.8);
+        Context a2 = chunk("a", "a2", 0.7);
+        Context b2 = chunk("b", "b2", 9.0);
+        Context b1Keyword = chunk("b", "b1", 8.0);
+        when(this.solrConnector.similaritySearch(anyList(), anyMap(), anyMap(), anyInt(), any()))
+            .thenReturn(List.of(List.of(a1, b1, a2)));
+        when(this.solrConnector.keywordSearch(any(SearchQuestion.class), anyMap(), anyInt(), any()))
+            .thenReturn(List.of(b2, b1Keyword));
+
+        List<Context> result = this.collectionManager.hybridSearch(QUERY, List.of(COLLECTION_ID),
+            new HybridSearchParameters(2, 2, null, 0, true));
+
+        // Page b is second among the pages of the semantic search and first in the keyword search: it comes before
+        // page a, first in the semantic search only. Within page b, b1, found by both searches, comes first.
+        assertEquals(List.of(b1, b2, a1, a2), result);
+    }
+
+    @Test
+    void traceOfAPageSearchMarksTheHitsBeyondThePageLimitAndRanksThePages() throws Exception
+    {
+        createAndSavePublicCollection(COLLECTION_ID);
+        Context a1 = chunk("a", "a1", 0.9);
+        Context b1 = chunk("b", "b1", 0.8);
+        when(this.solrConnector.similaritySearch(anyList(), anyMap(), anyMap(), anyInt(), any()))
+            .thenReturn(List.of(List.of(a1, b1)));
+        when(this.solrConnector.keywordSearch(any(SearchQuestion.class), anyMap(), anyInt(), any()))
+            .thenReturn(List.of());
+        when(this.solrConnector.getSemanticQueries(any(), anyMap())).thenReturn(List.of());
+
+        HybridSearchTrace trace = trace(List.of(COLLECTION_ID),
+            new HybridSearchParameters(1, 0, null, 0, true));
+
+        assertEquals(new SemanticSearch(List.of(), List.of(new Hit(a1, null), new Hit(b1, LeftOut.PAGE_LIMIT)), 0,
+            100), trace.semanticSearch());
+        assertEquals(List.of(new Result(a1, 1.0 / 61, 1, 1.0 / 61, null, null)), trace.results());
+        assertEquals(List.of(new PageResult(COLLECTION_ID, "a", "url-a", 1.0 / 61, 1, 1.0 / 61, null, null)),
+            trace.pages());
+    }
+
+    @Test
+    void traceOfAChunkSearchHasNoPages() throws Exception
+    {
+        createAndSavePublicCollection(COLLECTION_ID);
+        mockSearchResults("document1");
+        when(this.solrConnector.getSemanticQueries(any(), anyMap())).thenReturn(List.of());
+
+        HybridSearchTrace trace = trace(List.of(COLLECTION_ID),
+            new HybridSearchParameters(1, 0, null, 0, false));
+
+        assertNull(trace.pages());
+        assertEquals(1, trace.semanticSearch().candidates());
+    }
+
+    @Test
+    void searchQuestionsMergesThePagesOfAllQuestions() throws Exception
+    {
+        createAndSavePublicCollection(COLLECTION_ID);
+        Context a1 = chunk("a", "a1", 0.9);
+        Context b1 = chunk("b", "b1", 0.8);
+        Context c1 = chunk("c", "c1", 0.9);
+        Context a2 = chunk("a", "a2", 0.8);
+        when(this.solrConnector.similaritySearch(anyList(), anyMap(), anyMap(), anyInt(), any()))
+            .thenReturn(List.of(List.of(a1, b1), List.of(c1, a2)));
+        when(this.solrConnector.keywordSearch(any(SearchQuestion.class), anyMap(), anyInt(), any()))
+            .thenReturn(List.of());
+        when(this.solrConnector.getSemanticQueries(any(), anyMap())).thenReturn(List.of());
+        HybridSearchParameters parameters = new HybridSearchParameters(2, 0, null, 0, true);
+
+        QuestionsSearchTrace trace = this.collectionManager.searchQuestions(
+            List.of(SearchQuestion.of("first"), SearchQuestion.of("second")), List.of(COLLECTION_ID), parameters);
+
+        // Page a is first for the first question and second for the second one; the limits allow 2 pages.
+        assertEquals(List.of(
+            new MergedPage(COLLECTION_ID, "a", "url-a", 1.0 / 61 + 1.0 / 62, Arrays.asList(1.0 / 61, 1.0 / 62), null),
+            new MergedPage(COLLECTION_ID, "c", "url-c", 1.0 / 61, Arrays.asList(null, 1.0 / 61), null),
+            new MergedPage(COLLECTION_ID, "b", "url-b", 1.0 / 62, Arrays.asList(1.0 / 62, null), LeftOut.PAGE_LIMIT)),
+            trace.pages());
+        assertEquals(List.of(a1, a2, c1), trace.results());
+        assertEquals(List.of("first", "second"),
+            trace.searches().stream().map(search -> search.question().text()).toList());
+    }
+
+    @Test
+    void questionsAreEmbeddedTogetherAndEachIsSearchedForItsTerms() throws Exception
+    {
+        createAndSavePublicCollection(COLLECTION_ID);
+        when(this.solrConnector.similaritySearch(anyList(), anyMap(), anyMap(), anyInt(), any()))
+            .thenReturn(List.of(List.of(), List.of()));
+        when(this.solrConnector.keywordSearch(any(SearchQuestion.class), anyMap(), anyInt(), any()))
+            .thenReturn(List.of());
+        when(this.solrConnector.getSemanticQueries(any(), anyMap())).thenReturn(List.of());
+        when(this.solrConnector.getKeywordQuery(any(SearchQuestion.class), any())).thenReturn("described");
+        SearchQuestion first = new SearchQuestion("first", List.of("XWiki"), List.of());
+        SearchQuestion second = new SearchQuestion("second", List.of(), List.of("Solr"));
+
+        QuestionsSearchTrace trace = this.collectionManager.searchQuestions(List.of(first, second),
+            List.of(COLLECTION_ID), new HybridSearchParameters(2, 3, null, 0, true));
+
+        Map<String, String> storeHints = Map.of(COLLECTION_ID, InternalDocumentStore.NAME);
+        verify(this.solrConnector).similaritySearch(List.of("first", "second"),
+            Map.of(COLLECTION_ID, EMBEDDING_MODEL), storeHints, 100, null);
+        verify(this.solrConnector).keywordSearch(first, storeHints, 100, null);
+        verify(this.solrConnector).keywordSearch(second, storeHints, 100, null);
+        assertEquals("described", trace.searches().get(1).keywordSearch().query());
+    }
+
+    @Test
+    void resultsOfAllQuestionsLeaveOutWhatTheUserMayNotView() throws Exception
+    {
+        createAndSaveXWikiStoreCollection("public");
+        mockViewRight(VIEWABLE_REFERENCE, true);
+        mockViewRight(DENIED_REFERENCE, false);
+        Context viewable = new Context(COLLECTION_ID, VIEWABLE_ID, null, "url1", "a", 0.9, List.of());
+        Context denied = new Context(COLLECTION_ID, DENIED_TRANSLATION_ID, null, "url0", "d", 0.8, List.of());
+        when(this.solrConnector.similaritySearch(anyList(), anyMap(), anyMap(), anyInt(), any()))
+            .thenReturn(List.of(List.of(denied), List.of(viewable)));
+        when(this.solrConnector.keywordSearch(any(SearchQuestion.class), anyMap(), anyInt(), any()))
+            .thenReturn(List.of(denied));
+        when(this.solrConnector.getSemanticQueries(any(), anyMap())).thenReturn(List.of());
+
+        QuestionsSearchTrace trace = this.collectionManager.searchQuestions(
+            List.of(SearchQuestion.of("first"), SearchQuestion.of("second")), List.of(COLLECTION_ID),
+            new HybridSearchParameters(2, 2, null, 0, true));
+
+        assertEquals(List.of(viewable), trace.results());
+    }
+
+    @Test
+    void oneQuestionGivesTheResultsOfTheSearchForItsText() throws Exception
+    {
+        createAndSavePublicCollection(COLLECTION_ID);
+        Context a1 = chunk("a", "a1", 0.9);
+        Context b1 = chunk("b", "b1", 0.8);
+        Context b2 = chunk("b", "b2", 9.0);
+        when(this.solrConnector.similaritySearch(anyList(), anyMap(), anyMap(), anyInt(), any()))
+            .thenReturn(List.of(List.of(a1, b1)));
+        when(this.solrConnector.keywordSearch(any(SearchQuestion.class), anyMap(), anyInt(), any()))
+            .thenReturn(List.of(b2));
+        when(this.solrConnector.getSemanticQueries(any(), anyMap())).thenReturn(List.of());
+        HybridSearchParameters parameters = new HybridSearchParameters(2, 2, null, 0, true);
+
+        QuestionsSearchTrace trace = this.collectionManager.searchQuestions(List.of(SearchQuestion.of(QUERY)),
+            List.of(COLLECTION_ID), parameters);
+
+        assertEquals(this.collectionManager.hybridSearch(QUERY, List.of(COLLECTION_ID), parameters), trace.results());
+        assertEquals(List.of(b2, b1, a1), trace.results());
+    }
+
+    /**
+     * @return the trace of the search of one question, as {@code hybridSearch} searches for a text
+     */
+    private HybridSearchTrace trace(List<String> collections, HybridSearchParameters parameters) throws IndexException
+    {
+        return this.collectionManager.searchQuestions(List.of(SearchQuestion.of(QUERY)), collections, parameters)
+            .searches().get(0);
+    }
+
+    private static Context chunk(String document, String content, double score)
+    {
+        return new Context(COLLECTION_ID, document, null, "url-" + document, content, score, List.of());
     }
 
     private void createAndSavePublicCollection(String collectionId) throws Exception
@@ -968,8 +1217,10 @@ class DefaultCollectionManagerTest
             contexts.add(new Context(COLLECTION_ID, documentIds[i], null, "url" + i, "content" + i,
                 1.0 - i * 0.1, List.of(0.1f)));
         }
-        when(this.solrConnector.similaritySearch(any(), any(), anyMap(), anyInt(), any())).thenReturn(contexts);
-        when(this.solrConnector.keywordSearch(any(), anyMap(), anyInt(), any())).thenReturn(List.of());
+        when(this.solrConnector.similaritySearch(anyList(), anyMap(), anyMap(), anyInt(), any()))
+            .thenReturn(List.of(contexts));
+        when(this.solrConnector.keywordSearch(any(SearchQuestion.class), anyMap(), anyInt(), any()))
+            .thenReturn(List.of());
     }
 
     private void mockViewRight(DocumentReference pageReference, boolean allowed)

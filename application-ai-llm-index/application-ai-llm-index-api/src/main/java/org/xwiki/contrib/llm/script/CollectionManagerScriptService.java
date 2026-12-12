@@ -40,6 +40,7 @@ import org.xwiki.contrib.llm.IndexException;
 import org.xwiki.contrib.llm.IndexTaskConsumer;
 import org.xwiki.contrib.llm.authorization.AuthorizationManagerBuilder;
 import org.xwiki.contrib.llm.internal.CollectionIndexingTaskConsumer;
+import org.xwiki.contrib.llm.internal.RAGChatRequestFilter;
 import org.xwiki.contrib.llm.internal.xwikistore.XWikiDocumentCollectionIndexingTaskConsumer;
 import org.xwiki.contrib.llm.internal.xwikistore.XWikiDocumentDocumentIndexingTaskConsumer;
 import org.xwiki.contrib.llm.openai.Context;
@@ -232,6 +233,26 @@ public class CollectionManagerScriptService implements ScriptService
     public List<String> getChunkingMethodValues()
     {
         return getRoleHints(ChunkingMethod.class);
+    }
+
+    /**
+     * @return the context prompt of the context search of a model whose context prompt is empty
+     * @since 1.0.2
+     */
+    @Unstable
+    public String getDefaultContextPrompt()
+    {
+        return RAGChatRequestFilter.getDefaultContextPrompt();
+    }
+
+    /**
+     * @return the chunk template of the context search of a model whose chunk template is empty
+     * @since 1.0.2
+     */
+    @Unstable
+    public String getDefaultChunkTemplate()
+    {
+        return RAGChatRequestFilter.getDefaultChunkTemplate();
     }
 
     private List<String> getRoleHints(Type role)

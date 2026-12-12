@@ -44,6 +44,8 @@ import org.xwiki.contrib.llm.CollectionManager;
 import org.xwiki.contrib.llm.HybridSearchParameters;
 import org.xwiki.contrib.llm.HybridSearchTrace;
 import org.xwiki.contrib.llm.IndexException;
+import org.xwiki.contrib.llm.QuestionsSearchTrace;
+import org.xwiki.contrib.llm.SearchQuestion;
 import org.xwiki.contrib.llm.SolrConnector;
 import org.xwiki.contrib.llm.authorization.AuthorizationManager;
 import org.xwiki.contrib.llm.internal.xwikistore.XWikiDocumentStore;
@@ -253,35 +255,37 @@ public class DefaultCollectionManager implements CollectionManager
         int limitKeywordSearch, Locale locale) throws IndexException
     {
         return hybridSearch(textQuery, collections,
-            new HybridSearchParameters(limitSemanticSimilarity, limitKeywordSearch, locale, 0));
+            new HybridSearchParameters(limitSemanticSimilarity, limitKeywordSearch, locale, 0, false));
     }
 
     @Override
     public List<Context> hybridSearch(String textQuery, List<String> collections, HybridSearchParameters parameters)
         throws IndexException
     {
-        return runHybridSearch(textQuery, collections, parameters, false).getContexts();
+        // A blank query has nothing to match: the semantic search would embed an empty text and the keyword search
+        // would look for a literal empty or "null" term.
+        if (StringUtils.isBlank(textQuery)) {
+            return List.of();
+        }
+        return runHybridSearch(List.of(SearchQuestion.of(textQuery)), collections, parameters, false).get(0)
+            .getContexts();
     }
 
     @Override
-    public HybridSearchTrace traceHybridSearch(String textQuery, List<String> collections,
+    public QuestionsSearchTrace searchQuestions(List<SearchQuestion> questions, List<String> collections,
         HybridSearchParameters parameters) throws IndexException
     {
-        return runHybridSearch(textQuery, collections, parameters, true);
+        return ReciprocalRankFusion.mergeQuestions(runHybridSearch(questions, collections, parameters, true),
+            parameters);
     }
 
     /**
      * @param describeQueries whether to describe the queries of the searches, see {@link HybridSearch}
+     * @return the search of each question
      */
-    private HybridSearchTrace runHybridSearch(String textQuery, List<String> collections,
+    private List<HybridSearchTrace> runHybridSearch(List<SearchQuestion> questions, List<String> collections,
         HybridSearchParameters parameters, boolean describeQueries) throws IndexException
     {
-        // A blank query has nothing to match: the semantic search would embed an empty text and the keyword search
-        // would look for a literal empty or "null" term.
-        if (StringUtils.isBlank(textQuery)) {
-            return new HybridSearchTrace(textQuery, parameters, List.of(), List.of(), null, null, List.of());
-        }
-
         Map<String, DefaultCollection> collectionMap = getAccessibleCollections(collections);
 
         Map<String, AuthorizationManager> authorizationManagerMap = getAuthorizationManagerMap(collectionMap);
@@ -297,7 +301,7 @@ public class DefaultCollectionManager implements CollectionManager
             .filter(entry -> authorizationManagerMap.containsKey(entry.getKey()))
             .collect(Collectors.toMap(Map.Entry::getKey, entry -> entry.getValue().getDocumentStoreHint()));
 
-        HybridSearch search = new HybridSearch(this.solrConnector, textQuery, parameters,
+        HybridSearch search = new HybridSearch(this.solrConnector, questions, parameters,
             results -> getViewableDocuments(results.stream(), authorizationManagerMap));
         return search.run(collections.stream().distinct().toList(), collectionEmbeddingModelMap,
             collectionStoreHintMap, describeQueries);

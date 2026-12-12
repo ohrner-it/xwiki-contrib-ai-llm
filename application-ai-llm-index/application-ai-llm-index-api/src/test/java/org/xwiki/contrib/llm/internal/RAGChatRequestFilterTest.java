@@ -19,27 +19,44 @@
  */
 package org.xwiki.contrib.llm.internal;
 
+import java.io.IOException;
+import java.util.ArrayList;
 import java.util.List;
 
 import javax.inject.Provider;
 
+import org.apache.commons.lang3.function.FailableConsumer;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.extension.RegisterExtension;
 import org.mockito.ArgumentCaptor;
 import org.mockito.InOrder;
 import org.xwiki.component.manager.ComponentManager;
 import org.xwiki.contrib.llm.ChatRequestFilter;
 import org.xwiki.contrib.llm.CollectionManager;
 import org.xwiki.contrib.llm.HybridSearchParameters;
-import org.xwiki.contrib.llm.HybridSearchTrace;
-import org.xwiki.contrib.llm.HybridSearchTrace.Result;
 import org.xwiki.contrib.llm.IndexException;
+import org.xwiki.contrib.llm.QuestionsSearchTrace;
+import org.xwiki.contrib.llm.SearchQuestion;
+import org.xwiki.contrib.llm.openai.ChatCompletionChoice;
+import org.xwiki.contrib.llm.openai.ChatCompletionChunk;
+import org.xwiki.contrib.llm.openai.ChatCompletionChunkChoice;
 import org.xwiki.contrib.llm.openai.ChatCompletionRequest;
 import org.xwiki.contrib.llm.openai.ChatCompletionResult;
 import org.xwiki.contrib.llm.openai.ChatMessage;
 import org.xwiki.contrib.llm.openai.Context;
+import org.xwiki.contrib.llm.openai.Context.Continuation;
+import org.xwiki.contrib.llm.openai.ResponseFormat;
 import org.xwiki.contrib.llm.rest.RAGTrace;
+import org.xwiki.contrib.llm.rest.RAGTrace.Page;
+import org.xwiki.contrib.llm.rest.RAGTrace.Passage;
+import org.xwiki.contrib.llm.rest.RAGTrace.Rewriting;
+import org.xwiki.contrib.llm.rest.RAGTrace.Rewriting.Failure;
+import org.xwiki.contrib.llm.rest.RAGTrace.SearchResults;
+import org.xwiki.contrib.llm.rest.RAGTrace.Use;
 import org.xwiki.model.reference.WikiReference;
+import org.xwiki.test.LogLevel;
+import org.xwiki.test.junit5.LogCaptureExtension;
 
 import com.xpn.xwiki.XWikiContext;
 
@@ -69,25 +86,131 @@ class RAGChatRequestFilterTest
 
     private static final String USER = "user";
 
-    private static final HybridSearchParameters PARAMETERS = new HybridSearchParameters(2, 1, null, 0.3);
+    private static final String SYSTEM = "system";
+
+    private static final String ASSISTANT = "assistant";
+
+    private static final String ANSWER = "Answer";
+
+    private static final String NOTHING_FOUND = "<documents>\nNo similar content found.\n</documents>\n\n";
+
+    private static final String DOCUMENT = """
+        <documents>
+        <document index="1">
+        <source>https://wiki/page</source>
+        <document_content>
+        Install it with apt.
+        </document_content>
+        </document>
+        </documents>
+
+        """;
+
+    private static final Context CHUNK =
+        new Context("handbook", "doc", "en", "https://wiki/page", "Install it with apt.", 0.02, null);
+
+    /**
+     * The system message of the filter: its context prompt, with the reference to the documents in place of the
+     * placeholder.
+     */
+    private static final ChatMessage INSTRUCTIONS =
+        new ChatMessage(SYSTEM, "Answer with:\n" + RAGPromptMessages.REFERENCE);
+
+    private static final HybridSearchParameters PARAMETERS = new HybridSearchParameters(2, 1, null, 0.3, false);
+
+    /**
+     * The parameters of the search of the filter: its limits always count pages.
+     */
+    private static final HybridSearchParameters SEARCHED = new HybridSearchParameters(2, 1, null, 0.3, true);
+
+    private static final String SEARCH_FAILED =
+        "There was an error during similarity search: IndexException: Solr is down";
+
+    private static final String TWO_QUESTIONS = "{\"questions\":[{\"question\":\"How to install zsh on Debian?\","
+        + "\"terms\":[\"zsh\"],\"alternatives\":[]},{\"question\":\"How to install oh-my-zsh?\"}]}";
+
+    private static final List<SearchQuestion> REWRITTEN = List.of(
+        new SearchQuestion("How to install zsh on Debian?", List.of("zsh"), List.of()),
+        SearchQuestion.of("How to install oh-my-zsh?"));
+
+    @RegisterExtension
+    private LogCaptureExtension logCapture = new LogCaptureExtension(LogLevel.ERROR);
 
     private final CollectionManager collectionManager = mock();
 
     private final XWikiContext context = mock();
 
+    private final ComponentManager componentManager = mock();
+
     private RAGChatRequestFilter filter;
+
+    /**
+     * Stands in for the filters and the model after the RAG filter: answers the rewriting request with the given
+     * questions and every other request with {@link #ANSWER}, and records the requests.
+     */
+    private static final class Model implements ChatRequestFilter
+    {
+        private final List<ChatCompletionRequest> requests = new ArrayList<>();
+
+        private final List<Boolean> streamed = new ArrayList<>();
+
+        private final String questions;
+
+        Model(String questions)
+        {
+            this.questions = questions;
+        }
+
+        @Override
+        public void setNext(ChatRequestFilter next)
+        {
+            // The last one.
+        }
+
+        @Override
+        public void processStreaming(ChatCompletionRequest request,
+            FailableConsumer<ChatCompletionChunk, IOException> consumer) throws IOException
+        {
+            this.requests.add(request);
+            this.streamed.add(true);
+            consumer.accept(new ChatCompletionChunk("id", 0, "model",
+                List.of(new ChatCompletionChunkChoice(0, new ChatMessage(ASSISTANT, ANSWER), "stop"))));
+        }
+
+        @Override
+        public ChatCompletionResult process(ChatCompletionRequest request)
+        {
+            this.requests.add(request);
+            this.streamed.add(false);
+            String content = QuestionRewriter.RESPONSE_FORMAT.equals(request.responseFormat()) ? this.questions
+                : ANSWER;
+            return new ChatCompletionResult(null, null, 0, null,
+                List.of(new ChatCompletionChoice(0, new ChatMessage(ASSISTANT, content), "stop")), null);
+        }
+    }
 
     @BeforeEach
     void setUp() throws Exception
     {
-        ComponentManager componentManager = mock();
         Provider<XWikiContext> contextProvider = mock();
-        when(componentManager.getInstance(CollectionManager.class)).thenReturn(this.collectionManager);
-        when(componentManager.getInstance(XWikiContext.TYPE_PROVIDER)).thenReturn(contextProvider);
+        when(this.componentManager.getInstance(CollectionManager.class)).thenReturn(this.collectionManager);
+        when(this.componentManager.getInstance(XWikiContext.TYPE_PROVIDER)).thenReturn(contextProvider);
         when(contextProvider.get()).thenReturn(this.context);
         when(this.context.getWikiId()).thenReturn("currentwiki");
-        this.filter = new RAGChatRequestFilter(COLLECTIONS, PARAMETERS, "Answer with:\n{{search_results}}", null,
-            new WikiReference(FILTER_WIKI), componentManager);
+        this.filter = createFilter(false);
+    }
+
+    private RAGChatRequestFilter createFilter(boolean rewriteQuestions) throws Exception
+    {
+        return new RAGChatRequestFilter(COLLECTIONS, PARAMETERS, "Answer with:\n{{search_results}}", null, null,
+            rewriteQuestions, new WikiReference(FILTER_WIKI), this.componentManager);
+    }
+
+    private Model connect(RAGChatRequestFilter connected, String questions)
+    {
+        Model model = new Model(questions);
+        connected.setNext(model);
+        return model;
     }
 
     private static ChatCompletionRequest request(ChatMessage... messages)
@@ -95,30 +218,35 @@ class RAGChatRequestFilterTest
         return ChatCompletionRequest.builder().model("model").messages(List.of(messages)).build();
     }
 
+    /**
+     * Lets the search for the given questions find the given chunks.
+     */
+    private QuestionsSearchTrace found(List<SearchQuestion> questions, Context... chunks) throws Exception
+    {
+        QuestionsSearchTrace search = new QuestionsSearchTrace(List.of(), List.of(), List.of(chunks));
+        when(this.collectionManager.searchQuestions(questions, COLLECTIONS, SEARCHED)).thenReturn(search);
+        return search;
+    }
+
+    private QuestionsSearchTrace found(String text, Context... chunks) throws Exception
+    {
+        return found(List.of(SearchQuestion.of(text)), chunks);
+    }
+
     @Test
     void traceSearchesTheLastMessageInTheWikiOfTheFilterAndGivesTheMessagesForTheModel() throws Exception
     {
-        Context chunk = new Context("handbook", "doc", "en", "https://wiki/page", "Install it with apt.", 0.02, null);
-        HybridSearchTrace search = new HybridSearchTrace(QUESTION, PARAMETERS, COLLECTIONS, List.of(), null, null,
-            List.of(new Result(chunk, 1.0 / 61, 1, 1.0 / 61, null, null)));
-        when(this.collectionManager.traceHybridSearch(QUESTION, COLLECTIONS, PARAMETERS)).thenReturn(search);
+        QuestionsSearchTrace search = found(QUESTION, CHUNK);
         ChatMessage earlier = new ChatMessage(USER, "Hello");
 
         RAGTrace trace = this.filter.trace(request(earlier, new ChatMessage(USER, QUESTION)));
 
         assertSame(search, trace.search());
-        assertEquals(List.of(new ChatMessage("system", """
-            Answer with:
-            <document index="1">
-            <source>https://wiki/page</source>
-            <document_content>
-            Install it with apt.
-            </document_content>
-            </document>
-            """), earlier, new ChatMessage(USER, QUESTION)), trace.messages());
+        assertNull(trace.rewriting());
+        assertEquals(List.of(INSTRUCTIONS, earlier, new ChatMessage(USER, DOCUMENT + QUESTION)), trace.messages());
         InOrder wikiSwitch = inOrder(this.context, this.collectionManager);
         wikiSwitch.verify(this.context).setWikiId(FILTER_WIKI);
-        wikiSwitch.verify(this.collectionManager).traceHybridSearch(any(), any(), any());
+        wikiSwitch.verify(this.collectionManager).searchQuestions(any(), any(), any());
         wikiSwitch.verify(this.context).setWikiId("currentwiki");
     }
 
@@ -128,7 +256,7 @@ class RAGChatRequestFilterTest
         RAGTrace trace = this.filter.trace(request());
 
         assertNull(trace.search());
-        assertEquals(List.of(new ChatMessage("system", "Answer with:\nNo similar content found.")), trace.messages());
+        assertEquals(List.of(INSTRUCTIONS), trace.messages());
         verifyNoInteractions(this.collectionManager);
     }
 
@@ -138,15 +266,109 @@ class RAGChatRequestFilterTest
         RAGTrace trace = this.filter.trace(request(new ChatMessage(USER, " ")));
 
         assertNull(trace.search());
+        assertEquals(List.of(INSTRUCTIONS, new ChatMessage(USER, " ")), trace.messages());
         verifyNoInteractions(this.collectionManager);
+    }
+
+    @Test
+    void traceMergesTheSystemMessageOfTheClientIntoTheInstructions() throws Exception
+    {
+        found(QUESTION);
+
+        RAGTrace trace =
+            this.filter.trace(request(new ChatMessage(SYSTEM, "Be brief."), new ChatMessage(USER, QUESTION)));
+
+        assertEquals(List.of(new ChatMessage(SYSTEM, INSTRUCTIONS.getContent() + "\n\nBe brief."),
+            new ChatMessage(USER, NOTHING_FOUND + QUESTION)), trace.messages());
+    }
+
+    @Test
+    void lastMessageOfAnotherRoleIsNotSearched() throws Exception
+    {
+        Model model = connect(this.filter, null);
+        ChatMessage question = new ChatMessage(USER, QUESTION);
+        ChatMessage answer = new ChatMessage(ASSISTANT, "Use apt");
+
+        this.filter.process(request(question, answer));
+
+        assertEquals(List.of(INSTRUCTIONS, question, answer), model.requests.get(0).messages());
+        verifyNoInteractions(this.collectionManager);
+    }
+
+    @Test
+    void failedSearchIsSentLikeASearchWithoutResults() throws Exception
+    {
+        when(this.collectionManager.searchQuestions(any(), any(), any())).thenThrow(new IndexException("Solr is down"));
+        Model model = connect(this.filter, null);
+
+        this.filter.process(request(new ChatMessage(USER, QUESTION)));
+
+        assertEquals(List.of(INSTRUCTIONS, new ChatMessage(USER, NOTHING_FOUND + QUESTION)),
+            model.requests.get(0).messages());
+        assertEquals(SEARCH_FAILED, this.logCapture.getMessage(0));
+    }
+
+    @Test
+    void systemMessageIsTheSameWhetherTheSearchFindsSomethingFailsOrIsNotDone() throws Exception
+    {
+        found(QUESTION, CHUNK);
+        when(this.collectionManager.searchQuestions(List.of(SearchQuestion.of("Fail")), COLLECTIONS, SEARCHED))
+            .thenThrow(new IndexException("Solr is down"));
+        Model model = connect(this.filter, null);
+        ChatMessage system = new ChatMessage(SYSTEM, "Be brief.");
+
+        this.filter.process(request(system, new ChatMessage(USER, QUESTION)));
+        this.filter.process(request(system, new ChatMessage(USER, "Fail")));
+        this.filter.process(request(system, new ChatMessage(USER, " ")));
+
+        ChatMessage expected = new ChatMessage(SYSTEM, INSTRUCTIONS.getContent() + "\n\nBe brief.");
+        assertEquals(List.of(expected, expected, expected),
+            model.requests.stream().map(passed -> passed.messages().get(0)).toList());
+        assertEquals(DOCUMENT + QUESTION, model.requests.get(0).messages().get(1).getContent());
+        assertEquals(SEARCH_FAILED, this.logCapture.getMessage(0));
+    }
+
+    @Test
+    void requestsOfOneConversationShareEverythingBeforeTheLastUserMessage() throws Exception
+    {
+        found(QUESTION, CHUNK);
+        found("And on a Mac?");
+        Model model = connect(this.filter, null);
+        ChatMessage system = new ChatMessage(SYSTEM, "Be brief.");
+        ChatMessage question = new ChatMessage(USER, QUESTION);
+        ChatMessage answer = new ChatMessage(ASSISTANT, "Use apt.");
+
+        this.filter.process(request(system, question));
+        this.filter.process(request(system, question, answer, new ChatMessage(USER, "And on a Mac?")));
+
+        List<ChatMessage> first = model.requests.get(0).messages();
+        List<ChatMessage> second = model.requests.get(1).messages();
+        // The second request starts with the first one, without the documents of the first question.
+        assertEquals(List.of(first.get(0), question, answer), second.subList(0, 3));
+        assertEquals(new ChatMessage(USER, DOCUMENT + QUESTION), first.get(1));
+        assertEquals(new ChatMessage(USER, NOTHING_FOUND + "And on a Mac?"), second.get(3));
+    }
+
+    @Test
+    void streamingPassesOnTheMessagesOfTheTrace() throws Exception
+    {
+        found(QUESTION, CHUNK);
+        ChatRequestFilter next = mock();
+        this.filter.setNext(next);
+        ChatCompletionRequest request = request(new ChatMessage(SYSTEM, "Be brief."), new ChatMessage(USER, QUESTION));
+
+        this.filter.processStreaming(request, chunks -> { });
+
+        ArgumentCaptor<ChatCompletionRequest> passedOn = ArgumentCaptor.forClass(ChatCompletionRequest.class);
+        verify(next).processStreaming(passedOn.capture(), any());
+        assertEquals(List.of(new ChatMessage(SYSTEM, INSTRUCTIONS.getContent() + "\n\nBe brief."),
+            new ChatMessage(USER, DOCUMENT + QUESTION)), passedOn.getValue().messages());
     }
 
     @Test
     void processWithABlankLastMessageSearchesNothing() throws Exception
     {
-        ChatRequestFilter next = mock();
-        when(next.process(any())).thenReturn(new ChatCompletionResult(null, null, 0, null, List.of(), null));
-        this.filter.setNext(next);
+        connect(this.filter, null);
 
         this.filter.process(request(new ChatMessage(USER, " ")));
 
@@ -157,7 +379,7 @@ class RAGChatRequestFilterTest
     void traceFailsWhenTheSearchFails() throws Exception
     {
         IndexException failure = new IndexException("Solr is down");
-        when(this.collectionManager.traceHybridSearch(any(), any(), any())).thenThrow(failure);
+        when(this.collectionManager.searchQuestions(any(), any(), any())).thenThrow(failure);
 
         assertSame(failure,
             assertThrows(IndexException.class, () -> this.filter.trace(request(new ChatMessage(USER, QUESTION)))));
@@ -166,38 +388,261 @@ class RAGChatRequestFilterTest
     @Test
     void withSearchParametersKeepsTheConfigurationAndAppliesTheDefaultLimits() throws Exception
     {
-        HybridSearchParameters defaults = new HybridSearchParameters(3, 7, null, 0.4);
-        when(this.collectionManager.traceHybridSearch(QUESTION, COLLECTIONS, defaults)).thenReturn(
-            new HybridSearchTrace(QUESTION, defaults, COLLECTIONS, List.of(), null, null, List.of()));
+        HybridSearchParameters defaults = new HybridSearchParameters(3, 7, null, 0.4, true);
+        when(this.collectionManager.searchQuestions(List.of(SearchQuestion.of(QUESTION)), COLLECTIONS, defaults))
+            .thenReturn(new QuestionsSearchTrace(List.of(), List.of(), List.of()));
 
-        RAGChatRequestFilter changed = this.filter.withSearchParameters(new HybridSearchParameters(0, 0, null, 0.4));
+        RAGChatRequestFilter changed =
+            this.filter.withSearchParameters(new HybridSearchParameters(0, 0, null, 0.4, false));
 
         assertEquals(defaults, changed.getSearchParameters());
         assertEquals(COLLECTIONS, changed.getCollections());
-        assertEquals(PARAMETERS, this.filter.getSearchParameters());
+        assertEquals(SEARCHED, this.filter.getSearchParameters());
         // The context prompt and the wiki of the filter are kept as well.
-        assertEquals(new ChatMessage("system", "Answer with:\nNo similar content found."),
-            changed.trace(request(new ChatMessage(USER, QUESTION))).messages().get(0));
+        assertEquals(List.of(INSTRUCTIONS, new ChatMessage(USER, NOTHING_FOUND + QUESTION)),
+            changed.trace(request(new ChatMessage(USER, QUESTION))).messages());
         verify(this.context).setWikiId(FILTER_WIKI);
     }
 
     @Test
     void traceGivesTheMessagesTheFilterPassesOn() throws Exception
     {
-        Context chunk = new Context("handbook", "doc", "en", "https://wiki/page", "Install it with apt.", 0.02, null);
-        when(this.collectionManager.traceHybridSearch(QUESTION, COLLECTIONS, PARAMETERS)).thenReturn(
-            new HybridSearchTrace(QUESTION, PARAMETERS, COLLECTIONS, List.of(), null, null,
-                List.of(new Result(chunk, 1.0 / 61, 1, 1.0 / 61, null, null))));
-        when(this.collectionManager.hybridSearch(QUESTION, COLLECTIONS, PARAMETERS)).thenReturn(List.of(chunk));
-        ChatRequestFilter next = mock();
-        when(next.process(any())).thenReturn(new ChatCompletionResult(null, null, 0, null, List.of(), null));
-        this.filter.setNext(next);
+        found(QUESTION, CHUNK);
+        Model model = connect(this.filter, null);
         ChatCompletionRequest request = request(new ChatMessage(USER, "Hello"), new ChatMessage(USER, QUESTION));
 
         this.filter.process(request);
 
-        ArgumentCaptor<ChatCompletionRequest> passedOn = ArgumentCaptor.forClass(ChatCompletionRequest.class);
-        verify(next).process(passedOn.capture());
-        assertEquals(passedOn.getValue().messages(), this.filter.trace(request).messages());
+        assertEquals(model.requests.get(0).messages(), this.filter.trace(request).messages());
+    }
+
+    @Test
+    void neighbouringChunksOfAPageAreOneSearchResultAndTheContextOfTheAnswer() throws Exception
+    {
+        Context first = chunk("doc", 1, "Install it", null);
+        Context second = chunk("doc", 2, "it with apt.", new Continuation("", "it".length()));
+        Context other = chunk("other", 0, "Or use brew.", null);
+        // Ordered by page, then by rank.
+        found(QUESTION, second, first, other);
+        Model model = connect(this.filter, null);
+
+        ChatCompletionResult result = this.filter.process(request(new ChatMessage(USER, QUESTION)));
+
+        assertEquals(INSTRUCTIONS, model.requests.get(0).messages().get(0));
+        assertEquals("""
+            <documents>
+            <document index="1">
+            <source>url-doc</source>
+            <document_content>
+            Install it with apt.
+            </document_content>
+            </document>
+            <document index="2">
+            <source>url-other</source>
+            <document_content>
+            Or use brew.
+            </document_content>
+            </document>
+            </documents>
+
+            How do I install zsh?""", model.requests.get(0).messages().get(1).getContent());
+        assertEquals(List.of(new Context("handbook", "doc", "en", "url-doc", "Install it with apt.", 0.5, null, 1, 0,
+            null), other), result.choices().get(0).message().getContext());
+    }
+
+    @Test
+    void traceShowsThePagesThePassagesAndWhatTheMaximumLengthLeftOut() throws Exception
+    {
+        Context first = chunk("doc", 1, "Install it with apt.", null);
+        Context other = chunk("other", 0, "Or use brew.", null);
+        found(QUESTION, first, other);
+        // With the default chunk template, the first search result has 118 characters, the second one 112.
+        RAGChatRequestFilter limited = this.filter.withMaxSearchResultsLength(120);
+
+        RAGTrace trace = limited.trace(request(new ChatMessage(USER, QUESTION)));
+
+        assertEquals(new SearchResults(120, 118, 5, List.of(
+            new Page("handbook", "doc", "url-doc", List.of(new Passage(first, List.of(first), null, Use.USED, 20)),
+                List.of()),
+            new Page("handbook", "other", "url-other", List.of(new Passage(other, List.of(other), null, Use.LEFT_OUT,
+                0)), List.of())), List.of(first)), trace.searchResults());
+        assertEquals(120, limited.getMaxSearchResultsLength());
+        assertNull(this.filter.getMaxSearchResultsLength());
+    }
+
+    @Test
+    void answerStartsWithTheSources() throws Exception
+    {
+        found(QUESTION, CHUNK);
+        connect(this.filter, null);
+
+        ChatCompletionResult result = this.filter.process(request(new ChatMessage(USER, QUESTION)));
+
+        assertEquals("Sources: https://wiki/page \n\n\n" + ANSWER, result.choices().get(0).message().getContent());
+    }
+
+    @Test
+    void noSourcesPrefixWhenTheClientAsksForAFormat() throws Exception
+    {
+        found(QUESTION, CHUNK);
+        connect(this.filter, null);
+
+        ChatCompletionResult result = this.filter.process(request(new ChatMessage(USER, QUESTION)).but()
+            .responseFormat(new ResponseFormat("json_object", null)).build());
+
+        // A prefix would make the answer invalid for the format.
+        assertEquals(ANSWER, result.choices().get(0).message().getContent());
+        assertEquals(List.of(CHUNK), result.choices().get(0).message().getContext());
+    }
+
+    @Test
+    void streamingSourcesChunkHasNoTextWhenTheClientAsksForAFormat() throws Exception
+    {
+        found(QUESTION, CHUNK);
+        connect(this.filter, null);
+        List<ChatCompletionChunk> withFormat = new ArrayList<>();
+        List<ChatCompletionChunk> withoutFormat = new ArrayList<>();
+        ChatCompletionRequest request = request(new ChatMessage(USER, QUESTION));
+
+        this.filter.processStreaming(request.but().responseFormat(new ResponseFormat("json_object", null)).build(),
+            withFormat::add);
+        this.filter.processStreaming(request, withoutFormat::add);
+
+        ChatMessage sources = withFormat.get(0).choices().get(0).delta();
+        assertEquals("", sources.getContent());
+        assertEquals(List.of(CHUNK), sources.getContext());
+        assertEquals(withoutFormat.get(0).choices().get(0).delta().getMemory(), sources.getMemory());
+        assertEquals("Sources: https://wiki/page \n\n\n", withoutFormat.get(0).choices().get(0).delta().getContent());
+    }
+
+    @Test
+    void modelGetsTheRewritingRequestThenTheAnswerRequest() throws Exception
+    {
+        RAGChatRequestFilter rewriting = createFilter(true);
+        Model model = connect(rewriting, TWO_QUESTIONS);
+        found(REWRITTEN, CHUNK);
+
+        rewriting.process(request(new ChatMessage(USER, QUESTION)));
+
+        assertEquals(2, model.requests.size());
+        assertEquals(QuestionRewriter.RESPONSE_FORMAT, model.requests.get(0).responseFormat());
+        assertEquals(List.of(INSTRUCTIONS, new ChatMessage(USER, DOCUMENT + QUESTION)),
+            model.requests.get(1).messages());
+    }
+
+    @Test
+    void rewrittenQuestionsAreSearchedTogether() throws Exception
+    {
+        RAGChatRequestFilter rewriting = createFilter(true);
+        connect(rewriting, TWO_QUESTIONS);
+        found(REWRITTEN, CHUNK);
+
+        rewriting.process(request(new ChatMessage(USER, QUESTION)));
+
+        verify(this.collectionManager).searchQuestions(REWRITTEN, COLLECTIONS, SEARCHED);
+    }
+
+    @Test
+    void streamingAnswerIsRewrittenWithoutStreaming() throws Exception
+    {
+        RAGChatRequestFilter rewriting = createFilter(true);
+        Model model = connect(rewriting, TWO_QUESTIONS);
+        found(REWRITTEN, CHUNK);
+
+        rewriting.processStreaming(request(new ChatMessage(USER, QUESTION)), chunk -> { });
+
+        assertEquals(List.of(false, true), model.streamed);
+        assertEquals(QuestionRewriter.RESPONSE_FORMAT, model.requests.get(0).responseFormat());
+    }
+
+    @Test
+    void emptyListOfQuestionsPassesTheQuestionOnWithoutDocuments() throws Exception
+    {
+        RAGChatRequestFilter rewriting = createFilter(true);
+        Model model = connect(rewriting, "{\"questions\":[]}");
+
+        rewriting.process(request(new ChatMessage(USER, "Thanks!")));
+
+        assertEquals(List.of(INSTRUCTIONS, new ChatMessage(USER, "Thanks!")), model.requests.get(1).messages());
+        verifyNoInteractions(this.collectionManager);
+    }
+
+    @Test
+    void invalidRewritingSearchesTheLastMessage() throws Exception
+    {
+        RAGChatRequestFilter rewriting = createFilter(true);
+        Model model = connect(rewriting, "Sorry, I cannot do that.");
+        found(QUESTION, CHUNK);
+
+        rewriting.process(request(new ChatMessage(USER, QUESTION)));
+
+        assertEquals(List.of(INSTRUCTIONS, new ChatMessage(USER, DOCUMENT + QUESTION)),
+            model.requests.get(1).messages());
+    }
+
+    @Test
+    void withoutQuestionNothingIsRewritten() throws Exception
+    {
+        RAGChatRequestFilter rewriting = createFilter(true);
+        Model model = connect(rewriting, TWO_QUESTIONS);
+
+        rewriting.process(request(new ChatMessage(USER, QUESTION), new ChatMessage(ASSISTANT, "Use apt")));
+
+        assertEquals(1, model.requests.size());
+        verifyNoInteractions(this.collectionManager);
+    }
+
+    @Test
+    void traceShowsTheRewritingAndCallsTheModelForItOnly() throws Exception
+    {
+        RAGChatRequestFilter rewriting = createFilter(true);
+        Model model = connect(rewriting, TWO_QUESTIONS);
+        QuestionsSearchTrace search = found(REWRITTEN, CHUNK);
+
+        RAGTrace trace = rewriting.trace(request(new ChatMessage(USER, QUESTION)));
+
+        assertEquals(REWRITTEN, trace.rewriting().questions());
+        assertEquals(TWO_QUESTIONS, trace.rewriting().answer());
+        assertSame(search, trace.search());
+        assertEquals(1, model.requests.size());
+    }
+
+    @Test
+    void traceCanSwitchRewritingOnAndOffInCopiesThatCallTheSameModel() throws Exception
+    {
+        Model model = connect(this.filter, TWO_QUESTIONS);
+        found(REWRITTEN, CHUNK);
+        found(QUESTION, CHUNK);
+        ChatCompletionRequest request = request(new ChatMessage(USER, QUESTION));
+
+        RAGTrace switchedOn = this.filter.withSearchParameters(PARAMETERS).withMaxSearchResultsLength(1000)
+            .withQuestionRewriting(true).trace(request);
+        RAGTrace switchedOff = createFilter(true).withQuestionRewriting(false).trace(request);
+
+        assertEquals(REWRITTEN, switchedOn.rewriting().questions());
+        assertEquals(1, model.requests.size());
+        assertNull(switchedOff.rewriting());
+    }
+
+    @Test
+    void unavailableModelFailsTheRewritingAndTheLastMessageIsSearched() throws Exception
+    {
+        found(QUESTION, CHUNK);
+        ChatCompletionRequest request = request(new ChatMessage(USER, QUESTION));
+
+        RAGTrace marked = this.filter.withUnavailableModel("No access to the model.").withQuestionRewriting(true)
+            .trace(request);
+        RAGTrace withoutModel = createFilter(true).trace(request);
+
+        assertEquals(new Rewriting(null, 0, Failure.MODEL_UNAVAILABLE, "No access to the model.", null, 0),
+            marked.rewriting());
+        assertEquals(Failure.MODEL_UNAVAILABLE, withoutModel.rewriting().failure());
+        assertEquals("No model follows the filter.", withoutModel.rewriting().failureDetail());
+        assertEquals(new ChatMessage(USER, DOCUMENT + QUESTION), marked.messages().get(1));
+    }
+
+    private static Context chunk(String document, int index, String content, Continuation continuation)
+    {
+        return new Context("handbook", document, "en", "url-" + document, content, 0.5, null, index, 0, continuation);
     }
 }

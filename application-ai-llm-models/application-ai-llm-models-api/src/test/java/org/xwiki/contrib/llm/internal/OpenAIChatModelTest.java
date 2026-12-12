@@ -41,6 +41,7 @@ import org.xwiki.contrib.llm.GPTAPIConfig;
 import org.xwiki.contrib.llm.GPTAPIConfigProvider;
 import org.xwiki.contrib.llm.openai.ChatCompletionChunk;
 import org.xwiki.contrib.llm.openai.ChatCompletionRequest;
+import org.xwiki.contrib.llm.openai.ResponseFormat;
 import org.xwiki.model.reference.DocumentReference;
 import org.xwiki.model.reference.ObjectReference;
 import org.xwiki.test.annotation.ComponentList;
@@ -180,6 +181,17 @@ class OpenAIChatModelTest
 
         assertEquals(1, chunks.size());
         assertEquals(LOW, sentRequest().path(REASONING_EFFORT).asText());
+    }
+
+    @Test
+    void responseFormatIsSentToTheServer() throws Exception
+    {
+        when(this.httpResponse.body()).thenReturn(COMPLETION_RESPONSE);
+        ResponseFormat responseFormat = new ResponseFormat("json_object", null);
+
+        createModel(null).process(request(null).but().responseFormat(responseFormat).build());
+
+        assertEquals("{\"type\":\"json_object\"}", sentRequest().get("response_format").toString());
     }
 
     private OpenAIChatModel createModel(String reasoningEffort) throws Exception

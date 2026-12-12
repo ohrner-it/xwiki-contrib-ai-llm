@@ -21,8 +21,10 @@ package org.xwiki.contrib.llm.rest;
 
 import java.util.List;
 
-import org.xwiki.contrib.llm.HybridSearchTrace;
+import org.xwiki.contrib.llm.QuestionsSearchTrace;
+import org.xwiki.contrib.llm.SearchQuestion;
 import org.xwiki.contrib.llm.openai.ChatMessage;
+import org.xwiki.contrib.llm.openai.Context;
 import org.xwiki.stability.Unstable;
 
 import com.fasterxml.jackson.databind.PropertyNamingStrategies;
@@ -31,16 +33,138 @@ import com.fasterxml.jackson.databind.annotation.JsonNaming;
 /**
  * How the RAG filter of a model handles a chat request, see {@link RAGTraceResource}.
  *
- * @param search the search in the collections of the filter for the content of the last message of the request, or
- *     {@code null} when the request has no message or the last message has no text
- * @param messages the messages of the request after the RAG filter: the messages of the request with the context
- *     prompt and the search results as first message; this is what the model receives, unless other filters follow
- *     the RAG filter
+ * @param rewriting how the model rewrote the last message of the request into search questions, or {@code null} when
+ *     the rewriting of questions is off or the last message is not a user message with text
+ * @param search the search in the collections of the filter: for the questions of the rewriting, or for the content of
+ *     the last message of the request without rewriting or when it failed; {@code null} when nothing was searched,
+ *     because the last message is not a user message with text or the rewriting found nothing to search for
+ * @param searchResults how the chunks found became the search results sent with the question, or {@code null} when
+ *     nothing was searched
+ * @param messages the messages of the request after the RAG filter: the context prompt as first message, merged with
+ *     the system message of the request when it starts with one, then the messages of the request, the last one
+ *     starting with the search results when something was searched; this is what the model receives, unless other
+ *     filters follow the RAG filter
  * @version $Id$
  * @since 1.0.2
  */
 @Unstable
 @JsonNaming(PropertyNamingStrategies.SnakeCaseStrategy.class)
-public record RAGTrace(HybridSearchTrace search, List<ChatMessage> messages)
+public record RAGTrace(Rewriting rewriting, QuestionsSearchTrace search, SearchResults searchResults,
+    List<ChatMessage> messages)
 {
+    /**
+     * How the model rewrote the last message of a request into the questions to search for.
+     *
+     * @param questions the questions to search for, at most 3, none when the message needs no search; {@code null}
+     *     when the rewriting failed, the last message is then searched as it is
+     * @param droppedQuestions the number of questions of the model beyond the first 3, which are not searched
+     * @param failure why the rewriting failed, or {@code null} when it did not fail
+     * @param failureDetail what failed, e.g. the error of the AI server or the part of the answer that is not valid,
+     *     or {@code null}
+     * @param answer the answer of the model, or {@code null} when there is none
+     * @param durationMillis the time the call to the model and the reading of its answer took, in milliseconds
+     */
+    @JsonNaming(PropertyNamingStrategies.SnakeCaseStrategy.class)
+    public record Rewriting(List<SearchQuestion> questions, int droppedQuestions, Failure failure,
+        String failureDetail, String answer, long durationMillis)
+    {
+        /**
+         * Why the rewriting failed.
+         */
+        public enum Failure
+        {
+            /** No model to call: the model is not running, or the current user may not use it. */
+            MODEL_UNAVAILABLE,
+            /** The call to the model failed, e.g. because the AI server refused the request. */
+            MODEL_ERROR,
+            /** The model gave no answer, or an empty one. */
+            NO_ANSWER,
+            /** The answer is not a JSON object, or has other text around it. */
+            INVALID_JSON,
+            /** The JSON object of the answer does not have the structure of the questions. */
+            INVALID_RESULT
+        }
+    }
+
+    /**
+     * Why a passage of a page is not joined to the passage before it, although their chunks are neighbours.
+     */
+    public enum Separation
+    {
+        /** One of the chunks was indexed before the joining of chunks was possible: index the collection again. */
+        NOT_INDEXED_FOR_JOINING,
+
+        /** The chunking method did not record that the chunk continues the chunk before it. */
+        NOT_CONTINUED,
+
+        /** The chunks have different prefixes, such as the headings of different sections. */
+        DIFFERENT_PREFIX
+    }
+
+    /**
+     * Whether a passage is in the search results sent with the question.
+     */
+    public enum Use
+    {
+        /** The passage is in the search results. */
+        USED,
+
+        /** The start of the passage is in the search results: the passage alone is longer than their maximum. */
+        CUT,
+
+        /** The passage is left out, as the search results would be longer than their maximum with it. */
+        LEFT_OUT
+    }
+
+    /**
+     * The search results sent with the question: the pages found, with their best chunks joined into passages, each
+     * passage one result for the chunk template.
+     *
+     * @param maxLength the maximum length of the search results in characters, or {@code null} for no maximum
+     * @param length the length of the search results in characters, the chunk template included; longer than the
+     *     maximum only when the chunk template alone is longer
+     * @param maxChunksPerPage the largest number of chunks a page contributes: its best ones
+     * @param pages the pages found, best first
+     * @param sent the passages sent to the model, in the order of the search results, a cut one with its start only;
+     *     this is the context the answer of a chat request lists
+     */
+    @JsonNaming(PropertyNamingStrategies.SnakeCaseStrategy.class)
+    public record SearchResults(Integer maxLength, int length, int maxChunksPerPage, List<Page> pages,
+        List<Context> sent)
+    {
+    }
+
+    /**
+     * A page found by the search.
+     *
+     * @param collectionId the collection of the page
+     * @param documentId the identifier of the page in the collection
+     * @param url the URL of the page
+     * @param passages the passages of the page made of its best chunks, in the order of the page
+     * @param leftOutChunks the chunks of the page left out because the page had more chunks among the results than a
+     *     page can contribute, best first
+     */
+    @JsonNaming(PropertyNamingStrategies.SnakeCaseStrategy.class)
+    public record Page(String collectionId, String documentId, String url, List<Passage> passages,
+        List<Context> leftOutChunks)
+    {
+    }
+
+    /**
+     * Neighbouring chunks of a page joined into one text, without the text they share.
+     *
+     * @param context the passage: the joined text of its chunks, with the score of its best chunk and the position
+     *     and the prefix of its first chunk; in the text, the {@code <} of a tag of {@code documents} or of an element
+     *     of the chunk template is replaced by {@code &lt;}, so that the page cannot change the structure of the
+     *     search results
+     * @param chunks the chunks of the passage, in the order of the page
+     * @param separation why the passage is not joined to the passage before it in the page although their chunks are
+     *     neighbours, or {@code null} when they are not neighbours
+     * @param use whether the passage is in the search results
+     * @param sentLength the number of characters of the passage in the search results
+     */
+    @JsonNaming(PropertyNamingStrategies.SnakeCaseStrategy.class)
+    public record Passage(Context context, List<Context> chunks, Separation separation, Use use, int sentLength)
+    {
+    }
 }

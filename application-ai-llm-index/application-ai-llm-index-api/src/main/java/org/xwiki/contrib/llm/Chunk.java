@@ -31,6 +31,7 @@ import org.slf4j.Logger;
 import org.xwiki.component.annotation.Component;
 import org.xwiki.component.annotation.InstantiationStrategy;
 import org.xwiki.component.descriptor.ComponentInstantiationStrategy;
+import org.xwiki.contrib.llm.openai.Context.Continuation;
 import org.xwiki.stability.Unstable;
 import org.xwiki.user.UserReference;
 
@@ -58,6 +59,8 @@ public class Chunk
     private String storeHint;
     private boolean translation;
     private List<String> translationLocales = List.of();
+    private Integer prefixLength;
+    private Continuation continuation;
 
     @Inject
     private Logger logger;
@@ -167,6 +170,49 @@ public class Chunk
     public void setTranslationLocales(List<String> translationLocales)
     {
         this.translationLocales = List.copyOf(translationLocales);
+    }
+
+    /**
+     * @return the length of the start of the content that the chunking method puts in front of the text taken from
+     *     the document, see {@link ChunkText#prefixLength()}; {@code null} for a chunk indexed before it was recorded
+     * @since 1.0.2
+     */
+    @Unstable
+    public Integer getPrefixLength()
+    {
+        return this.prefixLength;
+    }
+
+    /**
+     * @param prefixLength the length of the start of the content that the chunking method puts in front of the text
+     *     taken from the document, see {@link ChunkText#prefixLength()}
+     * @since 1.0.2
+     */
+    @Unstable
+    public void setPrefixLength(Integer prefixLength)
+    {
+        this.prefixLength = prefixLength;
+    }
+
+    /**
+     * @return how the chunk continues the chunk before it, see {@link ChunkText#continuation()}; {@code null} when it
+     *     does not continue it, or for a chunk indexed before this was recorded
+     * @since 1.0.2
+     */
+    @Unstable
+    public Continuation getContinuation()
+    {
+        return this.continuation;
+    }
+
+    /**
+     * @param continuation how the chunk continues the chunk before it, see {@link ChunkText#continuation()}
+     * @since 1.0.2
+     */
+    @Unstable
+    public void setContinuation(Continuation continuation)
+    {
+        this.continuation = continuation;
     }
 
     /**
@@ -434,6 +480,8 @@ public class Chunk
             .append(getStoreHint(), chunk.getStoreHint())
             .append(isTranslation(), chunk.isTranslation())
             .append(getTranslationLocales(), chunk.getTranslationLocales())
+            .append(getPrefixLength(), chunk.getPrefixLength())
+            .append(getContinuation(), chunk.getContinuation())
             .isEquals();
     }
 
@@ -455,6 +503,8 @@ public class Chunk
             .append(getStoreHint())
             .append(isTranslation())
             .append(getTranslationLocales())
+            .append(getPrefixLength())
+            .append(getContinuation())
             .toHashCode();
     }
 }

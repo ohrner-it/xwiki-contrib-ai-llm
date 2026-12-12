@@ -35,12 +35,16 @@ import com.fasterxml.jackson.databind.annotation.JsonNaming;
  *
  * @param model the identifier of the model, as in a chat completion request
  * @param messages the messages of the chat request, as in a chat completion request
- * @param limitSemanticResults the maximum number of results of the semantic search, or {@code null} for the one of
- *     the filter
- * @param limitKeywordResults the maximum number of results of the keyword search, or {@code null} for the one of the
+ * @param limitSemanticResults the number of pages the semantic search contributes, or {@code null} for the one of the
+ *     filter
+ * @param limitKeywordResults the number of pages the keyword search contributes, or {@code null} for the one of the
  *     filter
  * @param minSemanticScore the minimum similarity score of a result of the semantic search, between 0 and 1, or
  *     {@code null} for the one of the filter
+ * @param maxSearchResultsLength the maximum length of the search results in characters, 0 for no maximum, or
+ *     {@code null} for the one of the filter
+ * @param rewriteQuestions whether the model rewrites the last message into search questions before the search, or
+ *     {@code null} for the setting of the filter
  * @version $Id$
  * @since 1.0.2
  */
@@ -48,7 +52,7 @@ import com.fasterxml.jackson.databind.annotation.JsonNaming;
 @JsonNaming(PropertyNamingStrategies.SnakeCaseStrategy.class)
 @JsonAutoDetect(creatorVisibility = JsonAutoDetect.Visibility.ANY)
 public record RAGTraceRequest(String model, List<ChatMessage> messages, Integer limitSemanticResults,
-    Integer limitKeywordResults, Double minSemanticScore)
+    Integer limitKeywordResults, Double minSemanticScore, Integer maxSearchResultsLength, Boolean rewriteQuestions)
 {
     /**
      * @return the chat request to trace

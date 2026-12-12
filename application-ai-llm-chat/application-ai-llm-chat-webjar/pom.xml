@@ -85,6 +85,7 @@
                 <directory>webjar</directory>
                 <includes>
                   <include>aillm.js</include>
+                  <include>conversation.js</include>
                   <include>chatWidget.js</include>
                   <include>chatWidget.css</include>
                 </includes>

@@ -112,6 +112,8 @@ public class ChunkingUtils
                             document.getLanguage(),
                             text.posFirstChar(), text.posLastChar(), text.content());
             chunk.setChunkIndex(result.size());
+            chunk.setPrefixLength(text.prefixLength());
+            chunk.setContinuation(text.continuation());
             chunk.setWiki(context.getWikiId());
             chunk.setStoreHint(collection.getDocumentStoreHint());
             setTranslationFields(chunk, document.isTranslation(), translationLocales);

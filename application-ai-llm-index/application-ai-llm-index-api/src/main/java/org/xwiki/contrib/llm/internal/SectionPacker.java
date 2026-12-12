@@ -31,6 +31,7 @@ import org.xwiki.contrib.llm.internal.DocumentSections.Heading;
 import org.xwiki.contrib.llm.internal.DocumentSections.Part;
 import org.xwiki.contrib.llm.internal.DocumentSections.Section;
 import org.xwiki.contrib.llm.internal.TextSplitter.Piece;
+import org.xwiki.contrib.llm.openai.Context.Continuation;
 
 /**
  * Packs the sections of a document into chunks for {@link SectionsChunkingMethod}.
@@ -48,6 +49,13 @@ import org.xwiki.contrib.llm.internal.TextSplitter.Piece;
  * different sections do not overlap, as each starts with the headings it belongs to.</li>
  * </ul>
  * The maximum size applies to the whole text of a chunk, breadcrumb included, as that is the text that is embedded.
+ * <p>
+ * The breadcrumb and the empty line after it are the prefix of a chunk. Every chunk after the first one continues the
+ * chunk before it (see {@link ChunkText#continuation()}): a chunk that starts with a lead repeats it, any other one
+ * starts a new block after an empty line, except for the pieces of a split block, see {@link BlockSplitter}. Only
+ * chunks with the same breadcrumb can be joined, so the continuation of a chunk of another section is not used; when
+ * two different paths of headings are shortened to the same breadcrumb, which is rare, their chunks are joined, and the
+ * joined text is still the text of both chunks.
  *
  * @version $Id$
  * @since 1.0.2
@@ -108,6 +116,11 @@ final class SectionPacker
             }
         }
         render(group).ifPresent(result::add);
+        if (!result.isEmpty()) {
+            ChunkText first = result.get(0);
+            result.set(0, ChunkText.notContinuing(first.content(), first.prefixLength(), first.posFirstChar(),
+                first.posLastChar()));
+        }
         return result;
     }
 
@@ -156,7 +169,7 @@ final class SectionPacker
         if (!hasContent) {
             return Optional.empty();
         }
-        return Optional.of(toChunk(getBreadcrumb(commonPath), parts));
+        return Optional.of(toChunk(getBreadcrumb(commonPath), parts, null));
     }
 
     private static List<Heading> getCommonPath(List<Section> group)
@@ -190,19 +203,22 @@ final class SectionPacker
         List<ChunkText> result = new ArrayList<>();
         // The parts of the chunk being filled, and those of the chunk before, which the lead is taken from.
         List<Part> pending = new ArrayList<>();
+        // The lead the pending parts start with, or null.
+        Part pendingLead = null;
         List<Part> previous = List.of();
         for (Part part : section.parts()) {
             if (!pending.isEmpty() && join(pending).length() + EMPTY_LINE.length() + part.text().length()
                 > maxLength) {
-                result.add(toChunk(breadcrumb, pending));
+                result.add(toChunk(breadcrumb, pending, pendingLead));
                 previous = pending;
                 pending = new ArrayList<>();
+                pendingLead = null;
             }
             if (part.text().length() > maxLength) {
                 Part lead = getLead(previous, maxOverlap, textSplitter);
                 List<Piece> pieces = blockSplitter.split(part, lead);
-                pieces.forEach(piece -> result.add(
-                    new ChunkText(withBreadcrumb(breadcrumb, piece.text()), piece.start(), piece.end())));
+                pieces.forEach(piece -> result.add(new ChunkText(withBreadcrumb(breadcrumb, piece.text()),
+                    getPrefixLength(breadcrumb), piece.continuation(), piece.start(), piece.end())));
                 // The last piece of a split table, list or code block is no text to take a lead from.
                 previous = pieces.isEmpty() || !isText(part) ? List.of()
                     : List.of(toPart(pieces.get(pieces.size() - 1)));
@@ -213,13 +229,14 @@ final class SectionPacker
                         Math.min(maxOverlap, maxLength - EMPTY_LINE.length() - part.text().length()), textSplitter);
                     if (lead != null) {
                         pending.add(lead);
+                        pendingLead = lead;
                     }
                 }
                 pending.add(part);
             }
         }
         if (!pending.isEmpty()) {
-            result.add(toChunk(breadcrumb, pending));
+            result.add(toChunk(breadcrumb, pending, pendingLead));
         }
         return result;
     }
@@ -271,10 +288,20 @@ final class SectionPacker
         return !BlockSplitter.isStructured(part.block());
     }
 
-    private static ChunkText toChunk(String breadcrumb, List<Part> parts)
+    /**
+     * @param lead the lead the parts start with, or {@code null} when they start a new block after the chunk before
+     */
+    private static ChunkText toChunk(String breadcrumb, List<Part> parts, Part lead)
     {
-        return new ChunkText(withBreadcrumb(breadcrumb, join(parts)), parts.get(0).start(),
-            parts.get(parts.size() - 1).end());
+        Continuation continuation =
+            lead != null ? new Continuation("", lead.text().length()) : new Continuation(EMPTY_LINE, 0);
+        return new ChunkText(withBreadcrumb(breadcrumb, join(parts)), getPrefixLength(breadcrumb), continuation,
+            parts.get(0).start(), parts.get(parts.size() - 1).end());
+    }
+
+    private static int getPrefixLength(String breadcrumb)
+    {
+        return withBreadcrumb(breadcrumb, "").length();
     }
 
     private static String join(List<Part> parts)

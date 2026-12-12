@@ -20,6 +20,7 @@
 package org.xwiki.contrib.llm.internal;
 
 import java.io.StringReader;
+import java.util.Arrays;
 import java.util.List;
 
 import org.junit.jupiter.api.BeforeEach;
@@ -29,6 +30,7 @@ import org.xwiki.contrib.llm.ChunkText;
 import org.xwiki.contrib.llm.ChunkingMethod;
 import org.xwiki.contrib.llm.Collection;
 import org.xwiki.contrib.llm.Document;
+import org.xwiki.contrib.llm.openai.Context.Continuation;
 import org.xwiki.rendering.block.HeaderBlock;
 import org.xwiki.rendering.block.ParagraphBlock;
 import org.xwiki.rendering.block.WordBlock;
@@ -106,8 +108,9 @@ class SectionsChunkingMethodTest
         List<ChunkText> chunks = this.chunkingMethod.chunk(this.collection, this.document);
 
         // The text of the document is "# A", P1, "## A1", P2, "# B", P3, separated by empty lines.
-        assertEquals(List.of(new ChunkText("Page > A\n\n" + P1, 5, 45), new ChunkText("Page > A > A1\n\n" + P2, 54, 94),
-            new ChunkText("Page > B\n\n" + P3, 101, 141)), chunks);
+        assertEquals(List.of(first("Page > A\n\n" + P1, 10, 5, 45),
+            afterEmptyLine("Page > A > A1\n\n" + P2, 15, 54, 94), afterEmptyLine("Page > B\n\n" + P3, 10, 101, 141)),
+            chunks);
     }
 
     @Test
@@ -158,8 +161,8 @@ class SectionsChunkingMethodTest
 
         // The text of the document is "# A", S1, S2, S3, separated by empty lines: S1 is at 5 to 48, S2 at 50 to 76,
         // S3 at 78 to 117. S2 is shorter than the overlap and starts a line, so the second chunk repeats it whole.
-        assertEquals(List.of(new ChunkText("Page > A\n\n" + S1 + "\n\n" + S2, 5, 76),
-            new ChunkText("Page > A\n\n" + S2 + "\n\n" + S3, 50, 117)), chunks);
+        assertEquals(List.of(first("Page > A\n\n" + S1 + "\n\n" + S2, 10, 5, 76),
+            repeating("Page > A\n\n" + S2 + "\n\n" + S3, S2, 50, 117)), chunks);
     }
 
     @Test
@@ -171,8 +174,8 @@ class SectionsChunkingMethodTest
         List<ChunkText> chunks = this.chunkingMethod.chunk(this.collection, this.document);
 
         // S1 is longer than the overlap: the second chunk repeats its last sentence, which starts at 48 - 21.
-        assertEquals(List.of(new ChunkText("Page > A\n\n" + S1, 5, 48),
-            new ChunkText("Page > A\n\nIt has two sentences.\n\n" + S2, 27, 76)), chunks);
+        assertEquals(List.of(first("Page > A\n\n" + S1, 10, 5, 48),
+            repeating("Page > A\n\nIt has two sentences.\n\n" + S2, "It has two sentences.", 27, 76)), chunks);
     }
 
     @Test
@@ -187,11 +190,11 @@ class SectionsChunkingMethodTest
         // The text of the document is "# A", "Short one." at 5 to 15, the paragraph at 17 to 91 and "Short two." at
         // 93 to 103. "Short one." has neither a line nor a sentence start after its beginning, so only its last word is
         // repeated.
-        assertEquals(List.of(new ChunkText("Page > A\n\nShort one.", 5, 15),
-            new ChunkText("Page > A\n\none.\n\nThe first sentence is here.", 11, 45),
-            new ChunkText("Page > A\n\nis here. The second one follows now.", 36, 73),
-            new ChunkText("Page > A\n\nfollows now. The third ends it.", 60, 91),
-            new ChunkText("Page > A\n\nends it.\n\nShort two.", 83, 103)), chunks);
+        assertEquals(List.of(first("Page > A\n\nShort one.", 10, 5, 15),
+            repeating("Page > A\n\none.\n\nThe first sentence is here.", "one.", 11, 45),
+            repeating("Page > A\n\nis here. The second one follows now.", "is here.", 36, 73),
+            repeating("Page > A\n\nfollows now. The third ends it.", "follows now.", 60, 91),
+            repeating("Page > A\n\nends it.\n\nShort two.", "ends it.", 83, 103)), chunks);
     }
 
     @Test
@@ -217,8 +220,9 @@ class SectionsChunkingMethodTest
         List<ChunkText> chunks = this.chunkingMethod.chunk(this.collection, this.document);
 
         // The item is split as text after the empty line; the overlap is counted from the end of its first paragraph.
-        assertEquals(List.of(new ChunkText("Page > A\n\n- First paragraph of the item is here.", 5, 84),
-            new ChunkText("Page > A\n\nitem is here.\n\n  Second paragraph of the item is here.", 5, 84)), chunks);
+        assertEquals(List.of(first("Page > A\n\n- First paragraph of the item is here.", 10, 5, 84),
+            repeating("Page > A\n\nitem is here.\n\n  Second paragraph of the item is here.", "item is here.", 5, 84)),
+            chunks);
     }
 
     @Test
@@ -231,11 +235,14 @@ class SectionsChunkingMethodTest
 
         // The paragraph is at 5 to 26, its last sentence from 17, the table at 28 to 89 and the last paragraph at 91 to
         // 107. The rows of the table are no text to take a lead from.
-        assertEquals(List.of(new ChunkText("Page > T\n\nIntro text. Last bit.", 5, 26),
-            new ChunkText("Page > T\n\nLast bit.\n\n| H1 | H2 |\n| --- | --- |\n| a1 | b1 |", 17, 89),
-            new ChunkText("Page > T\n\n| H1 | H2 |\n| --- | --- |\n| a1 | b1 |\n| a2 | b2 |", 28, 89),
-            new ChunkText("Page > T\n\n| H1 | H2 |\n| --- | --- |\n| a2 | b2 |\n| a3 | b3 |", 28, 89),
-            new ChunkText("Page > T\n\nAfter the table.", 91, 107)), chunks);
+        assertEquals(List.of(first("Page > T\n\nIntro text. Last bit.", 10, 5, 26),
+            repeating("Page > T\n\nLast bit.\n\n| H1 | H2 |\n| --- | --- |\n| a1 | b1 |", "Last bit.", 17, 89),
+            // The header row and the repeated row are already in the chunk before.
+            repeating("Page > T\n\n| H1 | H2 |\n| --- | --- |\n| a1 | b1 |\n| a2 | b2 |",
+                "| H1 | H2 |\n| --- | --- |\n| a1 | b1 |", 28, 89),
+            repeating("Page > T\n\n| H1 | H2 |\n| --- | --- |\n| a2 | b2 |\n| a3 | b3 |",
+                "| H1 | H2 |\n| --- | --- |\n| a2 | b2 |", 28, 89),
+            afterEmptyLine("Page > T\n\nAfter the table.", 10, 91, 107)), chunks);
     }
 
     @Test
@@ -248,10 +255,13 @@ class SectionsChunkingMethodTest
 
         // "A one." is at 5 to 11, "B two." at 13 to 19, "C three." at 21 to 29 and the long paragraph at 31 to 135. All
         // three short paragraphs would fit into the overlap, but the lead never repeats a whole chunk.
-        assertEquals(List.of(new ChunkText("Page > A\n\nA one.\n\nB two.\n\nC three.", 5, 29),
-            new ChunkText("Page > A\n\nB two.\n\nC three.\n\nLong paragraph number 1 goes here.", 13, 66),
-            new ChunkText("Page > A\n\nparagraph number 1 goes here. Long paragraph number 2 goes here.", 36, 101),
-            new ChunkText("Page > A\n\nparagraph number 2 goes here. Long paragraph number 3 goes here.", 71, 135)),
+        assertEquals(List.of(first("Page > A\n\nA one.\n\nB two.\n\nC three.", 10, 5, 29),
+            repeating("Page > A\n\nB two.\n\nC three.\n\nLong paragraph number 1 goes here.", "B two.\n\nC three.",
+                13, 66),
+            repeating("Page > A\n\nparagraph number 1 goes here. Long paragraph number 2 goes here.",
+                "paragraph number 1 goes here.", 36, 101),
+            repeating("Page > A\n\nparagraph number 2 goes here. Long paragraph number 3 goes here.",
+                "paragraph number 2 goes here.", 71, 135)),
             chunks);
     }
 
@@ -363,6 +373,87 @@ class SectionsChunkingMethodTest
         assertChunks(List.of());
     }
 
+    @Test
+    void tableWithoutRepeatedRowsContinuesAfterItsHeaderRow() throws Exception
+    {
+        setUpDocument("= T =\n\n|=H1|=H2\n|a1|b1\n|a2|b2\n|a3|b3", 60);
+
+        assertContinuations(Arrays.asList(null, new Continuation("", "| H1 | H2 |\n| --- | --- |".length())));
+    }
+
+    @Test
+    void tableWhoseHeaderRowIsNotRepeatedContinuesOnTheNextLine() throws Exception
+    {
+        setUpDocument("= T =\n\n|=%s|=%s\n|a1|b1\n|a2|b2\n|a3|b3".formatted("x".repeat(20), "y".repeat(20)), 80);
+
+        // See longHeaderRowIsNotRepeated: the second chunk has the rows after the header row.
+        assertContinuations(Arrays.asList(null, new Continuation("\n", 0)));
+    }
+
+    @Test
+    void listPiecesContinueWithoutTheRepeatedItems() throws Exception
+    {
+        setUpDocument("= L =\n\n1. first item\n1. second item\n1. third item", 40);
+        when(this.collection.getChunkingOverlapOffset()).thenReturn(15);
+
+        assertContinuations(Arrays.asList(null, new Continuation("", "2. second item".length())));
+    }
+
+    @Test
+    void listPiecesWithoutRepeatedItemsContinueOnTheNextLine() throws Exception
+    {
+        setUpDocument("= L =\n\n1. first item\n1. second item\n1. third item", 40);
+
+        assertContinuations(Arrays.asList(null, new Continuation("\n", 0)));
+    }
+
+    @Test
+    void codeBlockPiecesDoNotContinueEachOther() throws Exception
+    {
+        // Each piece is fenced: joined, the fence would close the block in the middle.
+        setUpDocument("= C =\n\n{{{\nline one\nline two\nline three\n}}}", 40);
+        when(this.collection.getChunkingOverlapOffset()).thenReturn(10);
+
+        assertContinuations(Arrays.asList(null, null));
+    }
+
+    @Test
+    void textPiecesWithoutOverlapContinueAfterTheWhitespaceBetweenThem() throws Exception
+    {
+        String first = "h".repeat(30);
+        String second = "k".repeat(30);
+        setUpDocument("= T =\n\n|=%s|=%s".formatted(first, second), 60);
+
+        // See tableWithOnlyAHeaderRowIsSplitAsText: the row is cut at the space between its cells.
+        assertContinuations(Arrays.asList(null, new Continuation(" ", 0)));
+    }
+
+    private void assertContinuations(List<Continuation> expected) throws Exception
+    {
+        List<ChunkText> chunks = this.chunkingMethod.chunk(this.collection, this.document);
+
+        assertEquals(expected, chunks.stream().map(ChunkText::continuation).toList());
+    }
+
+    private static ChunkText first(String content, int prefixLength, int start, int end)
+    {
+        return ChunkText.notContinuing(content, prefixLength, start, end);
+    }
+
+    private static ChunkText afterEmptyLine(String content, int prefixLength, int start, int end)
+    {
+        return new ChunkText(content, prefixLength, new Continuation("\n\n", 0), start, end);
+    }
+
+    /**
+     * @return a chunk with a breadcrumb of one heading, such as "Page > A", that starts with the given end of the
+     *     chunk before
+     */
+    private static ChunkText repeating(String content, String overlap, int start, int end)
+    {
+        return new ChunkText(content, "Page > A\n\n".length(), new Continuation("", overlap.length()), start, end);
+    }
+
     private void setUpDocument(String source, int maxSize) throws Exception
     {
         Parser parser = this.componentManager.getInstance(Parser.class, Syntax.XWIKI_2_1.toIdString());
@@ -403,8 +494,8 @@ class SectionsChunkingMethodTest
         List<ChunkText> chunks = this.chunkingMethod.chunk(this.collection, this.document);
 
         // The text of the document is "# A", P1, P2, P3, separated by empty lines.
-        assertEquals(List.of(new ChunkText("Page > A\n\n" + P1 + "\n\n" + P2, 5, 87),
-            new ChunkText("Page > A\n\n" + P3, 89, 129)), chunks);
+        assertEquals(List.of(first("Page > A\n\n" + P1 + "\n\n" + P2, 10, 5, 87),
+            afterEmptyLine("Page > A\n\n" + P3, 10, 89, 129)), chunks);
     }
 
     @Test

@@ -31,9 +31,9 @@ import org.xwiki.rest.XWikiRestException;
 import org.xwiki.stability.Unstable;
 
 /**
- * Traces how the RAG filter of a model handles a chat request, without calling the model: the search in the
- * collections of the filter step by step, and the messages the model would receive. For checking the configuration
- * of the filter and of its collections.
+ * Traces how the RAG filter of a model handles a chat request, without the answer of the model: the rewriting of the
+ * question when it is on, which calls the model, the search in the collections of the filter step by step, and the
+ * messages the model would receive. For checking the configuration of the filter and of its collections.
  *
  * @version $Id$
  * @since 1.0.2
@@ -45,7 +45,9 @@ public interface RAGTraceResource
     /**
      * Trace the RAG filter of a model for a chat request. Requires edit right on the page of the model and on the
      * pages of the existing collections of the filter. The search runs with the rights of the current user, like the
-     * search of the filter during a chat. The trace fails when the search throws an exception or when an embedding
+     * search of the filter during a chat. The rewriting of the question uses the running model, as the current user,
+     * who must be allowed to use it; otherwise the rewriting fails and the last message is searched, as in a chat
+     * when the rewriting fails. The trace fails when the search throws an exception or when an embedding
      * model of the collections cannot be loaded, where the chat goes on without the results of that search. Errors
      * that the Solr connector only logs, e.g. an unreachable embedding server or Solr, show up as missing results, as
      * in the chat.

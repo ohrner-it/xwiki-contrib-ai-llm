@@ -47,6 +47,7 @@ import org.mockito.Mock;
 import org.xwiki.contrib.llm.HybridSearchTrace.SemanticQuery;
 import org.xwiki.contrib.llm.internal.AiLLMSolrCoreInitializer;
 import org.xwiki.contrib.llm.openai.Context;
+import org.xwiki.contrib.llm.openai.Context.Continuation;
 import org.xwiki.search.solr.Solr;
 import org.xwiki.search.solr.SolrUtils;
 import org.xwiki.search.solr.XWikiSolrCore;
@@ -67,6 +68,7 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyBoolean;
 import static org.mockito.ArgumentMatchers.anyInt;
+import static org.mockito.ArgumentMatchers.anyList;
 import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.inOrder;
@@ -187,6 +189,63 @@ class SolrConnectorTest
     }
 
     @Test
+    void searchResultsCarryThePositionOfTheChunkInItsPage() throws Exception
+    {
+        SolrDocument document = new SolrDocument();
+        document.setField(AiLLMSolrCoreInitializer.FIELD_COLLECTION, "col1");
+        document.setField(AiLLMSolrCoreInitializer.FIELD_DOC_ID, DOC_ID);
+        document.setField(AiLLMSolrCoreInitializer.FIELD_CONTENT, CONTENT);
+        document.setField("score", 0.42f);
+        document.setField("index", 3);
+        document.setField("prefixLength", 2);
+        document.setField("overlapLength", 1);
+        document.setField("separator", " ");
+        SolrDocumentList documents = new SolrDocumentList();
+        documents.add(document);
+        when(this.queryResponse.getResults()).thenReturn(documents);
+
+        Context context = this.solrConnector.keywordSearch("query", List.of("col1"), 5).get(0);
+
+        assertEquals(3, context.chunkIndex());
+        assertEquals(2, context.prefixLength());
+        assertEquals(new Continuation(" ", 1), context.continuation());
+        SolrQuery query = capturedQuery();
+        assertTrue(Arrays.asList(query.getFields().split(",")).containsAll(
+            List.of("index", "prefixLength", "overlapLength", "separator")), query.getFields());
+    }
+
+    @Test
+    void searchResultsOfChunksIndexedBeforeTheirPrefixWasRecordedHaveNone() throws Exception
+    {
+        SolrDocument document = new SolrDocument();
+        document.setField(AiLLMSolrCoreInitializer.FIELD_COLLECTION, "col1");
+        document.setField(AiLLMSolrCoreInitializer.FIELD_DOC_ID, DOC_ID);
+        document.setField(AiLLMSolrCoreInitializer.FIELD_CONTENT, CONTENT);
+        document.setField("score", 0.42f);
+        document.setField("index", 3);
+        SolrDocumentList documents = new SolrDocumentList();
+        documents.add(document);
+        when(this.queryResponse.getResults()).thenReturn(documents);
+
+        Context context = this.solrConnector.keywordSearch("query", List.of("col1"), 5).get(0);
+
+        assertEquals(3, context.chunkIndex());
+        assertNull(context.prefixLength());
+        assertNull(context.continuation());
+    }
+
+    @Test
+    void simpleSearchFetchesThePositionOfTheChunks() throws Exception
+    {
+        when(this.queryResponse.getResults()).thenReturn(new SolrDocumentList());
+
+        this.solrConnector.search("*:*", 5, false);
+
+        assertTrue(Arrays.asList(capturedQuery().getFields().split(",")).containsAll(
+            List.of("index", "prefixLength", "overlapLength", "separator")));
+    }
+
+    @Test
     void keywordSearchLeavesTheLanguageNullWhenTheFieldIsMissing() throws Exception
     {
         SolrDocument document = new SolrDocument();
@@ -207,8 +266,8 @@ class SolrConnectorTest
     @Test
     void similaritySearchReturnsAsManyRowsAsAsked() throws Exception
     {
-        when(this.embeddingsUtils.computeEmbeddings(anyString(), any(), any(), any()))
-            .thenReturn(new double[] { 0.1, 0.2 });
+        when(this.embeddingsUtils.computeEmbeddings(anyList(), any(), any(), any()))
+            .thenReturn(List.of(new double[] { 0.1, 0.2 }));
         when(this.queryResponse.getResults()).thenReturn(new SolrDocumentList());
 
         this.solrConnector.similaritySearch("query", Map.of("col1", "model1"), 25);
@@ -219,8 +278,8 @@ class SolrConnectorTest
     @Test
     void similaritySearchAsksForAtLeastAHundredNearestNeighbors() throws Exception
     {
-        when(this.embeddingsUtils.computeEmbeddings(anyString(), any(), any(), any()))
-            .thenReturn(new double[] { 0.1, 0.2 });
+        when(this.embeddingsUtils.computeEmbeddings(anyList(), any(), any(), any()))
+            .thenReturn(List.of(new double[] { 0.1, 0.2 }));
         when(this.queryResponse.getResults()).thenReturn(new SolrDocumentList());
 
         this.solrConnector.similaritySearch("query", Map.of("col1", "model1"), 5);
@@ -233,8 +292,8 @@ class SolrConnectorTest
     @Test
     void similaritySearchAsksForAsManyNearestNeighborsAsResultsAboveAHundred() throws Exception
     {
-        when(this.embeddingsUtils.computeEmbeddings(anyString(), any(), any(), any()))
-            .thenReturn(new double[] { 0.1, 0.2 });
+        when(this.embeddingsUtils.computeEmbeddings(anyList(), any(), any(), any()))
+            .thenReturn(List.of(new double[] { 0.1, 0.2 }));
         when(this.queryResponse.getResults()).thenReturn(new SolrDocumentList());
 
         this.solrConnector.similaritySearch("query", Map.of("col1", "model1"), 150);
@@ -247,8 +306,8 @@ class SolrConnectorTest
     @Test
     void similaritySearchAppliesLocaleAsFilterQueryNotInKnnQuery() throws Exception
     {
-        when(this.embeddingsUtils.computeEmbeddings(anyString(), any(), any(), any()))
-            .thenReturn(new double[] { 0.1, 0.2 });
+        when(this.embeddingsUtils.computeEmbeddings(anyList(), any(), any(), any()))
+            .thenReturn(List.of(new double[] { 0.1, 0.2 }));
         when(this.solrUtils.toCompleteFilterQueryString("fr")).thenReturn("escaped(fr)");
         when(this.queryResponse.getResults()).thenReturn(new SolrDocumentList());
 
@@ -265,7 +324,7 @@ class SolrConnectorTest
     @Test
     void similaritySearchLogsAnEmbeddingFailureWithoutTheQuery() throws Exception
     {
-        when(this.embeddingsUtils.computeEmbeddings(anyString(), any(), any(), any()))
+        when(this.embeddingsUtils.computeEmbeddings(anyList(), any(), any(), any()))
             .thenThrow(new IndexException("Failed to compute embeddings for [1] texts with model [m]"));
 
         List<Context> results = this.solrConnector.similaritySearch("secret question", Map.of("col1", MODEL), 5);
@@ -294,8 +353,8 @@ class SolrConnectorTest
     @Test
     void similaritySearchWithoutLocaleAddsNoLanguageFilter() throws Exception
     {
-        when(this.embeddingsUtils.computeEmbeddings(anyString(), any(), any(), any()))
-            .thenReturn(new double[] { 0.1, 0.2 });
+        when(this.embeddingsUtils.computeEmbeddings(anyList(), any(), any(), any()))
+            .thenReturn(List.of(new double[] { 0.1, 0.2 }));
         when(this.queryResponse.getResults()).thenReturn(new SolrDocumentList());
 
         this.solrConnector.similaritySearch("query", Map.of("col1", "model1"), 5);
@@ -350,9 +409,104 @@ class SolrConnectorTest
         when(this.xcontext.getLocale()).thenReturn(Locale.FRENCH);
 
         assertEquals("Comment installer logiciel zsh",
-            this.solrConnector.getKeywordQuery("Comment installer le logiciel with zsh", null));
+            this.solrConnector.getKeywordQuery(SearchQuestion.of("Comment installer le logiciel with zsh"), null));
         assertEquals("installiere Software le",
-            this.solrConnector.getKeywordQuery("Wie installiere ich the Software le", Locale.GERMAN));
+            this.solrConnector.getKeywordQuery(SearchQuestion.of("Wie installiere ich the Software le"),
+                Locale.GERMAN));
+    }
+
+    @Test
+    void getKeywordQueryOfAQuestionHasItsTermsAndAlternatives()
+    {
+        assertEquals("\"oh-my-zsh\" install zsh \"ohmyzsh\"^0.5", this.solrConnector.getKeywordQuery(
+            new SearchQuestion("How do I install zsh?", List.of("oh-my-zsh"), List.of("ohmyzsh")), Locale.ENGLISH));
+    }
+
+    @Test
+    void keywordSearchOfAQuestionSendsItsQuery() throws Exception
+    {
+        mockEscaping("col1", XWIKI_STORE);
+        when(this.queryResponse.getResults()).thenReturn(new SolrDocumentList());
+
+        this.solrConnector.keywordSearch(new SearchQuestion("How do I install zsh?", List.of("oh-my-zsh"), List.of()),
+            Map.of("col1", XWIKI_STORE), 5, Locale.ENGLISH);
+
+        SolrQuery query = capturedQuery();
+        assertEquals("\"oh-my-zsh\" install zsh", query.getQuery());
+        assertEquals("-*", query.get("uf"));
+        assertEquals(5, query.getRows());
+    }
+
+    @Test
+    void severalTextsAreEmbeddedInOneRequestPerEmbeddingModel() throws Exception
+    {
+        when(this.embeddingsUtils.getMaximumNumberOfTexts(any(), any())).thenReturn(16);
+        when(this.embeddingsUtils.computeEmbeddings(anyList(), any(), any(), any())).thenReturn(
+            List.of(new double[] { 0.1 }, new double[] { 0.2 }, new double[] { 0.3 }));
+        mockEscaping(INTERNAL_COLLECTION, XWIKI_COLLECTION, INTERNAL_STORE, XWIKI_STORE);
+        when(this.queryResponse.getResults()).thenReturn(new SolrDocumentList());
+
+        this.solrConnector.similaritySearch(List.of("a", "b", "c"),
+            Map.of(INTERNAL_COLLECTION, MODEL, XWIKI_COLLECTION, "model2"), mixedStoreHints(), 5, null);
+
+        verify(this.embeddingsUtils).computeEmbeddings(List.of("a", "b", "c"), MODEL, CurrentUserReference.INSTANCE,
+            EmbeddingModel.EmbeddingPurpose.QUERY);
+        verify(this.embeddingsUtils).computeEmbeddings(List.of("a", "b", "c"), "model2",
+            CurrentUserReference.INSTANCE, EmbeddingModel.EmbeddingPurpose.QUERY);
+        // One nearest neighbour query for each text and embedding model.
+        verify(this.client, times(6)).query(any(SolrQuery.class), eq(SolrRequest.METHOD.POST));
+    }
+
+    @Test
+    void embeddingRequestsHaveAtMostTheMaximumNumberOfTextsOfTheModel() throws Exception
+    {
+        when(this.embeddingsUtils.getMaximumNumberOfTexts(MODEL, CurrentUserReference.INSTANCE)).thenReturn(2);
+        when(this.embeddingsUtils.computeEmbeddings(eq(List.of("a", "b")), any(), any(), any()))
+            .thenReturn(List.of(new double[] { 0.1 }, new double[] { 0.2 }));
+        when(this.embeddingsUtils.computeEmbeddings(eq(List.of("c")), any(), any(), any()))
+            .thenReturn(List.<double[]>of(new double[] { 0.3 }));
+        mockEscaping(XWIKI_COLLECTION, XWIKI_STORE);
+        when(this.queryResponse.getResults()).thenReturn(new SolrDocumentList());
+
+        List<List<Context>> results = this.solrConnector.similaritySearch(List.of("a", "b", "c"),
+            Map.of(XWIKI_COLLECTION, MODEL), Map.of(XWIKI_COLLECTION, XWIKI_STORE), 5, null);
+
+        assertEquals(3, results.size());
+        verify(this.embeddingsUtils).computeEmbeddings(eq(List.of("a", "b")), any(), any(), any());
+        verify(this.embeddingsUtils).computeEmbeddings(eq(List.of("c")), any(), any(), any());
+    }
+
+    @Test
+    void eachTextGetsTheResultsOfItsOwnEmbedding() throws Exception
+    {
+        when(this.embeddingsUtils.getMaximumNumberOfTexts(any(), any())).thenReturn(16);
+        when(this.embeddingsUtils.computeEmbeddings(anyList(), any(), any(), any()))
+            .thenReturn(List.of(new double[] { 0.25 }, new double[] { 0.75 }));
+        mockEscaping(XWIKI_COLLECTION, XWIKI_STORE);
+        QueryResponse first = mock();
+        when(first.getResults()).thenReturn(documents("first"));
+        QueryResponse second = mock();
+        when(second.getResults()).thenReturn(documents("second"));
+        when(this.client.query(any(SolrQuery.class), eq(SolrRequest.METHOD.POST))).thenAnswer(invocation ->
+            ((SolrQuery) invocation.getArgument(0)).getQuery().contains("0.25") ? first : second);
+
+        List<List<Context>> results = this.solrConnector.similaritySearch(List.of("a", "b"),
+            Map.of(XWIKI_COLLECTION, MODEL), Map.of(XWIKI_COLLECTION, XWIKI_STORE), 5, null);
+
+        assertEquals(List.of(List.of("first"), List.of("second")),
+            results.stream().map(list -> list.stream().map(Context::documentId).toList()).toList());
+    }
+
+    private static SolrDocumentList documents(String documentId)
+    {
+        SolrDocument document = new SolrDocument();
+        document.setField(AiLLMSolrCoreInitializer.FIELD_COLLECTION, XWIKI_COLLECTION);
+        document.setField(AiLLMSolrCoreInitializer.FIELD_DOC_ID, documentId);
+        document.setField(AiLLMSolrCoreInitializer.FIELD_CONTENT, CONTENT);
+        document.setField("score", 0.5f);
+        SolrDocumentList documents = new SolrDocumentList();
+        documents.add(document);
+        return documents;
     }
 
     @Test
@@ -409,8 +563,8 @@ class SolrConnectorTest
     @Test
     void similaritySearchWithoutLocaleKeepsTheVersionOfEachPageForTheRequestLocale() throws Exception
     {
-        when(this.embeddingsUtils.computeEmbeddings(anyString(), any(), any(), any()))
-            .thenReturn(new double[] { 0.1, 0.2 });
+        when(this.embeddingsUtils.computeEmbeddings(anyList(), any(), any(), any()))
+            .thenReturn(List.of(new double[] { 0.1, 0.2 }));
         when(this.xcontext.getLocale()).thenReturn(Locale.GERMAN);
         mockEscaping("de");
         when(this.queryResponse.getResults()).thenReturn(new SolrDocumentList());
@@ -488,6 +642,94 @@ class SolrConnectorTest
     }
 
     @Test
+    void storeChunksWritesThePrefixAndTheContinuationOfEachChunk() throws Exception
+    {
+        Chunk continuing = new Chunk();
+        continuing.initialize("wiki:Space.Page;", "col1", "url", "en", 0, 4, "P\n\ntext");
+        continuing.setWiki("mywiki");
+        continuing.setPrefixLength(3);
+        continuing.setContinuation(new Continuation("\n\n", 0));
+        Chunk first = new Chunk();
+        first.initialize("wiki:Space.Page;", "col1", "url", "en", 0, 4, "text");
+        first.setWiki("mywiki");
+        first.setPrefixLength(0);
+
+        this.solrConnector.storeChunks(List.of(continuing, first));
+
+        ArgumentCaptor<java.util.Collection<SolrInputDocument>> captor = ArgumentCaptor.captor();
+        verify(this.client).add(captor.capture());
+        List<SolrInputDocument> documents = List.copyOf(captor.getValue());
+        assertEquals(3, documents.get(0).getFieldValue("prefixLength"));
+        assertEquals(0, documents.get(0).getFieldValue("overlapLength"));
+        assertEquals("\n\n", documents.get(0).getFieldValue("separator"));
+        assertEquals(0, documents.get(1).getFieldValue("prefixLength"));
+        // No continuation: neither of its fields.
+        assertNull(documents.get(1).getFieldValue("overlapLength"));
+        assertNull(documents.get(1).getFieldValue("separator"));
+    }
+
+    @Test
+    void continuationWithAnEmptySeparatorIsStoredWithoutSeparatorAndReadBack() throws Exception
+    {
+        Chunk chunk = new Chunk();
+        chunk.initialize("wiki:Space.Page;", "col1", "url", "en", 0, 4, "text");
+        chunk.setWiki("mywiki");
+        chunk.setPrefixLength(0);
+        chunk.setContinuation(new Continuation("", 2));
+
+        this.solrConnector.storeChunks(List.of(chunk));
+
+        ArgumentCaptor<java.util.Collection<SolrInputDocument>> captor = ArgumentCaptor.captor();
+        verify(this.client).add(captor.capture());
+        SolrInputDocument stored = captor.getValue().iterator().next();
+        // The stored format: a continuation without separator field has an empty separator.
+        assertNull(stored.getFieldValue("separator"));
+        assertEquals(2, stored.getFieldValue("overlapLength"));
+        SolrDocument read = chunkDocument(0);
+        stored.getFieldNames().forEach(name -> read.setField(name, stored.getFieldValue(name)));
+        SolrDocumentList documents = new SolrDocumentList();
+        documents.add(read);
+        when(this.queryResponse.getResults()).thenReturn(documents);
+        when(this.chunkProvider.get()).thenAnswer(invocation -> new Chunk());
+
+        assertEquals(new Continuation("", 2),
+            this.solrConnector.getChunks("mywiki", "col1", "wiki:Space.Page;", 0, 1).get(0).getContinuation());
+    }
+
+    @Test
+    void getChunksReadsThePrefixAndTheContinuationBack() throws Exception
+    {
+        SolrDocument continuing = chunkDocument(0);
+        continuing.setField("prefixLength", 3);
+        continuing.setField("overlapLength", 2);
+        // An empty separator is not stored: the overlap length alone marks a continuation.
+        SolrDocument first = chunkDocument(1);
+        first.setField("prefixLength", 0);
+        SolrDocumentList documents = new SolrDocumentList();
+        documents.add(continuing);
+        documents.add(first);
+        documents.add(chunkDocument(2));
+        when(this.queryResponse.getResults()).thenReturn(documents);
+        when(this.chunkProvider.get()).thenAnswer(invocation -> new Chunk());
+
+        List<Chunk> chunks = this.solrConnector.getChunks("mywiki", "col1", "wiki:Space.Page;", 0, 3);
+
+        assertEquals(Arrays.asList(3, 0, null), chunks.stream().map(Chunk::getPrefixLength).toList());
+        assertEquals(Arrays.asList(new Continuation("", 2), null, null),
+            chunks.stream().map(Chunk::getContinuation).toList());
+    }
+
+    private static SolrDocument chunkDocument(int index)
+    {
+        SolrDocument document = new SolrDocument();
+        document.setField("docId", "wiki:Space.Page;");
+        document.setField("index", index);
+        document.setField("posFirstChar", 0);
+        document.setField("posLastChar", 4);
+        return document;
+    }
+
+    @Test
     void getChunksReadsTheTranslationFieldsBack() throws Exception
     {
         SolrDocument document = new SolrDocument();
@@ -540,8 +782,8 @@ class SolrConnectorTest
     @Test
     void similaritySearchWithStoreHintsRestrictsEachCollectionToItsStoreAsFilterQuery() throws Exception
     {
-        when(this.embeddingsUtils.computeEmbeddings(anyString(), any(), any(), any()))
-            .thenReturn(new double[] { 0.1, 0.2 });
+        when(this.embeddingsUtils.computeEmbeddings(anyList(), any(), any(), any()))
+            .thenReturn(List.of(new double[] { 0.1, 0.2 }));
         mockEscaping(INTERNAL_COLLECTION, XWIKI_COLLECTION, INTERNAL_STORE, XWIKI_STORE);
         when(this.queryResponse.getResults()).thenReturn(new SolrDocumentList());
         Map<String, String> embeddingModels = new LinkedHashMap<>();
@@ -561,8 +803,8 @@ class SolrConnectorTest
     @Test
     void similaritySearchWithStoreHintsSkipsCollectionsWithoutHint() throws Exception
     {
-        when(this.embeddingsUtils.computeEmbeddings(anyString(), any(), any(), any()))
-            .thenReturn(new double[] { 0.1, 0.2 });
+        when(this.embeddingsUtils.computeEmbeddings(anyList(), any(), any(), any()))
+            .thenReturn(List.of(new double[] { 0.1, 0.2 }));
         mockEscaping(XWIKI_COLLECTION, XWIKI_STORE);
         when(this.queryResponse.getResults()).thenReturn(new SolrDocumentList());
         Map<String, String> storeHints = new HashMap<>();
@@ -589,7 +831,7 @@ class SolrConnectorTest
             this.solrConnector.similaritySearch(QUERY, Map.of("col1", MODEL), Map.of(), 5, null));
 
         verify(this.client, never()).query(any());
-        verify(this.embeddingsUtils, never()).computeEmbeddings(anyString(), any(), any(), any());
+        verify(this.embeddingsUtils, never()).computeEmbeddings(anyList(), any(), any(), any());
     }
 
     @Test
@@ -609,8 +851,8 @@ class SolrConnectorTest
     @Test
     void searchesWithoutStoreHintsAddNoStoreRestriction() throws Exception
     {
-        when(this.embeddingsUtils.computeEmbeddings(anyString(), any(), any(), any()))
-            .thenReturn(new double[] { 0.1, 0.2 });
+        when(this.embeddingsUtils.computeEmbeddings(anyList(), any(), any(), any()))
+            .thenReturn(List.of(new double[] { 0.1, 0.2 }));
         mockEscaping("col1");
         when(this.queryResponse.getResults()).thenReturn(new SolrDocumentList());
 

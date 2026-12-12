@@ -67,6 +67,8 @@ class ChatIT
 
     private static final String SHARED_MODEL_NAME = "Shared chat model";
 
+    private static final String SMALL_MODEL_NAME = "Small chat model";
+
     private static final String SERVER = "Stub";
 
     private static final String CHAT_USER = "ChatUser";
@@ -133,12 +135,8 @@ class ChatIT
         // shows, which ends with a line break.
         JsonNode secondRequest = aiServer.getChatRequests().get(1);
         assertFalse(secondRequest.path("stream").asBoolean());
-        List<String> conversation = new ArrayList<>();
-        for (JsonNode message : secondRequest.path("messages")) {
-            conversation.add(message.path("role").asText() + ": " + message.path("content").asText().strip());
-        }
         assertEquals(List.of("user: Hello wiki", "assistant: " + OpenAIStubServer.ANSWER_PREFIX + "Hello wiki",
-            "user: Hello again"), conversation);
+            "user: Hello again"), conversation(secondRequest));
     }
 
     @Test
@@ -198,5 +196,62 @@ class ChatIT
             .POST(HttpRequest.BodyPublishers.ofString(body))
             .build();
         return HttpClient.newHttpClient().send(request, HttpResponse.BodyHandlers.ofString());
+    }
+
+    @Test
+    @Order(4)
+    void oldestMessagesAreLeftOutWhenTheConversationNoLongerFits(TestUtils setup, TestReference testReference)
+    {
+        setup.loginAsSuperAdmin();
+        DocumentReference smallModel = modelPage(testReference, "SmallModel");
+        AIFixtures.addChatModel(setup, smallModel, SMALL_MODEL_NAME, SERVER, "stub-small", "XWiki.XWikiAllGroup");
+        // 150 tokens for the conversation, a quarter of the context size being the margin.
+        setup.updateObject(smallModel, "AI.Models.Code.ModelsClass", 0, "contextSize", "200");
+
+        setup.login(CHAT_USER, PASSWORD);
+        setup.gotoPage(testReference);
+        ChatWidgetElement chat = new ChatWidgetElement().open().startNewConversation();
+        chat.selectModel(SMALL_MODEL_NAME).setStream(false);
+        int firstRequest = aiServer.getChatRequests().size();
+        // Each question of 60 characters is estimated at 20 tokens, its answer of 76 characters at 26 tokens: the
+        // fourth question makes 158 tokens, and two questions with their answers are left out, leaving 66 tokens.
+        List<String> questions = new ArrayList<>();
+        for (int i = 1; i <= 5; i++) {
+            String question = String.format("Question %d %s", i, "x".repeat(49));
+            questions.add(question);
+            chat.send(question);
+        }
+        List<JsonNode> requests = aiServer.getChatRequests();
+        assertEquals(firstRequest + 5, requests.size());
+
+        assertEquals(List.of("user: " + questions.get(2), "assistant: " + answer(questions.get(2)),
+            "user: " + questions.get(3)), conversation(requests.get(firstRequest + 3)));
+        // The next question keeps the same beginning, so that an AI server can reuse what it computed for it.
+        assertEquals(List.of("user: " + questions.get(2), "assistant: " + answer(questions.get(2)),
+            "user: " + questions.get(3), "assistant: " + answer(questions.get(3)), "user: " + questions.get(4)),
+            conversation(requests.get(firstRequest + 4)));
+        // The user is told once, also through the status message, and still sees the whole conversation.
+        String notice = "This conversation has become too long for the model, which no longer receives its "
+            + "earliest messages (4 in total). Start a new conversation if the model needs them.";
+        assertEquals(List.of(notice), chat.getNotices());
+        assertEquals(notice, chat.getStatusMessage());
+        assertEquals(questions, chat.getQuestions());
+    }
+
+    private static String answer(String question)
+    {
+        return OpenAIStubServer.ANSWER_PREFIX + question;
+    }
+
+    /**
+     * @return the messages of a chat request received by the AI server, as "role: content"
+     */
+    private static List<String> conversation(JsonNode request)
+    {
+        List<String> conversation = new ArrayList<>();
+        for (JsonNode message : request.path("messages")) {
+            conversation.add(message.path("role").asText() + ": " + message.path("content").asText().strip());
+        }
+        return conversation;
     }
 }

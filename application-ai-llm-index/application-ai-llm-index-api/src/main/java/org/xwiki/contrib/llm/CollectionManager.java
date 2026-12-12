@@ -187,8 +187,15 @@ public interface CollectionManager
      * parameters. Results of the semantic search below the minimum semantic score are left out before the results
      * are merged, so a chunk below it can still be found by the keyword search.
      *
-     * <p>The default implementation supports no minimum semantic score: without one, it delegates to
-     * {@link #hybridSearch(String, List, int, int, Locale)}; implementations that support the minimum override it.</p>
+     * <p>When the limits count pages ({@link HybridSearchParameters#limitsCountPages()}), the implementation shipped
+     * with this module asks each search for more chunks than its limit, keeps the chunks of its best pages (a page
+     * ranks by its best chunk), merges the chunks of both searches as above and returns them ordered by page: the
+     * pages are ranked by the same fusion of their positions among the pages of each search, and the chunks of a page
+     * follow each other in the order of their own rank.</p>
+     *
+     * <p>The default implementation supports neither a minimum semantic score nor limits that count pages: without
+     * them, it delegates to {@link #hybridSearch(String, List, int, int, Locale)}; implementations that support them
+     * override it.</p>
      *
      * <p>Without a content language, the implementation shipped with this module returns, of each document indexed in
      * several languages, only the language version for the locale of the current request, as
@@ -204,7 +211,7 @@ public interface CollectionManager
      * @return the context chunks matching the query, best first, in the order of the fusion of the two searches and
      *     not in the order of their {@code similarityScore}
      * @throws IndexException if the search fails, or, in the default implementation, if the parameters have a
-     *     minimum semantic score
+     *     minimum semantic score or limits that count pages
      * @since 1.0.2
      */
     @Unstable
@@ -214,28 +221,40 @@ public interface CollectionManager
         if (parameters.minSemanticScore() > 0) {
             throw new IndexException("This collection manager supports no minimum semantic score.");
         }
+        if (parameters.limitsCountPages()) {
+            throw new IndexException("This collection manager supports no limits that count pages.");
+        }
         return hybridSearch(textQuery, collections, parameters.limitSemanticSimilarity(),
             parameters.limitKeywordSearch(), parameters.locale());
     }
 
     /**
-     * Perform the same search as {@link #hybridSearch(String, List, HybridSearchParameters)} and describe how it went:
-     * the queries of the semantic and the keyword search, their results with their scores, and how the results were
-     * merged. Meant for checking the configuration of a search.
+     * Search for several questions, as {@link #hybridSearch(String, List, HybridSearchParameters)} searches for a
+     * text, and merge the results. The texts of all questions are embedded together, the keyword search of each
+     * question looks for its words, its exact terms and, with a lower weight, their alternatives, and the results the
+     * current user may not view are left out for all questions at once.
+     * <p>
+     * When the limits count pages, the pages of all questions are ranked by the sum of their scores in the search of
+     * each question, and only the best pages are kept, as many as the limits of the semantic and the keyword search
+     * together: the most one question can find, so that several questions do not make the results longer. The chunks
+     * of these pages are returned ordered by page.
+     * <p>
+     * The searches are described as {@link HybridSearchTrace}, with their queries, for checking the configuration of
+     * a search.
      *
-     * @param textQuery the text query
+     * @param questions the questions to search for, at least one
      * @param collections the collections to search in
-     * @param parameters the limits, the content language and the minimum semantic score of the search
-     * @return the description of the search, with its results
-     * @throws IndexException if the search fails or the text embedded for the semantic search cannot be determined;
-     *     the default implementation, which cannot trace a search, always throws it
+     * @param parameters the limits, the content language and the minimum semantic score of the search of each question
+     * @return the searches of the questions, how they were merged, and the chunks found
+     * @throws IndexException if a search fails or the text embedded for the semantic search cannot be determined; the
+     *     default implementation, which cannot search for questions, always throws it
      * @since 1.0.2
      */
     @Unstable
-    default HybridSearchTrace traceHybridSearch(String textQuery, List<String> collections,
+    default QuestionsSearchTrace searchQuestions(List<SearchQuestion> questions, List<String> collections,
         HybridSearchParameters parameters) throws IndexException
     {
-        throw new IndexException("This collection manager cannot trace a search.");
+        throw new IndexException("This collection manager cannot search for questions.");
     }
 
     /**

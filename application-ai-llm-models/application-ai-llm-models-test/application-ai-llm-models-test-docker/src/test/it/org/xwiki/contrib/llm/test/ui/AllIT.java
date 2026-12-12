@@ -39,4 +39,9 @@ class AllIT
     class NestedAIServerIT extends AIServerIT
     {
     }
+
+    @Nested
+    class NestedChatPageIT extends ChatPageIT
+    {
+    }
 }
