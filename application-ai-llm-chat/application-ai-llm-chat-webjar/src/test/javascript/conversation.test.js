@@ -20,17 +20,32 @@
 /* jshint module: true, node: true */
 import { readFileSync } from 'node:fs';
 import { runInNewContext } from 'node:vm';
-import { beforeEach, describe, expect, it } from 'vitest';
+import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 const SCRIPT = readFileSync(new URL('../../../webjar/conversation.js', import.meta.url), 'utf8');
 
 // conversation.js is a plain script, as the browser loads it: it is run in a context of its own, and the global it
 // defines is read back from that context.
-function loadScript() {
-  const context = { window: {} };
+function loadScript(globals = {}) {
+  const context = { window: {}, ...globals };
   runInNewContext(SCRIPT, context);
   return context.window.XWikiLLMConversation;
 }
+
+describe('conversation.js', () => {
+  it('registers as the AMD module xwiki-llm-conversation where RequireJS is loaded', () => {
+    const define = vi.fn();
+    define.amd = {};
+
+    const conversation = loadScript({ define });
+
+    expect(define).toHaveBeenCalledTimes(1);
+    const [name, dependencies, factory] = define.mock.calls[0];
+    expect(name).toBe('xwiki-llm-conversation');
+    expect(dependencies).toEqual([]);
+    expect(factory()).toBe(conversation);
+  });
+});
 
 // Messages whose content the estimate counts as the given number of tokens: three characters of Latin text each.
 function question(tokens) {

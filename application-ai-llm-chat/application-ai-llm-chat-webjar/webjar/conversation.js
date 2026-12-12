@@ -19,8 +19,9 @@
  */
 /**
  * Fits the conversation of a chat into the context size of a model: estimates the length of the messages in tokens
- * and selects the latest messages that fit, as window.XWikiLLMConversation. The script has no side effect besides
- * defining it, so a page may load it more than once.
+ * and selects the latest messages that fit, as window.XWikiLLMConversation and, where RequireJS is loaded, as the AMD
+ * module xwiki-llm-conversation. The script has no side effect besides defining them, so a page may load it more
+ * than once.
  */
 (function () {
   'use strict';
@@ -121,5 +122,10 @@
     return { messages: messages.slice(start), omitted: start };
   }
 
-  window.XWikiLLMConversation = { estimateTokens, conversationBudget, fitConversation };
+  const conversation = { estimateTokens, conversationBudget, fitConversation };
+  window.XWikiLLMConversation = conversation;
+  // A named module, so that loading the script with a script element on a page with RequireJS works as well.
+  if (typeof define === 'function' && define.amd) {
+    define('xwiki-llm-conversation', [], () => conversation);
+  }
 }());
