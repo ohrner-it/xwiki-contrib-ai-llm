@@ -29,6 +29,7 @@ import java.util.Arrays;
 import java.util.List;
 import java.util.Locale;
 import java.util.concurrent.CopyOnWriteArrayList;
+import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicReference;
 
 import com.fasterxml.jackson.databind.JsonNode;
@@ -43,7 +44,7 @@ import com.sun.net.httpserver.HttpServer;
  * An AI server speaking the OpenAI API, standing in for a real one in the functional tests. It answers every chat
  * request with {@link #ANSWER_PREFIX} followed by the last user message, as a single JSON response or as a stream of
  * server-sent events, and keeps the requests it received. A request asking for a response format can be answered
- * with a given text instead, see {@link #setStructuredAnswer(String)}. It lists one model, and computes
+ * with given texts instead, see {@link #setStructuredAnswers(List)}. It lists one model, and computes
  * embeddings of {@link #EMBEDDING_DIMENSIONS} dimensions from the words of a text, so that texts sharing words are
  * similar.
  *
@@ -67,7 +68,9 @@ public final class OpenAIStubServer implements AutoCloseable
 
     private final List<JsonNode> chatRequests = new CopyOnWriteArrayList<>();
 
-    private final AtomicReference<String> structuredAnswer = new AtomicReference<>();
+    private final AtomicReference<List<String>> structuredAnswers = new AtomicReference<>();
+
+    private final AtomicInteger structuredRequests = new AtomicInteger();
 
     /**
      * Starts the server.
@@ -116,16 +119,33 @@ public final class OpenAIStubServer implements AutoCloseable
      */
     public void setStructuredAnswer(String answer)
     {
-        this.structuredAnswer.set(answer);
+        setStructuredAnswers(answer == null ? null : List.of(answer));
+    }
+
+    /**
+     * @param answers the contents of the answers to the next chat requests with a {@code response_format}, in this
+     *     order, the last one also answering all further such requests; {@code null} to answer such a request like
+     *     any other
+     */
+    public void setStructuredAnswers(List<String> answers)
+    {
+        this.structuredRequests.set(0);
+        this.structuredAnswers.set(answers == null ? null : List.copyOf(answers));
+    }
+
+    private String nextStructuredAnswer()
+    {
+        List<String> answers = this.structuredAnswers.get();
+        return answers == null ? null
+            : answers.get(Math.min(this.structuredRequests.getAndIncrement(), answers.size() - 1));
     }
 
     private void answerChat(HttpExchange exchange) throws IOException
     {
         JsonNode request = OBJECT_MAPPER.readTree(exchange.getRequestBody());
         this.chatRequests.add(request);
-        String structured = this.structuredAnswer.get();
-        String answer = request.has("response_format") && structured != null ? structured
-            : ANSWER_PREFIX + lastUserMessage(request);
+        String structured = request.has("response_format") ? nextStructuredAnswer() : null;
+        String answer = structured != null ? structured : ANSWER_PREFIX + lastUserMessage(request);
         String model = request.path("model").asText();
         if (request.path("stream").asBoolean()) {
             exchange.getResponseHeaders().add("Content-Type", "text/event-stream");

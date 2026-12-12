@@ -94,6 +94,9 @@ class RAGIT
 
     private static final String FOLLOW_UP = "And what is her name?";
 
+    /** The answer of the rewriting that the message needs no search. */
+    private static final String NO_SEARCH = "{\"search\": false, \"questions\": []}";
+
     private static final String SYSTEM = "system";
 
     private static final String USER = "user";
@@ -442,10 +445,20 @@ class RAGIT
             assertFalse(requests.get(1).has("reasoning_effort"), requests.get(1).toString());
             assertThat(lastUserMessage(), allOf(startsWith(DOCUMENTS), containsString(FACT), endsWith(FOLLOW_UP)));
 
-            // A message that needs no search is sent without search results.
-            aiServer.setStructuredAnswer("{\"search\": false, \"questions\": []}");
+            // A message that needs no search is sent without search results, once a second look with the identical
+            // request confirms it.
+            aiServer.setStructuredAnswer(NO_SEARCH);
+            int beforeThanks = aiServer.getChatRequests().size();
             chat.send("Thanks!");
             assertEquals("Thanks!", lastUserMessage());
+            List<JsonNode> thanks = aiServer.getChatRequests().subList(beforeThanks, aiServer.getChatRequests().size());
+            assertEquals(3, thanks.size(), thanks.toString());
+            assertEquals(thanks.get(0), thanks.get(1));
+
+            // When the second look decides to search, its questions are searched.
+            aiServer.setStructuredAnswers(List.of(NO_SEARCH, questions(FACT)));
+            chat.send(FOLLOW_UP);
+            assertThat(lastUserMessage(), allOf(startsWith(DOCUMENTS), containsString(FACT), endsWith(FOLLOW_UP)));
 
             // When the answer of the model is not valid, the last message is searched as it is.
             aiServer.setStructuredAnswer("This is not JSON.");
@@ -465,11 +478,15 @@ class RAGIT
             assertEquals(FOLLOW_UP, trace.path("search").path("searches").get(0).path("question").path("text")
                 .asText());
 
-            // The search test shows the questions of the model, and can do without them.
+            // The search test shows the questions of the model, also those of a second look, and can do without them.
             aiServer.setStructuredAnswer(questions(FACT));
             setup.gotoPage(strictModel);
             RAGTraceFormElement form = new RAGTraceFormElement();
             assertEquals(List.of(FACT), form.setRewriteQuestions(true).search(FOLLOW_UP).getRewrittenQuestions());
+            aiServer.setStructuredAnswers(List.of(NO_SEARCH, questions(FACT)));
+            setup.gotoPage(strictModel);
+            assertEquals(List.of(FACT), new RAGTraceFormElement().setRewriteQuestions(true).search(FOLLOW_UP)
+                .getRewrittenQuestions());
             int beforeSearch = aiServer.getChatRequests().size();
             setup.gotoPage(strictModel);
             assertEquals(List.of(), new RAGTraceFormElement().setRewriteQuestions(false).search(FOLLOW_UP)

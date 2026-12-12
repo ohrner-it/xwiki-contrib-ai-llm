@@ -71,6 +71,13 @@ import com.fasterxml.jackson.databind.json.JsonMapper;
  * search without question searches the last message. A term that occurs in no message of the user and not in the
  * system message of the client is the model's own, and is searched as an alternative only.
  * <p>
+ * A decision not to search is checked with a second look: the identical request is sent once more, and nothing is
+ * searched only when the second answer decides so as well. Otherwise the second answer counts: its questions, the
+ * last message when it has none, and the last message as well when the second call fails. A missed search is the
+ * worse error, as the model then answers without the wiki; measured with a reasoning model answering without
+ * thinking, the second look removed nearly all missed searches, at the price of a second short call for the messages
+ * that need no search.
+ * <p>
  * A failure is logged at the level warning the first time for an instance, and at the level debug afterwards, so that
  * an AI server that refuses every request does not fill the log; a missing model only at the level debug. The log
  * contains neither the answer nor the conversation, nor the message of an error of the AI server, which can quote
@@ -104,25 +111,34 @@ final class QuestionRewriter
     /**
      * The instruction for the model, as system message before the conversation: rules in plain language and
      * examples, as measured with a reasoning model answering without reasoning.
+     * <p>
+     * Its length matters as well: AI servers that cache prompt prefixes in blocks (vLLM, for instance in blocks of
+     * 896 tokens for hybrid models) reuse the instruction only when it fills at least one block. This text is
+     * slightly longer than 896 tokens, which made the rewriting about twice as fast on such a server; check the
+     * cached tokens of the rewriting request after changing it.
      */
     static final String INSTRUCTION = """
         You help an assistant that answers questions about the content of a wiki. Before the assistant answers the \
-        user's latest message, the wiki is searched for pages that help with the answer. Your job is to write what \
-        to search for. Do not answer the message yourself.
+        user's latest message, the wiki is searched for pages that help with the answer. Your job is to write what to \
+        search for. Do not answer the message yourself.
 
-        1. First decide if a search is needed. It is not needed only when the latest message asks for nothing new, \
-        for example "thanks", "hello", or "please make your answer shorter" or "translate it". Everything else needs \
-        a search, follow-up questions too. If you are unsure, search.
+        1. First decide if a search is needed. It is not needed only when the latest message asks for nothing new, for \
+        example "thanks", "hello", or "please make your answer shorter" or "translate it". Everything else needs a \
+        search, follow-up questions too. If you are unsure, search.
         2. Write one search question for each thing the user wants to know. Two different things: two questions. One \
-        thing: exactly one question, even if the message is long. Never write the same question again in other \
-        words. At most 3 questions.
-        3. Each question must make sense on its own, without the chat. Replace words like "it", "that" or "the \
-        second one" with what they mean.
+        thing: exactly one question, even if the message is long. Never write the same question again in other words. \
+        At most 3 questions. Write questions only for what the latest message asks. Do not repeat questions from \
+        earlier in the chat; they have already been answered. If two questions would find the same wiki pages, write \
+        only one.
+        3. Each question must make sense on its own, without the chat. When the user refers to something from earlier \
+        in the chat ("the first tool", "the second one", "it"), find exactly that thing in the chat and name it. If \
+        the user accepts questions that the assistant offered to look up ("yes, please", "the second one"), write the \
+        questions the user accepted.
         4. Write the questions in the language of the user.
         5. In "terms", copy the important words exactly as the user wrote them: names, product names, error codes, \
         serial numbers, technical terms.
-        6. In "alternatives", put other words the wiki might use for them, if you can think of any. Otherwise leave \
-        it empty.
+        6. In "alternatives", put other words the wiki might use for them, if you can think of any. Otherwise leave it \
+        empty.
 
         Examples (the chat, then your answer):
         1. user: Which database does the CRM use? / assistant: PostgreSQL 15. / user: How do I back it up?
@@ -130,8 +146,8 @@ final class QuestionRewriter
         ["CRM"], "alternatives": ["PostgreSQL"]}]}
         2. user: Where do I request a parking permit, and when is the canteen open?
         {"search": true, "questions": [{"question": "Where do I request a parking permit?", "terms": ["parking \
-        permit"], "alternatives": []}, {"question": "When is the canteen open?", "terms": ["canteen"], \
-        "alternatives": []}]}
+        permit"], "alternatives": []}, {"question": "When is the canteen open?", "terms": ["canteen"], "alternatives": \
+        []}]}
         3. user: Great, thank you!
         {"search": false, "questions": []}
         4. user: Can you translate your answer into German?
@@ -139,11 +155,19 @@ final class QuestionRewriter
         5. user: The backup log says "job 17 failed: ERR-4711 quota exceeded". What does ERR-4711 mean?
         {"search": true, "questions": [{"question": "What does the backup error ERR-4711 quota exceeded mean?", \
         "terms": ["ERR-4711"], "alternatives": ["quota exceeded"]}]}
-        6. user: We moved our team to the new office in March. Since then the displays next to the meeting rooms \
-        show the wrong calendar, and some colleagues cannot book rooms at all. We already restarted the displays \
-        twice. How do we connect the room displays to the right calendar?
+        6. user: We moved our team to the new office in March. Since then the displays next to the meeting rooms show \
+        the wrong calendar, and some colleagues cannot book rooms at all. We already restarted the displays twice. How \
+        do we connect the room displays to the right calendar?
         {"search": true, "questions": [{"question": "How do I connect the meeting room displays to the right \
         calendar?", "terms": ["room displays", "calendar"], "alternatives": ["room booking display"]}]}
+        7. user: Can I book a desk? / assistant: Nothing found. Shall I look up "How do I book a meeting room?" / \
+        user: Yes, please.
+        {"search": true, "questions": [{"question": "How do I book a meeting room?", "terms": ["meeting room"], \
+        "alternatives": []}]}
+        8. user: Can I use my phone abroad? / assistant: I can look up: 1. Who pays roaming? 2. How do I get a travel \
+        SIM? 3. Which countries are included? / user: The second one.
+        {"search": true, "questions": [{"question": "How do I get a travel SIM?", "terms": ["travel SIM"], \
+        "alternatives": []}]}
         Reply only with JSON in this form, nothing else:
         {"search": true, "questions": [{"question": "...", "terms": ["..."], "alternatives": ["..."]}]}""";
 
@@ -222,13 +246,31 @@ final class QuestionRewriter
      * @param request the request of the client, ending with a user message with text (see
      *     {@link RAGPromptMessages#getQuestion(List)}); it is not modified
      * @param model the model to ask, without the RAG filter, which processes the request without streaming
-     * @return the questions to search for, or the failure
+     * @return the questions to search for, or the failure; after a second look (see the class), with the first
+     *     answer
      */
     Rewriting rewrite(ChatCompletionRequest request,
         FailableFunction<ChatCompletionRequest, ChatCompletionResult, IOException> model)
     {
-        long start = this.nanoTime.getAsLong();
         ChatCompletionRequest rewritingRequest = buildRequest(request);
+        Rewriting first = look(request, rewritingRequest, model, null);
+        if (!Boolean.FALSE.equals(first.search())) {
+            return first;
+        }
+        // A missed search is the worse error: the model answers without the wiki. "No search" holds only when the
+        // same request answered once more says so again.
+        return look(request, rewritingRequest, model, first);
+    }
+
+    /**
+     * Sends the rewriting request to the model once and reads its answer.
+     *
+     * @param firstLook the first answer when this is the second look, otherwise {@code null}
+     */
+    private Rewriting look(ChatCompletionRequest request, ChatCompletionRequest rewritingRequest,
+        FailableFunction<ChatCompletionRequest, ChatCompletionResult, IOException> model, Rewriting firstLook)
+    {
+        long start = this.nanoTime.getAsLong();
         ChatCompletionResult result;
         try {
             result = model.apply(rewritingRequest);
@@ -237,18 +279,18 @@ final class QuestionRewriter
             String logDetail = e instanceof RequestError requestError ? "HTTP status " + requestError.getCode()
                 : e.getClass().getSimpleName();
             return fail(rewritingRequest, new Answer(Failure.MODEL_ERROR, ExceptionUtils.getRootCauseMessage(e),
-                logDetail), null, start);
+                logDetail), null, start, firstLook);
         }
         String content = getContent(result);
         if (StringUtils.isBlank(content)) {
-            return fail(rewritingRequest, new Answer(Failure.NO_ANSWER, null, null), content, start);
+            return fail(rewritingRequest, new Answer(Failure.NO_ANSWER, null, null), content, start, firstLook);
         }
         Answer answer = read(content, request.messages());
         if (answer.failure() != null) {
-            return fail(rewritingRequest, answer, content, start);
+            return fail(rewritingRequest, answer, content, start, firstLook);
         }
         return new Rewriting(answer.search(), answer.questions(), answer.droppedQuestions(), null, null, content,
-            elapsed(start), rewritingRequest.messages(), this.reasoningEffort);
+            elapsed(start), rewritingRequest.messages(), this.reasoningEffort, firstLook);
     }
 
     /**
@@ -261,7 +303,7 @@ final class QuestionRewriter
         // Not a warning: the trace of a model that is not running gets a new rewriter for every request, and shows
         // the reason.
         LOGGER.debug(LOG_MESSAGE, request.model(), Failure.MODEL_UNAVAILABLE, DETAIL_SEPARATOR + reason);
-        return new Rewriting(null, null, 0, Failure.MODEL_UNAVAILABLE, reason, null, 0, null, null);
+        return new Rewriting(null, null, 0, Failure.MODEL_UNAVAILABLE, reason, null, 0, null, null, null);
     }
 
     private ChatCompletionRequest buildRequest(ChatCompletionRequest request)
@@ -323,11 +365,12 @@ final class QuestionRewriter
         return result.choices().get(0).message().getContent();
     }
 
-    private Rewriting fail(ChatCompletionRequest rewritingRequest, Answer answer, String content, long start)
+    private Rewriting fail(ChatCompletionRequest rewritingRequest, Answer answer, String content, long start,
+        Rewriting firstLook)
     {
         log(rewritingRequest, answer.failure(), answer.logDetail());
         return new Rewriting(null, null, 0, answer.failure(), answer.detail(), content, elapsed(start),
-            rewritingRequest.messages(), this.reasoningEffort);
+            rewritingRequest.messages(), this.reasoningEffort, firstLook);
     }
 
     private void log(ChatCompletionRequest request, Failure failure, String detail)

@@ -70,10 +70,14 @@ public record RAGTrace(Rewriting rewriting, QuestionsSearchTrace search, SearchR
      *     last messages of the conversation; {@code null} when no model could be asked
      * @param reasoningEffort the reasoning effort of the rewriting request, which replaces the one of the model, or
      *     {@code null} for the one of the model
+     * @param firstLook the first answer, when the model decided in it that the message needs no search: the
+     *     identical request was then sent a second time, and the other fields are those of the second answer, which
+     *     decides; {@code null} when the first answer is the only one
      */
     @JsonNaming(PropertyNamingStrategies.SnakeCaseStrategy.class)
     public record Rewriting(Boolean search, List<SearchQuestion> questions, int droppedQuestions, Failure failure,
-        String failureDetail, String answer, long durationMillis, List<ChatMessage> messages, String reasoningEffort)
+        String failureDetail, String answer, long durationMillis, List<ChatMessage> messages, String reasoningEffort,
+        Rewriting firstLook)
     {
         /**
          * Why the rewriting failed.
