@@ -26,6 +26,7 @@ yet):
 | [LLMAI-242](https://jira.xwiki.org/browse/LLMAI-242) | New Feature | Trace of the context search: a *Test the search* form on the model page and a search trace under each chat answer |
 | [LLMAI-244](https://jira.xwiki.org/browse/LLMAI-244) | New Feature | Delegated MCP access: a separate MCP endpoint acts as an AI user, limited to the rights of the requesting user (extension *MCP Server - Delegated Access*, configured in `xwiki.properties`) |
 | [LLMAI-246](https://jira.xwiki.org/browse/LLMAI-246) | Improvement | The context search limits count pages, neighbouring chunks of a page are joined without their overlap, and the length of the search results can be limited |
+| [LLMAI-247](https://jira.xwiki.org/browse/LLMAI-247) | Improvement | The search results of the context search are sent with the question in the last user message, as documents; the context prompt is one system message, the same for every question of a conversation, so AI servers can reuse the conversation (prefix caching) |
 | LLMAI-TBD | Task | *Add functional, page and JavaScript unit tests*: functional tests (Docker), page tests and JavaScript unit tests |
 | LLMAI-TBD | Improvement | *Restrict which users may use the MCP server*: the MCP configuration can refuse administrators and allow or refuse groups |
 

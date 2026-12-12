@@ -51,7 +51,7 @@
       <customDisplay/>
       <disabled>0</disabled>
       <editor>PureText</editor>
-      <hint>The template of a search result in the context prompt. A search result is a passage: one chunk of a page, or several neighbouring chunks of it joined. The placeholders {{url}}, {{index}} and {{content}} are replaced by the URL of the page, the position of the result in the search results (starting at 1) and the text of the passage. If the template is empty, a default template is used.</hint>
+      <hint>AI.Code.RAGChatRequestFilterClass_chunkTemplate_hint</hint>
       <name>chunkTemplate</name>
       <number>6</number>
       <picker>0</picker>
@@ -103,7 +103,7 @@ and stringprop.id.name='id'</sql>
       <customDisplay/>
       <disabled>0</disabled>
       <editor>PureText</editor>
-      <hint>Sets the system message. Use the keyword {{search_results}} anywhare in your prompt to inject the search results there. If the keyword is missing the search results will be automatically added at the end. If Property is empty a default prompt will be used.</hint>
+      <hint>AI.Code.RAGChatRequestFilterClass_contextPrompt_hint</hint>
       <name>contextPrompt</name>
       <number>5</number>
       <picker>0</picker>

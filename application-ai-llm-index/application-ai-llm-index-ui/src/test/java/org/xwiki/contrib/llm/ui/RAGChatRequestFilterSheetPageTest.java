@@ -20,20 +20,18 @@
 package org.xwiki.contrib.llm.ui;
 
 import java.util.List;
-import java.util.Map;
 
 import org.jsoup.nodes.Document;
 import org.jsoup.nodes.Element;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
-import org.xwiki.edit.Editor;
-import org.xwiki.edit.EditorManager;
+import org.xwiki.contrib.llm.script.CollectionManagerScriptService;
 import org.xwiki.model.reference.DocumentReference;
 import org.xwiki.query.Query;
 import org.xwiki.query.QueryBuilder;
 import org.xwiki.rendering.internal.macro.message.InfoMessageMacro;
 import org.xwiki.rendering.syntax.Syntax;
-import org.xwiki.rendering.syntax.SyntaxContent;
+import org.xwiki.script.service.ScriptService;
 import org.xwiki.test.annotation.ComponentList;
 import org.xwiki.test.junit5.mockito.MockComponent;
 import org.xwiki.test.page.HTML50ComponentList;
@@ -45,11 +43,11 @@ import com.xpn.xwiki.objects.BaseObject;
 import com.xpn.xwiki.objects.classes.DBListClass;
 
 import static org.hamcrest.MatcherAssert.assertThat;
+import static org.hamcrest.Matchers.containsString;
 import static org.hamcrest.Matchers.in;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.mockito.ArgumentMatchers.any;
-import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.when;
 
@@ -74,16 +72,20 @@ class RAGChatRequestFilterSheetPageTest extends PageTest
 
     private static final DocumentReference MODEL = new DocumentReference("xwiki", List.of("AI", "Models"), "Test");
 
+    private static final String CONTEXT_PROMPT = "contextPrompt";
+
+    private static final String DEFAULT_CONTEXT_PROMPT = "Answer with:\n{{search_results}}";
+
+    private static final String DEFAULT_CHUNK_TEMPLATE = "<document>{{content}}</document>";
+
+    private static final String FIELD = "AI.Code.RAGChatRequestFilterClass_0_";
+
     private static final List<String> PROPERTIES = List.of("collections", "maxResults", "minSemanticScore",
         "maxKeywordResults", "maxSearchResultsLength", "contextPrompt", "chunkTemplate");
 
     // The collections are chosen from a list of the collections of the wiki.
     @MockComponent
     private QueryBuilder<DBListClass> dbListQueryBuilder;
-
-    // The text areas are rendered by the configured editor.
-    @MockComponent
-    private EditorManager editorManager;
 
     @BeforeEach
     void setUp() throws Exception
@@ -92,11 +94,10 @@ class RAGChatRequestFilterSheetPageTest extends PageTest
         Query collectionsQuery = mock();
         when(this.dbListQueryBuilder.build(any())).thenReturn(collectionsQuery);
         when(collectionsQuery.execute()).thenReturn(List.of());
-        Editor<SyntaxContent> textEditor = mock();
-        when(textEditor.render(any(), any())).thenAnswer(invocation -> "<textarea id=\""
-            + invocation.<Map<String, Object>>getArgument(1).get("id") + "\"></textarea>");
-        when(this.editorManager.<SyntaxContent>getDefaultEditor(eq(SyntaxContent.class), any()))
-            .thenReturn(textEditor);
+        CollectionManagerScriptService collectionManagerService = mock();
+        when(collectionManagerService.getDefaultContextPrompt()).thenReturn(DEFAULT_CONTEXT_PROMPT);
+        when(collectionManagerService.getDefaultChunkTemplate()).thenReturn(DEFAULT_CHUNK_TEMPLATE);
+        this.componentManager.registerComponent(ScriptService.class, "collectionManager", collectionManagerService);
         loadPage(FILTER_CLASS);
         loadPage(SHEET);
     }
@@ -108,11 +109,25 @@ class RAGChatRequestFilterSheetPageTest extends PageTest
 
     private Document renderModel(boolean editing, boolean withFilter, boolean hasEdit) throws Exception
     {
+        return renderModel(editing, withFilter, hasEdit, null);
+    }
+
+    private Document renderModel(boolean editing, boolean withFilter, boolean hasEdit, String contextPrompt)
+        throws Exception
+    {
         XWikiDocument model = new XWikiDocument(MODEL);
         if (withFilter) {
             BaseObject filter = model.newXObject(FILTER_CLASS, this.context);
             filter.setIntValue("maxSearchResultsLength", 4000);
+            if (contextPrompt != null) {
+                filter.setLargeStringValue(CONTEXT_PROMPT, contextPrompt);
+            }
         }
+        return render(model, editing, hasEdit);
+    }
+
+    private Document render(XWikiDocument model, boolean editing, boolean hasEdit) throws Exception
+    {
         // The model sheet includes this sheet, with $editing telling whether the page is edited; the skin sets
         // $hasEdit.
         model.setContent("{{velocity}}#set ($editing = " + editing + ")#set ($hasEdit = " + hasEdit
@@ -163,6 +178,101 @@ class RAGChatRequestFilterSheetPageTest extends PageTest
         assertNotNull(field, "The search test has no field for the maximum length of the search results");
         assertEquals("4000", field.attr("placeholder"));
         assertEquals("llm.rag.trace.form.maxSearchResultsLength", field.parent().ownText());
+    }
+
+    @Test
+    void emptyTextsHaveTheirDefaultAsPlaceholderWhenEditing() throws Exception
+    {
+        Document page = renderModel(true, true);
+
+        Element contextPrompt = page.getElementById(FIELD + CONTEXT_PROMPT);
+        assertEquals(DEFAULT_CONTEXT_PROMPT, contextPrompt.attr("placeholder"));
+        assertEquals("", contextPrompt.val());
+        assertEquals(DEFAULT_CHUNK_TEMPLATE, page.getElementById(FIELD + "chunkTemplate").attr("placeholder"));
+    }
+
+    @Test
+    void textWithAValueKeepsItsDefaultAsPlaceholderWhenEditing() throws Exception
+    {
+        Document page = renderModel(true, true, false, "Be <brief>.\nAnd {{search_results}}");
+
+        // The placeholder shows when the field is cleared.
+        Element contextPrompt = page.getElementById(FIELD + CONTEXT_PROMPT);
+        assertEquals(DEFAULT_CONTEXT_PROMPT, contextPrompt.attr("placeholder"));
+        assertEquals("Be <brief>.\nAnd {{search_results}}", contextPrompt.val());
+        assertEquals(FIELD + CONTEXT_PROMPT, contextPrompt.attr("name"));
+    }
+
+    @Test
+    void textCannotCloseItsFieldOrItsHTMLMacro() throws Exception
+    {
+        String value = "a {{/html}} b </textarea> c </dd> d";
+
+        Document page = renderModel(true, true, false, value);
+
+        assertEquals(value, page.getElementById(FIELD + CONTEXT_PROMPT).val());
+        assertEquals(2, page.select("button[data-default-for]").size());
+    }
+
+    @Test
+    void fieldsAreNamedAfterTheNumberOfTheObject() throws Exception
+    {
+        XWikiDocument model = new XWikiDocument(MODEL);
+        BaseObject removed = model.newXObject(FILTER_CLASS, this.context);
+        model.newXObject(FILTER_CLASS, this.context);
+        model.removeXObject(removed);
+
+        Document page = render(model, true, false);
+
+        List<String> fields = PROPERTIES.stream().map(property -> "AI.Code.RAGChatRequestFilterClass_1_" + property)
+            .toList();
+        assertEquals(fields, page.select("label[for]").stream().map(label -> label.attr("for")).toList());
+        for (String field : fields) {
+            assertNotNull(page.getElementById(field), field);
+        }
+        assertEquals("AI.Code.RAGChatRequestFilterClass_1_" + CONTEXT_PROMPT,
+            page.getElementById("AI.Code.RAGChatRequestFilterClass_1_" + CONTEXT_PROMPT).attr("name"));
+    }
+
+    @Test
+    void defaultsCanBeCopiedIntoTheFieldsWhenEditing() throws Exception
+    {
+        Document page = renderModel(true, true);
+
+        List<Element> buttons = page.select("button[data-default-for]");
+        assertEquals(List.of(FIELD + CONTEXT_PROMPT, FIELD + "chunkTemplate"),
+            buttons.stream().map(button -> button.attr("data-default-for")).toList());
+        assertEquals(List.of(DEFAULT_CONTEXT_PROMPT, DEFAULT_CHUNK_TEMPLATE),
+            buttons.stream().map(button -> button.attr("data-default")).toList());
+        // Each button names its setting.
+        assertEquals(List.of("llm.rag.filter.contextPrompt.startFromDefault",
+            "llm.rag.filter.chunkTemplate.startFromDefault"), buttons.stream().map(Element::text).toList());
+        for (Element button : buttons) {
+            assertEquals("button", button.attr("type"));
+        }
+    }
+
+    @Test
+    void emptyTextsShowTheirDefaultInView() throws Exception
+    {
+        Document page = renderModel(false, true);
+
+        List<Element> defaults = page.select("dd .llm-rag-default");
+        assertEquals(List.of(DEFAULT_CONTEXT_PROMPT, DEFAULT_CHUNK_TEMPLATE),
+            defaults.stream().map(value -> value.selectFirst("pre").wholeText()).toList());
+        for (Element value : defaults) {
+            assertEquals("llm.rag.filter.defaultValue", value.selectFirst(".xHint").text());
+        }
+        assertEquals(0, page.select("button[data-default-for]").size());
+    }
+
+    @Test
+    void textWithAValueShowsNoDefaultInView() throws Exception
+    {
+        Document page = renderModel(false, true, false, "Be brief.");
+
+        assertEquals(1, page.select("dd .llm-rag-default").size());
+        assertThat(page.text(), containsString("Be brief."));
     }
 
     @Test

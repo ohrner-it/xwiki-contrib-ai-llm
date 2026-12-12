@@ -33,12 +33,13 @@ import com.fasterxml.jackson.databind.annotation.JsonNaming;
  * How the RAG filter of a model handles a chat request, see {@link RAGTraceResource}.
  *
  * @param search the search in the collections of the filter for the content of the last message of the request, or
- *     {@code null} when the request has no message or the last message has no text
- * @param searchResults how the chunks found became the search results in the context prompt, or {@code null} when
+ *     {@code null} when the last message is not a user message with text
+ * @param searchResults how the chunks found became the search results sent with the question, or {@code null} when
  *     nothing was searched
- * @param messages the messages of the request after the RAG filter: the messages of the request with the context
- *     prompt and the search results as first message; this is what the model receives, unless other filters follow
- *     the RAG filter
+ * @param messages the messages of the request after the RAG filter: the context prompt as first message, merged with
+ *     the system message of the request when it starts with one, then the messages of the request, the last one
+ *     starting with the search results when something was searched; this is what the model receives, unless other
+ *     filters follow the RAG filter
  * @version $Id$
  * @since 1.0.2
  */
@@ -62,7 +63,7 @@ public record RAGTrace(HybridSearchTrace search, SearchResults searchResults, Li
     }
 
     /**
-     * Whether a passage is in the search results of the context prompt.
+     * Whether a passage is in the search results sent with the question.
      */
     public enum Use
     {
@@ -77,7 +78,7 @@ public record RAGTrace(HybridSearchTrace search, SearchResults searchResults, Li
     }
 
     /**
-     * The search results in the context prompt: the pages found, with their best chunks joined into passages, each
+     * The search results sent with the question: the pages found, with their best chunks joined into passages, each
      * passage one result for the chunk template.
      *
      * @param maxLength the maximum length of the search results in characters, or {@code null} for no maximum
@@ -114,7 +115,9 @@ public record RAGTrace(HybridSearchTrace search, SearchResults searchResults, Li
      * Neighbouring chunks of a page joined into one text, without the text they share.
      *
      * @param context the passage: the joined text of its chunks, with the score of its best chunk and the position
-     *     and the prefix of its first chunk
+     *     and the prefix of its first chunk; in the text, the {@code <} of a tag of {@code documents} or of an element
+     *     of the chunk template is replaced by {@code &lt;}, so that the page cannot change the structure of the
+     *     search results
      * @param chunks the chunks of the passage, in the order of the page
      * @param separation why the passage is not joined to the passage before it in the page although their chunks are
      *     neighbours, or {@code null} when they are not neighbours

@@ -37,6 +37,35 @@
   <syntaxId>xwiki/2.1</syntaxId>
   <hidden>true</hidden>
   <content>{{velocity}}
+## A text property that has a default when it is empty: the edit form shows the default as placeholder and offers to
+## copy it into the empty field, the view shows it marked as default. In an HTML macro of its own, so that the texts are
+## never parsed as wiki syntax.
+#macro (_llmRagTextWithDefault $property $default)
+  #set ($macro.value = "$!object.getValue($property)")
+  #set ($macro.id = "${fieldPrefix}$property")
+  #if ($editing)
+    {{html clean="false"}}
+    &lt;textarea id="$escapetool.xml($macro.id)" name="$escapetool.xml($macro.id)" data-syntax="plain/1.0"
+      cols="40" rows="5" placeholder="$escapetool.xml($default)"&gt;
+$escapetool.xml($macro.value)&lt;/textarea&gt;
+    &lt;p&gt;
+      &lt;button type="button" class="btn btn-default btn-sm" data-default-for="$escapetool.xml($macro.id)"
+        data-default="$escapetool.xml($default)"&gt;
+        $escapetool.xml($services.localization.render("llm.rag.filter.${property}.startFromDefault"))
+      &lt;/button&gt;
+    &lt;/p&gt;
+    {{/html}}
+  #elseif ($macro.value == '')
+    {{html clean="false"}}
+    &lt;div class="llm-rag-default"&gt;
+      &lt;span class="xHint"&gt;$escapetool.xml($services.localization.render('llm.rag.filter.defaultValue'))&lt;/span&gt;
+      &lt;pre&gt;$escapetool.xml($default)&lt;/pre&gt;
+    &lt;/div&gt;
+    {{/html}}
+  #else
+    $doc.display($property)
+  #end
+#end
 #set ($object = $doc.getObject('AI.Code.RAGChatRequestFilterClass'))
 #if ("$!object" == "")
   {{info}}This sheet needs to be applied on a document with a AI.Code.RAGChatRequestFilterClass object.{{/info}}
@@ -46,6 +75,11 @@
   {{translation key="llm.rag.filterDescription" /}}
 
   $doc.use($object)
+  ## The fields of the object in the edit form, as $doc.display names them.
+  #set ($fieldPrefix = "AI.Code.RAGChatRequestFilterClass_${object.number}_")
+  #if ($editing)
+    #set ($discard = $xwiki.jsx.use('AI.Code.RAGChatRequestFilterDefaults'))
+  #end
   {{html clean="false" wiki="true"}}
   &lt;dl&gt;
     &lt;dt #if (!$editing &amp;&amp; $hasEdit)
@@ -53,7 +87,7 @@
         data-property="$escapetool.xml($services.model.serialize($object.getPropertyReference('collections')))"
         data-object-policy="updateOrCreate"
         data-property-type="object"#end&gt;
-      &lt;label#if ($editing) for="AI.Code.RAGChatRequestFilterClass_0_collections"#end&gt;
+      &lt;label#if ($editing) for="${fieldPrefix}collections"#end&gt;
         $escapetool.xml($doc.displayPrettyName('collections', false, false))
       &lt;/label&gt;
     &lt;/dt&gt;
@@ -63,7 +97,7 @@
         data-property="$escapetool.xml($services.model.serialize($object.getPropertyReference('maxResults')))"
         data-object-policy="updateOrCreate"
         data-property-type="object"#end&gt;
-      &lt;label#if ($editing) for="AI.Code.RAGChatRequestFilterClass_0_maxResults"#end&gt;
+      &lt;label#if ($editing) for="${fieldPrefix}maxResults"#end&gt;
         $escapetool.xml($doc.displayPrettyName('maxResults', false, false))
       &lt;/label&gt;
       &lt;span class="xHint"&gt;
@@ -76,7 +110,7 @@
         data-property="$escapetool.xml($services.model.serialize($object.getPropertyReference('minSemanticScore')))"
         data-object-policy="updateOrCreate"
         data-property-type="object"#end&gt;
-      &lt;label#if ($editing) for="AI.Code.RAGChatRequestFilterClass_0_minSemanticScore"#end&gt;
+      &lt;label#if ($editing) for="${fieldPrefix}minSemanticScore"#end&gt;
         $escapetool.xml($doc.displayPrettyName('minSemanticScore', false, false))
       &lt;/label&gt;
       &lt;span class="xHint"&gt;
@@ -89,7 +123,7 @@
         data-property="$escapetool.xml($services.model.serialize($object.getPropertyReference('maxKeywordResults')))"
         data-object-policy="updateOrCreate"
         data-property-type="object"#end&gt;
-      &lt;label#if ($editing) for="AI.Code.RAGChatRequestFilterClass_0_maxKeywordResults"#end&gt;
+      &lt;label#if ($editing) for="${fieldPrefix}maxKeywordResults"#end&gt;
         $escapetool.xml($doc.displayPrettyName('maxKeywordResults', false, false))
       &lt;/label&gt;
       &lt;span class="xHint"&gt;
@@ -102,7 +136,7 @@
         data-property="$escapetool.xml($services.model.serialize($object.getPropertyReference('maxSearchResultsLength')))"
         data-object-policy="updateOrCreate"
         data-property-type="object"#end&gt;
-      &lt;label#if ($editing) for="AI.Code.RAGChatRequestFilterClass_0_maxSearchResultsLength"#end&gt;
+      &lt;label#if ($editing) for="${fieldPrefix}maxSearchResultsLength"#end&gt;
         $escapetool.xml($doc.displayPrettyName('maxSearchResultsLength', false, false))
       &lt;/label&gt;
       &lt;span class="xHint"&gt;
@@ -115,7 +149,7 @@
         data-property="$escapetool.xml($services.model.serialize($object.getPropertyReference('contextPrompt')))"
         data-object-policy="updateOrCreate"
         data-property-type="object"#end&gt;
-      &lt;label#if ($editing) for="AI.Code.RAGChatRequestFilterClass_0_contextPrompt"#end&gt;
+      &lt;label#if ($editing) for="${fieldPrefix}contextPrompt"#end&gt;
         $escapetool.xml($doc.displayPrettyName('contextPrompt', false, false))
       &lt;/label&gt;
       &lt;span class="xHint"&gt;
@@ -124,13 +158,13 @@
         )
       &lt;/span&gt;
     &lt;/dt&gt;
-    &lt;dd&gt;$doc.display('contextPrompt')&lt;/dd&gt;
+    &lt;dd&gt;#_llmRagTextWithDefault('contextPrompt' $services.collectionManager.defaultContextPrompt)&lt;/dd&gt;
     &lt;dt #if (!$editing &amp;&amp; $hasEdit)
         class="editableProperty"
         data-property="$escapetool.xml($services.model.serialize($object.getPropertyReference('chunkTemplate')))"
         data-object-policy="updateOrCreate"
         data-property-type="object"#end&gt;
-      &lt;label#if ($editing) for="AI.Code.RAGChatRequestFilterClass_0_chunkTemplate"#end&gt;
+      &lt;label#if ($editing) for="${fieldPrefix}chunkTemplate"#end&gt;
         $escapetool.xml($doc.displayPrettyName('chunkTemplate', false, false))
       &lt;/label&gt;
       &lt;span class="xHint"&gt;
@@ -139,7 +173,7 @@
         )
       &lt;/span&gt;
     &lt;/dt&gt;
-    &lt;dd&gt;$doc.display('chunkTemplate')&lt;/dd&gt;
+    &lt;dd&gt;#_llmRagTextWithDefault('chunkTemplate' $services.collectionManager.defaultChunkTemplate)&lt;/dd&gt;
 
   &lt;/dl&gt;
   {{/html}}
