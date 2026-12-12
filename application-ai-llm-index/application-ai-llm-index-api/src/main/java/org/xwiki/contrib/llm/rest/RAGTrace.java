@@ -63,10 +63,14 @@ public record RAGTrace(Rewriting rewriting, QuestionsSearchTrace search, SearchR
      *     or {@code null}
      * @param answer the answer of the model, or {@code null} when there is none
      * @param durationMillis the time the call to the model and the reading of its answer took, in milliseconds
+     * @param messages the messages sent to the model: the instruction of the rewriting as system message, then the
+     *     last messages of the conversation; {@code null} when no model could be asked
+     * @param reasoningEffort the reasoning effort of the rewriting request, which replaces the one of the model, or
+     *     {@code null} for the one of the model
      */
     @JsonNaming(PropertyNamingStrategies.SnakeCaseStrategy.class)
     public record Rewriting(List<SearchQuestion> questions, int droppedQuestions, Failure failure,
-        String failureDetail, String answer, long durationMillis)
+        String failureDetail, String answer, long durationMillis, List<ChatMessage> messages, String reasoningEffort)
     {
         /**
          * Why the rewriting failed.

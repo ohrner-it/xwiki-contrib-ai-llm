@@ -28,6 +28,7 @@ import javax.inject.Provider;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.RegisterExtension;
+import org.mockito.ArgumentCaptor;
 import org.mockito.Mock;
 import org.xwiki.component.manager.ComponentManager;
 import org.xwiki.contrib.llm.ChatModel;
@@ -258,6 +259,41 @@ class RAGChatRequestFilterBuilderTest
         when(this.object.getIntValue("rewriteQuestions")).thenReturn(1);
 
         assertTrue(((RAGChatRequestFilter) this.builder.build(this.object).get(0)).rewritesQuestions());
+    }
+
+    @Test
+    void readsTheReasoningEffortOfTheRewriting() throws Exception
+    {
+        when(this.object.getIntValue("rewriteQuestions")).thenReturn(1);
+        when(this.object.getStringValue("rewriteReasoningEffort")).thenReturn(" none ");
+        RAGChatRequestFilter filter = (RAGChatRequestFilter) this.builder.build(this.object).get(0);
+        ChatRequestFilter model = mock();
+        filter.setNext(model);
+
+        filter.trace(ChatCompletionRequest.builder().model(MODEL).messages(List.of(new ChatMessage("user", QUESTION)))
+            .build());
+
+        ArgumentCaptor<ChatCompletionRequest> rewritingRequest = ArgumentCaptor.forClass(ChatCompletionRequest.class);
+        verify(model).process(rewritingRequest.capture());
+        assertEquals("none", rewritingRequest.getValue().reasoningEffort());
+    }
+
+    @Test
+    void emptyReasoningEffortOfTheRewritingIsTheOneOfTheModel() throws Exception
+    {
+        when(this.object.getIntValue("rewriteQuestions")).thenReturn(1);
+        when(this.object.getStringValue("rewriteReasoningEffort")).thenReturn("");
+        RAGChatRequestFilter filter = (RAGChatRequestFilter) this.builder.build(this.object).get(0);
+        ChatRequestFilter model = mock();
+        filter.setNext(model);
+
+        filter.trace(ChatCompletionRequest.builder().model(MODEL).messages(List.of(new ChatMessage("user", QUESTION)))
+            .build());
+
+        ArgumentCaptor<ChatCompletionRequest> rewritingRequest = ArgumentCaptor.forClass(ChatCompletionRequest.class);
+        verify(model).process(rewritingRequest.capture());
+        assertNull(rewritingRequest.getValue().reasoningEffort());
+        assertFalse(rewritingRequest.getValue().fixedReasoningEffort());
     }
 
     @Test

@@ -184,6 +184,26 @@ class OpenAIChatModelTest
     }
 
     @Test
+    void fixedReasoningEffortOfTheRequestReplacesTheConfiguredOne() throws Exception
+    {
+        when(this.httpResponse.body()).thenReturn(COMPLETION_RESPONSE);
+
+        createModel(LOW).process(request("none").but().fixedReasoningEffort(true).build());
+
+        assertEquals("none", sentRequest().path(REASONING_EFFORT).asText());
+    }
+
+    @Test
+    void fixedRequestWithoutReasoningEffortGetsTheConfiguredOne() throws Exception
+    {
+        when(this.httpResponse.body()).thenReturn(COMPLETION_RESPONSE);
+
+        createModel(LOW).process(request(null).but().fixedReasoningEffort(true).build());
+
+        assertEquals(LOW, sentRequest().path(REASONING_EFFORT).asText());
+    }
+
+    @Test
     void responseFormatIsSentToTheServer() throws Exception
     {
         when(this.httpResponse.body()).thenReturn(COMPLETION_RESPONSE);

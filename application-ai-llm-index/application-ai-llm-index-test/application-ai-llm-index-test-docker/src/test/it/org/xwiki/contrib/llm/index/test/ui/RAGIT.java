@@ -402,9 +402,10 @@ class RAGIT
         setup.login(ADMIN, PASSWORD);
         SpaceReference testSpace = testReference.getLastSpaceReference();
         DocumentReference strictModel = new DocumentReference("RewritingStrictModel", testSpace);
-        addRewritingModel(setup, strictModel, "Rewriting strict model", "0.95");
+        // The strict model rewrites with a reasoning effort of its own, the lenient one with the one of the model.
+        addRewritingModel(setup, strictModel, "Rewriting strict model", "0.95", "none");
         addRewritingModel(setup, new DocumentReference("RewritingLenientModel", testSpace), "Rewriting lenient model",
-            "0.5");
+            "0.5", "");
         try {
             setup.login("RAGUser", PASSWORD);
             setup.gotoPage(testReference);
@@ -423,13 +424,22 @@ class RAGIT
             assertEquals("json_schema", rewriting.path("response_format").path("type").asText());
             assertFalse(rewriting.has("max_tokens"), rewriting.toString());
             assertFalse(rewriting.has("temperature"), rewriting.toString());
+            // The rewriting has its instruction as system message, then the conversation and the follow-up question,
+            // and its own reasoning effort; the answer keeps the one of the model (none configured).
+            // (The chat keeps the conversation of the earlier scenarios: at most 3 earlier questions are sent.)
             List<JsonNode> rewritingMessages = messages(rewriting);
-            List<JsonNode> answerMessages = messages(requests.get(1));
-            // The rewriting shares the beginning of the request with the answer.
-            assertEquals(answerMessages.subList(0, answerMessages.size() - 1),
-                rewritingMessages.subList(0, rewritingMessages.size() - 1));
-            assertThat(rewritingMessages.get(rewritingMessages.size() - 1).path("content").asText(),
-                startsWith(FOLLOW_UP + "\n\nSearch step: "));
+            List<String> roles = rewritingMessages.stream().map(message -> message.path("role").asText()).toList();
+            assertEquals(SYSTEM, roles.get(0));
+            assertThat(rewritingMessages.get(0).path("content").asText(),
+                startsWith("You write the questions to search for in the documents"));
+            assertFalse(roles.subList(1, roles.size()).contains(SYSTEM), roles.toString());
+            assertThat(roles.subList(1, roles.size() - 1).stream().filter(USER::equals).count(),
+                lessThanOrEqualTo(3L));
+            int last = rewritingMessages.size() - 1;
+            assertEquals(KEEPER_QUESTION, rewritingMessages.get(last - 2).path("content").asText());
+            assertEquals(FOLLOW_UP, rewritingMessages.get(last).path("content").asText());
+            assertEquals("none", rewriting.path("reasoning_effort").asText());
+            assertFalse(requests.get(1).has("reasoning_effort"), requests.get(1).toString());
             assertThat(lastUserMessage(), allOf(startsWith(DOCUMENTS), containsString(FACT), endsWith(FOLLOW_UP)));
 
             // A message that needs no search is sent without search results.
@@ -439,8 +449,11 @@ class RAGIT
 
             // When the answer of the model is not valid, the last message is searched as it is.
             aiServer.setStructuredAnswer("This is not JSON.");
+            int beforeLenient = aiServer.getChatRequests().size();
             chat.selectModel("Rewriting lenient model").send(KEEPER_QUESTION);
             assertThat(lastUserMessage(), allOf(containsString(FACT), endsWith(KEEPER_QUESTION)));
+            // Without a reasoning effort of its own, the rewriting has the one of the model: none here.
+            assertFalse(aiServer.getChatRequests().get(beforeLenient).has("reasoning_effort"));
             assertEquals(List.of(), chat.getErrors());
 
             // The trace shows the failure and the answer of the model.
@@ -468,11 +481,12 @@ class RAGIT
     }
 
     private static void addRewritingModel(TestUtils setup, DocumentReference page, String title,
-        String minimumScore)
+        String minimumScore, String reasoningEffort)
     {
         AIFixtures.addChatModel(setup, page, title, SERVER, "stub-chat", ALL_USERS);
         setup.addObject(page, "AI.Code.RAGChatRequestFilterClass", "collections", COLLECTION, "maxResults", "3",
-            "maxKeywordResults", "0", "minSemanticScore", minimumScore, "rewriteQuestions", "1");
+            "maxKeywordResults", "0", "minSemanticScore", minimumScore, "rewriteQuestions", "1",
+            "rewriteReasoningEffort", reasoningEffort);
     }
 
     /**

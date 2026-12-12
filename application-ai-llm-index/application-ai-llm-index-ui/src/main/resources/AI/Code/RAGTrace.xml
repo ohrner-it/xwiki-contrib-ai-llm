@@ -205,6 +205,9 @@
     'ui.rewriting.alternatives',
     'ui.rewriting.dropped',
     'ui.rewriting.answer',
+    'ui.rewriting.messages',
+    'ui.rewriting.reasoningEffort',
+    'ui.rewriting.modelReasoningEffort',
     'ui.rewriting.fallback',
     'ui.rewriting.failure.MODEL_UNAVAILABLE',
     'ui.rewriting.failure.MODEL_ERROR',
@@ -417,6 +420,16 @@ define('xwiki-llm-rag-trace', ['xwiki-l10n!xwiki-llm-rag-trace-messages'], funct
         children.push(paragraph(l10n.get('ui.rewriting.dropped', rewriting.dropped_questions)));
       }
       summary = l10n.get('ui.summary.rewriting', rewriting.questions.length, rewriting.duration_millis);
+    }
+    if (rewriting.messages) {
+      children.push(element('div', 'llm-rag-trace-label', l10n.get('ui.rewriting.messages')));
+      children.push(paragraph(rewriting.reasoning_effort === null
+        ? l10n.get('ui.rewriting.modelReasoningEffort')
+        : l10n.get('ui.rewriting.reasoningEffort', rewriting.reasoning_effort), 'xHint'));
+      rewriting.messages.forEach(message =&gt; {
+        children.push(element('div', 'llm-rag-trace-role', message.role));
+        children.push(chunkBlock(message.content));
+      });
     }
     if (rewriting.answer !== null &amp;&amp; rewriting.answer !== undefined) {
       children.push(element('div', 'llm-rag-trace-label', l10n.get('ui.rewriting.answer')));

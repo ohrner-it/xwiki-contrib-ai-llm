@@ -56,11 +56,14 @@ import com.fasterxml.jackson.databind.json.JsonMapper;
  * standalone questions, at most {@value #MAX_QUESTIONS}, none when the message needs no search, each with the exact
  * terms it needs and alternatives of these terms.
  * <p>
- * The request has the same system message and conversation as the answer request (see {@link RAGPromptMessages}),
- * so that an AI server with prefix caching computes them once for both, followed by {@link #INSTRUCTION} after the
- * last message. The instruction is part of the last user message rather than a message of its own: chat templates
- * that require the roles to alternate, or a system message to come first, would refuse another message. The answer
- * is asked for as JSON following a schema ({@link #RESPONSE_FORMAT}); as an AI server may ignore the schema, the
+ * The request is short and of its own: {@link #INSTRUCTION} as system message, then the last messages of the
+ * conversation, without the system messages of the client, and the last message. Before the last message, at most
+ * {@value #MAX_EARLIER_QUESTIONS} questions with their answers and {@value #MAX_EARLIER_CHARACTERS} characters are
+ * sent, the oldest whole messages left out first, starting with a question: follow-up questions almost always refer
+ * to the last messages, and what was said earlier is then searched again, which is the safe direction. Its
+ * reasoning effort is the one of the settings of the rewriting, which replaces the one of the model, so that a
+ * reasoning model can answer it without thinking; without one, the request has the one of the client, as an answer
+ * request has. The answer is asked for as JSON following a schema ({@link #RESPONSE_FORMAT}); as an AI server may ignore the schema, the
  * answer is read with a JSON parser and checked either way. A term that occurs in no message of the user and not in
  * the system message of the client is the model's own, and is searched as an alternative only.
  * <p>
@@ -85,18 +88,29 @@ final class QuestionRewriter
     static final int MAX_TERM_LENGTH = 200;
 
     /**
-     * The instruction for the model, after the last message of the conversation.
+     * The largest number of questions of the user sent with their answers before the last message.
+     */
+    static final int MAX_EARLIER_QUESTIONS = 3;
+
+    /**
+     * The largest number of characters of the messages sent before the last message.
+     */
+    static final int MAX_EARLIER_CHARACTERS = 4000;
+
+    /**
+     * The instruction for the model, as system message before the conversation.
      */
     static final String INSTRUCTION = """
-        Search step: do not answer the message above. Write the questions to search for in the documents, so that \
-        the documents found provide what the answer needs.
+        You write the questions to search for in the documents, for the last message of the conversation that \
+        follows, so that the documents found provide what an answer to it needs. Do not answer the message.
         - Write each question so that it can be understood without the conversation: replace words such as "it", \
         "the second one" or "this error" by what they refer to.
-        - Write one question for each subject the message asks about, at most 3.
-        - Write no question only when the message clearly needs no new information, such as thanks, a greeting, or a \
-        request to shorten, reformulate or translate your previous answer. When in doubt, write a question. \
-        Documents found for earlier messages are no longer available, only your earlier answers are.
-        - Write the questions in the language of the user's message.
+        - Write one question for each subject the last message asks about, at most 3.
+        - Write no question only for a message that asks for nothing new: thanks, a greeting, or a request to \
+        shorten, reformulate or translate an earlier answer. Every other message, a follow-up question included, \
+        needs questions, even when an earlier answer seems to cover it: only the earlier answers of the conversation \
+        are known, not the documents found for earlier messages.
+        - Write the questions in the language of the last message.
         - In "terms", list the exact terms each question needs, copied unchanged from the conversation: identifiers, \
         error messages, serial numbers, names of products, business and technical terms.
         - In "alternatives", list other spellings or names of these terms that the documents may use, if you suspect \
@@ -134,6 +148,8 @@ final class QuestionRewriter
 
     private static final String SYSTEM = "system";
 
+    private static final String DEVELOPER = "developer";
+
     private static final String QUESTIONS = "questions";
 
     private static final String QUESTION = "question";
@@ -145,27 +161,29 @@ final class QuestionRewriter
     private static final ObjectMapper OBJECT_MAPPER =
         JsonMapper.builder().enable(DeserializationFeature.FAIL_ON_TRAILING_TOKENS).build();
 
-    private final RAGPromptMessages promptMessages;
+    private final String reasoningEffort;
 
     private final LongSupplier nanoTime;
 
     private final AtomicBoolean failureLogged = new AtomicBoolean();
 
     /**
-     * @param promptMessages the messages of the answer request, whose system message the rewriting request shares
+     * @param reasoningEffort the reasoning effort of the rewriting request, which replaces the one of the model, or
+     *     {@code null} for the one of the model
      */
-    QuestionRewriter(RAGPromptMessages promptMessages)
+    QuestionRewriter(String reasoningEffort)
     {
-        this(promptMessages, System::nanoTime);
+        this(reasoningEffort, System::nanoTime);
     }
 
     /**
-     * @param promptMessages the messages of the answer request, whose system message the rewriting request shares
+     * @param reasoningEffort the reasoning effort of the rewriting request, which replaces the one of the model, or
+     *     {@code null} for the one of the model
      * @param nanoTime the clock that measures the duration of the rewriting, in nanoseconds
      */
-    QuestionRewriter(RAGPromptMessages promptMessages, LongSupplier nanoTime)
+    QuestionRewriter(String reasoningEffort, LongSupplier nanoTime)
     {
-        this.promptMessages = promptMessages;
+        this.reasoningEffort = reasoningEffort;
         this.nanoTime = nanoTime;
     }
 
@@ -179,25 +197,27 @@ final class QuestionRewriter
         FailableFunction<ChatCompletionRequest, ChatCompletionResult, IOException> model)
     {
         long start = this.nanoTime.getAsLong();
+        ChatCompletionRequest rewritingRequest = buildRequest(request);
         ChatCompletionResult result;
         try {
-            result = model.apply(buildRequest(request));
+            result = model.apply(rewritingRequest);
         } catch (IOException | RuntimeException e) {
             // The error of the AI server can quote the request: only its status goes to the log.
             String logDetail = e instanceof RequestError requestError ? "HTTP status " + requestError.getCode()
                 : e.getClass().getSimpleName();
-            return fail(request, new Answer(Failure.MODEL_ERROR, ExceptionUtils.getRootCauseMessage(e), logDetail),
-                null, start);
+            return fail(rewritingRequest, new Answer(Failure.MODEL_ERROR, ExceptionUtils.getRootCauseMessage(e),
+                logDetail), null, start);
         }
         String content = getContent(result);
         if (StringUtils.isBlank(content)) {
-            return fail(request, new Answer(Failure.NO_ANSWER, null, null), content, start);
+            return fail(rewritingRequest, new Answer(Failure.NO_ANSWER, null, null), content, start);
         }
         Answer answer = read(content, request.messages());
         if (answer.failure() != null) {
-            return fail(request, answer, content, start);
+            return fail(rewritingRequest, answer, content, start);
         }
-        return new Rewriting(answer.questions(), answer.droppedQuestions(), null, null, content, elapsed(start));
+        return new Rewriting(answer.questions(), answer.droppedQuestions(), null, null, content, elapsed(start),
+            rewritingRequest.messages(), this.reasoningEffort);
     }
 
     /**
@@ -210,20 +230,56 @@ final class QuestionRewriter
         // Not a warning: the trace of a model that is not running gets a new rewriter for every request, and shows
         // the reason.
         LOGGER.debug(LOG_MESSAGE, request.model(), Failure.MODEL_UNAVAILABLE, DETAIL_SEPARATOR + reason);
-        return new Rewriting(null, 0, Failure.MODEL_UNAVAILABLE, reason, null, 0);
+        return new Rewriting(null, 0, Failure.MODEL_UNAVAILABLE, reason, null, 0, null, null);
     }
 
     private ChatCompletionRequest buildRequest(ChatCompletionRequest request)
     {
-        List<ChatMessage> messages = new ArrayList<>(this.promptMessages.withInstructions(request.messages()));
-        ChatMessage last = messages.remove(messages.size() - 1);
-        messages.add(new ChatMessage(last.getRole(), last.getContent() + "\n\n" + INSTRUCTION));
-        return ChatCompletionRequest.builder()
+        List<ChatMessage> messages = new ArrayList<>();
+        messages.add(new ChatMessage(SYSTEM, INSTRUCTION));
+        messages.addAll(getLastMessages(request.messages()));
+        ChatCompletionRequest.Builder builder = ChatCompletionRequest.builder()
             .model(request.model())
             .messages(messages)
-            .reasoningEffort(request.reasoningEffort())
-            .responseFormat(RESPONSE_FORMAT)
-            .build();
+            .responseFormat(RESPONSE_FORMAT);
+        if (this.reasoningEffort != null) {
+            builder.reasoningEffort(this.reasoningEffort).fixedReasoningEffort(true);
+        } else {
+            builder.reasoningEffort(request.reasoningEffort());
+        }
+        return builder.build();
+    }
+
+    /**
+     * @return the last message of the conversation, after the messages before it within the limits of the earlier
+     *     questions and characters, starting with a question; without the system messages of the client
+     */
+    private static List<ChatMessage> getLastMessages(List<ChatMessage> messages)
+    {
+        List<ChatMessage> conversation = messages.stream()
+            .filter(message -> !SYSTEM.equals(message.getRole()) && !DEVELOPER.equals(message.getRole())).toList();
+        List<ChatMessage> selected = new ArrayList<>();
+        selected.add(conversation.get(conversation.size() - 1));
+        int questions = 0;
+        int characters = 0;
+        // From the newest to the oldest: the first message that does not fit leaves out all older ones.
+        for (int i = conversation.size() - 2; i >= 0 && questions < MAX_EARLIER_QUESTIONS; i--) {
+            ChatMessage message = conversation.get(i);
+            characters += StringUtils.length(message.getContent());
+            if (characters > MAX_EARLIER_CHARACTERS) {
+                break;
+            }
+            if (USER.equals(message.getRole())) {
+                questions++;
+            }
+            selected.add(0, message);
+        }
+        // Starting with a question: chat templates that require the messages after the system message to start with
+        // the user and to alternate would refuse an answer whose question was left out.
+        while (selected.size() > 1 && !USER.equals(selected.get(0).getRole())) {
+            selected.remove(0);
+        }
+        return List.copyOf(selected);
     }
 
     private static String getContent(ChatCompletionResult result)
@@ -236,10 +292,11 @@ final class QuestionRewriter
         return result.choices().get(0).message().getContent();
     }
 
-    private Rewriting fail(ChatCompletionRequest request, Answer answer, String content, long start)
+    private Rewriting fail(ChatCompletionRequest rewritingRequest, Answer answer, String content, long start)
     {
-        log(request, answer.failure(), answer.logDetail());
-        return new Rewriting(null, 0, answer.failure(), answer.detail(), content, elapsed(start));
+        log(rewritingRequest, answer.failure(), answer.logDetail());
+        return new Rewriting(null, 0, answer.failure(), answer.detail(), content, elapsed(start),
+            rewritingRequest.messages(), this.reasoningEffort);
     }
 
     private void log(ChatCompletionRequest request, Failure failure, String detail)

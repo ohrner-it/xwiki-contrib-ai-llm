@@ -144,13 +144,19 @@ public class RAGChatRequestFilterBuilder implements ChatRequestFilterBuilder
         try {
             return collections.isEmpty() ? null
                 : new RAGChatRequestFilter(collections, searchParameters, contextPrompt, chunkTemplate,
-                    object.getIntValue("maxSearchResultsLength"), object.getIntValue(REWRITE_QUESTIONS_FIELD) == 1,
+                    object.getIntValue("maxSearchResultsLength"), getQuestionRewriting(object),
                     object.getDocumentReference().getWikiReference(),
                     this.componentManagerProvider.get());
         } catch (ComponentLookupException e) {
             this.logger.error("Error building RAG chat request filter for [{}]", object.getReference(), e);
         }
         return null;
+    }
+
+    private static QuestionRewriting getQuestionRewriting(BaseObject object)
+    {
+        return new QuestionRewriting(object.getIntValue(REWRITE_QUESTIONS_FIELD) == 1,
+            object.getStringValue("rewriteReasoningEffort"));
     }
 
     @Override

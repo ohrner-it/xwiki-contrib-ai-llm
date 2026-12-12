@@ -20,13 +20,11 @@
 package org.xwiki.contrib.llm.internal;
 
 import java.io.IOException;
-import java.util.ArrayList;
 import java.util.List;
 import java.util.UUID;
 
 import javax.inject.Provider;
 
-import org.apache.commons.lang3.exception.ExceptionUtils;
 import org.apache.commons.lang3.function.FailableConsumer;
 import org.apache.commons.lang3.function.FailableSupplier;
 import org.slf4j.Logger;
@@ -43,7 +41,6 @@ import org.xwiki.contrib.llm.openai.ChatCompletionChunkChoice;
 import org.xwiki.contrib.llm.openai.ChatCompletionRequest;
 import org.xwiki.contrib.llm.openai.ChatCompletionResult;
 import org.xwiki.contrib.llm.openai.ChatMessage;
-import org.xwiki.contrib.llm.openai.Context;
 import org.xwiki.contrib.llm.rest.RAGTrace;
 import org.xwiki.model.reference.WikiReference;
 
@@ -65,9 +62,6 @@ import com.xpn.xwiki.XWikiContext;
  */
 public class RAGChatRequestFilter extends AbstractChatRequestFilter
 {
-    private static final String SOURCE_STRING = "%s %n";
-    private static final String SIMILARITY_SEARCH_ERROR_MSG = "There was an error during similarity search";
-    private static final String ERROR_LOG_FORMAT = "{}: {}";
     private static final String NL = "\n";
     private static final String NL2 = "\n\n";
     private static final String SOURCES_STRING2 = "Sources: ";
@@ -97,7 +91,8 @@ public class RAGChatRequestFilter extends AbstractChatRequestFilter
      * @param chunkTemplate the template of a search result; blank for the default template
      * @param maxSearchResultsLength the maximum length of the search results in characters, or
      *     {@code null} or 0 or less for no maximum
-     * @param rewriteQuestions whether the model rewrites the last message into search questions before the search
+     * @param rewriting whether the model rewrites the last message into search questions before the search, and with
+     *     which reasoning effort
      * @param wiki the wiki where the filter is defined
      * @param componentManager the component manager to get components from
      */
@@ -108,20 +103,20 @@ public class RAGChatRequestFilter extends AbstractChatRequestFilter
         String contextPrompt,
         String chunkTemplate,
         Integer maxSearchResultsLength,
-        boolean rewriteQuestions,
+        QuestionRewriting rewriting,
         WikiReference wiki,
         ComponentManager componentManager) throws ComponentLookupException
     {
         this.collections = collections;
         this.searchParameters = getSearchParameters(searchParameters);
         this.maxSearchResultsLength = getMaxSearchResultsLength(maxSearchResultsLength);
-        this.rewriteQuestions = rewriteQuestions;
+        this.rewriteQuestions = rewriting.enabled();
         this.unavailableModel = null;
         this.wikiReference = wiki;
         this.collectionManager = componentManager.getInstance(CollectionManager.class);
         this.contextProvider = componentManager.getInstance(XWikiContext.TYPE_PROVIDER);
-        this.contextSearch = new ContextSearch(contextPrompt, chunkTemplate)
-            .with(this.maxSearchResultsLength, rewriteQuestions, null);
+        this.contextSearch = new ContextSearch(contextPrompt, chunkTemplate, rewriting.reasoningEffort())
+            .with(this.maxSearchResultsLength, rewriting.enabled(), null);
     }
 
     /**
@@ -288,11 +283,10 @@ public class RAGChatRequestFilter extends AbstractChatRequestFilter
         FailableConsumer<ChatCompletionChunk, IOException> consumer) throws IOException
     {
         Preparation preparation = prepare(request);
-        List<Context> searchResults = preparation.sent();
 
         // First, modify the request with additional context as needed
         ChatCompletionRequest modifiedRequest = request.but().messages(preparation.messages()).build();
-        String sources = extractURLsAndformat(searchResults);
+        String sources = preparation.sources();
 
         long timestamp = System.currentTimeMillis() / 1000;
 
@@ -302,7 +296,7 @@ public class RAGChatRequestFilter extends AbstractChatRequestFilter
         // Create and send a custom ChatCompletionChunk with the sources; its text would be part of an answer the
         // client asked to have a format.
         String sourcesText = request.responseFormat() == null ? SOURCES_STRING2 + sources + NL2 : "";
-        ChatMessage chatMessage = new ChatMessage("assistant", sourcesText, searchResults);
+        ChatMessage chatMessage = new ChatMessage("assistant", sourcesText, preparation.sent());
 
         ChatCompletionChunkChoice choice = new ChatCompletionChunkChoice(0, chatMessage, null);
         ChatCompletionChunk sourcesResponse = new ChatCompletionChunk(id, timestamp, request.model(), List.of(choice));
@@ -324,21 +318,19 @@ public class RAGChatRequestFilter extends AbstractChatRequestFilter
     public ChatCompletionResult process(ChatCompletionRequest request) throws IOException
     {
         Preparation preparation = prepare(request);
-        List<Context> searchResults = preparation.sent();
         ChatCompletionRequest modifiedRequest = request.but().messages(preparation.messages()).build();
         String llmCurrentMemoryState = formatMessages(modifiedRequest.messages());
         ChatCompletionResult response = super.process(modifiedRequest);
         // Get the message from the response and add the context
         if (!response.choices().isEmpty()) {
             ChatMessage message = response.choices().get(0).message();
-            message.setContext(searchResults);
+            message.setContext(preparation.sent());
             // Add full memory to the message
             message.setMemory(llmCurrentMemoryState);
             // Add the sources to the content, unless the client asked the answer to have a format, which they would
             // break.
             if (request.responseFormat() == null) {
-                message.setContent(SOURCES_STRING2 + extractURLsAndformat(searchResults) + NL2
-                    + message.getContent());
+                message.setContent(SOURCES_STRING2 + preparation.sources() + NL2 + message.getContent());
             }
         }
         return response;
@@ -359,15 +351,9 @@ public class RAGChatRequestFilter extends AbstractChatRequestFilter
      */
     private Preparation prepare(ChatCompletionRequest request)
     {
-        return this.contextSearch.prepare(request, getNext() == null ? null : super::process, questions -> {
-            try {
-                return inFilterWiki(() -> this.collectionManager.searchQuestions(questions, this.collections,
-                    this.searchParameters));
-            } catch (Exception e) {
-                LOGGER.error(ERROR_LOG_FORMAT, SIMILARITY_SEARCH_ERROR_MSG, ExceptionUtils.getRootCauseMessage(e));
-                return null;
-            }
-        });
+        return this.contextSearch.prepareLoggingFailedSearch(request, getNext() == null ? null : super::process,
+            questions -> inFilterWiki(() -> this.collectionManager.searchQuestions(questions, this.collections,
+                this.searchParameters)));
     }
 
     /**
@@ -383,23 +369,5 @@ public class RAGChatRequestFilter extends AbstractChatRequestFilter
         } finally {
             context.setWikiId(currentWiki);
         }
-    }
-
-    private String extractURLsAndformat(List<Context> searchResults)
-    {
-        StringBuilder sourcesBuilder = new StringBuilder();
-        List<String> addedUrls = new ArrayList<>();
-
-        for (Context result : searchResults) {
-            String sourceURL = result.url();
-
-            // Check if URL has already been added
-            if (!addedUrls.contains(sourceURL)) {
-                sourcesBuilder.append(String.format(SOURCE_STRING, sourceURL));
-                addedUrls.add(sourceURL);
-            }
-        }
-
-        return sourcesBuilder.toString();
     }
 }

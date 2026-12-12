@@ -73,9 +73,10 @@ class QuestionRewriterTest
     private static final String QUESTION = "How do I configure XWiki 17.4 with LDAP?";
 
     /**
-     * The system message of the answer for the context prompt "Answer.".
+     * The messages of the rewriting of {@link #QUESTION} alone.
      */
-    private static final String INSTRUCTIONS = "Answer.\n\n" + RAGPromptMessages.REFERENCE;
+    private static final List<ChatMessage> QUESTION_REQUEST =
+        List.of(new ChatMessage(SYSTEM, QuestionRewriter.INSTRUCTION), new ChatMessage(USER, QUESTION));
 
     private static final String ONE_QUESTION =
         "{\"questions\":[{\"question\":\"How to configure LDAP in XWiki 17.4?\",\"terms\":[\"XWiki 17.4\",\"LDAP\"],"
@@ -92,7 +93,7 @@ class QuestionRewriterTest
     private final AtomicLong nanoTime = new AtomicLong();
 
     private final QuestionRewriter rewriter =
-        new QuestionRewriter(new RAGPromptMessages("Answer."), this.nanoTime::get);
+        new QuestionRewriter(null, this.nanoTime::get);
 
     private static ChatCompletionRequest request(ChatMessage... messages)
     {
@@ -137,21 +138,83 @@ class QuestionRewriterTest
     }
 
     @Test
-    void requestHasTheSystemMessageOfTheAnswerAndTheInstructionAfterTheQuestion()
+    void requestHasTheInstructionAsSystemMessageThenTheConversationWithoutItsSystemMessages()
     {
-        ChatMessage system = new ChatMessage(SYSTEM, "Be brief.");
         ChatMessage first = new ChatMessage(USER, "What is XWiki?");
         ChatMessage answer = new ChatMessage(ASSISTANT, "A wiki.");
-        ChatCompletionRequest request = request(system, first, answer, new ChatMessage(USER, QUESTION));
+        ChatMessage last = new ChatMessage(USER, QUESTION);
 
-        rewrite(request, ONE_QUESTION);
+        rewrite(request(new ChatMessage(SYSTEM, "Be brief."), first, new ChatMessage("developer", "Use Markdown."),
+            answer, new ChatMessage(SYSTEM, "Later instructions."), last), ONE_QUESTION);
 
-        List<ChatMessage> expected = List.of(new ChatMessage(SYSTEM, INSTRUCTIONS + "\n\nBe brief."), first, answer,
-            new ChatMessage(USER, QUESTION + "\n\n" + QuestionRewriter.INSTRUCTION));
+        assertEquals(List.of(new ChatMessage(SYSTEM, QuestionRewriter.INSTRUCTION), first, answer, last),
+            this.sent.get(0).messages());
+    }
+
+    @Test
+    void atMostThreeEarlierQuestionsAreSentWithTheirAnswers()
+    {
+        List<ChatMessage> conversation = new ArrayList<>();
+        for (int i = 1; i <= 4; i++) {
+            conversation.add(new ChatMessage(USER, "Question " + i));
+            conversation.add(new ChatMessage(ASSISTANT, "Answer " + i));
+        }
+        conversation.add(new ChatMessage(USER, QUESTION));
+
+        rewrite(request(conversation.toArray(ChatMessage[]::new)), ONE_QUESTION);
+
+        List<ChatMessage> expected = new ArrayList<>(List.of(new ChatMessage(SYSTEM, QuestionRewriter.INSTRUCTION)));
+        expected.addAll(conversation.subList(2, conversation.size()));
         assertEquals(expected, this.sent.get(0).messages());
-        // Everything before the last message is what the answer request starts with.
-        assertEquals(new RAGPromptMessages("Answer.").withInstructions(request.messages()).subList(0, 3),
-            expected.subList(0, 3));
+    }
+
+    @Test
+    void earlierMessagesBeyondTheCharacterLimitAreLeftOutWholeOldestFirst()
+    {
+        ChatMessage first = new ChatMessage(USER, "x".repeat(100));
+        ChatMessage firstAnswer = new ChatMessage(ASSISTANT, "y".repeat(100));
+        ChatMessage second = new ChatMessage(USER, "z".repeat(3700));
+        ChatMessage secondAnswer = new ChatMessage(ASSISTANT, "w".repeat(150));
+        ChatMessage last = new ChatMessage(USER, QUESTION);
+
+        rewrite(request(first, firstAnswer, second, secondAnswer, last), ONE_QUESTION);
+        rewrite(request(first, new ChatMessage(ASSISTANT, "v".repeat(4001)), last), ONE_QUESTION);
+
+        // 150 + 3700 + 100 characters are more than 4000: the first pair is left out, not cut.
+        assertEquals(List.of(new ChatMessage(SYSTEM, QuestionRewriter.INSTRUCTION), second, secondAnswer, last),
+            this.sent.get(0).messages());
+        // A message longer than the limit leaves out itself and everything before it.
+        assertEquals(List.of(new ChatMessage(SYSTEM, QuestionRewriter.INSTRUCTION), last),
+            this.sent.get(1).messages());
+    }
+
+    @Test
+    void earlierMessagesStartWithAQuestionWhenTheLimitCutsAPair()
+    {
+        ChatMessage first = new ChatMessage(USER, "Question 1");
+        ChatMessage firstAnswer = new ChatMessage(ASSISTANT, "Answer 1");
+        ChatMessage tooLong = new ChatMessage(USER, "x".repeat(4000));
+        ChatMessage longAnswer = new ChatMessage(ASSISTANT, "Answer 2");
+        ChatMessage third = new ChatMessage(USER, "Question 3");
+        ChatMessage thirdAnswer = new ChatMessage(ASSISTANT, "Answer 3");
+        ChatMessage last = new ChatMessage(USER, QUESTION);
+
+        rewrite(request(first, firstAnswer, tooLong, longAnswer, third, thirdAnswer, last), ONE_QUESTION);
+
+        // The answer whose question does not fit is left out as well: chat templates that require the messages after
+        // the system message to start with the user and alternate would refuse the request.
+        assertEquals(List.of(new ChatMessage(SYSTEM, QuestionRewriter.INSTRUCTION), third, thirdAnswer, last),
+            this.sent.get(0).messages());
+    }
+
+    @Test
+    void lastMessageIsSentWholeWhateverItsLength()
+    {
+        ChatMessage last = new ChatMessage(USER, "w".repeat(10000));
+
+        rewrite(request(new ChatMessage(USER, "Earlier"), new ChatMessage(ASSISTANT, "Answer"), last), ONE_QUESTION);
+
+        assertEquals(last, this.sent.get(0).messages().get(3));
     }
 
     @Test
@@ -163,10 +226,22 @@ class QuestionRewriterTest
 
         rewrite(request, ONE_QUESTION);
 
-        assertEquals(ChatCompletionRequest.builder().model(MODEL)
-            .messages(List.of(new ChatMessage(SYSTEM, INSTRUCTIONS),
-                new ChatMessage(USER, QUESTION + "\n\n" + QuestionRewriter.INSTRUCTION)))
-            .reasoningEffort("low").responseFormat(QuestionRewriter.RESPONSE_FORMAT).build(), this.sent.get(0));
+        // Not fixed: the reasoning effort configured for the model replaces it, as for every request of the client.
+        assertEquals(ChatCompletionRequest.builder().model(MODEL).messages(QUESTION_REQUEST).reasoningEffort("low")
+            .responseFormat(QuestionRewriter.RESPONSE_FORMAT).build(), this.sent.get(0));
+    }
+
+    @Test
+    void reasoningEffortOfTheRewritingIsFixed()
+    {
+        QuestionRewriter withEffort = new QuestionRewriter("none", this.nanoTime::get);
+
+        Rewriting rewriting = withEffort.rewrite(question().but().reasoningEffort("high").build(),
+            answering(ONE_QUESTION));
+
+        assertEquals("none", this.sent.get(0).reasoningEffort());
+        assertTrue(this.sent.get(0).fixedReasoningEffort());
+        assertEquals("none", rewriting.reasoningEffort());
     }
 
     @Test
@@ -212,7 +287,8 @@ class QuestionRewriterTest
     @Test
     void validAnswerGivesTheQuestions()
     {
-        assertEquals(new Rewriting(List.of(EXPECTED), 0, null, null, ONE_QUESTION, 0), rewrite(ONE_QUESTION));
+        assertEquals(new Rewriting(List.of(EXPECTED), 0, null, null, ONE_QUESTION, 0, QUESTION_REQUEST, null),
+            rewrite(ONE_QUESTION));
     }
 
     @Test
@@ -363,7 +439,8 @@ class QuestionRewriterTest
     {
         Rewriting rewriting = rewrite(answer);
 
-        assertEquals(new Rewriting(null, 0, Failure.INVALID_RESULT, detail, answer, 0), rewriting);
+        assertEquals(new Rewriting(null, 0, Failure.INVALID_RESULT, detail, answer, 0, QUESTION_REQUEST, null),
+            rewriting);
         assertTrue(this.logCapture.getMessage(0).contains(detail), this.logCapture.getMessage(0));
     }
 
@@ -376,7 +453,8 @@ class QuestionRewriterTest
 
         // The trace has the whole error, the log only the HTTP status: the error of the server can quote the input.
         assertEquals(new Rewriting(null, 0, Failure.MODEL_ERROR,
-            "RequestError: 400: response_format is not supported for: secret question", null, 0), rewriting);
+            "RequestError: 400: response_format is not supported for: secret question", null, 0, QUESTION_REQUEST,
+            null), rewriting);
         assertEquals("The model [AI.Models.Assistant] did not rewrite the question for the context search "
             + "(MODEL_ERROR: HTTP status 400), the last message is searched instead.", this.logCapture.getMessage(0));
     }
@@ -407,7 +485,8 @@ class QuestionRewriterTest
     @Test
     void unavailableModelFailsWithItsReasonLoggedAsDebug()
     {
-        assertEquals(new Rewriting(null, 0, Failure.MODEL_UNAVAILABLE, "No access to the model.", null, 0),
+        assertEquals(
+            new Rewriting(null, 0, Failure.MODEL_UNAVAILABLE, "No access to the model.", null, 0, null, null),
             this.rewriter.unavailable(question(), "No access to the model."));
         // The trace of a model that is not running gets a new rewriter for every request: no warning each time.
         assertEquals(Level.DEBUG, this.logCapture.getLogEvent(0).getLevel());

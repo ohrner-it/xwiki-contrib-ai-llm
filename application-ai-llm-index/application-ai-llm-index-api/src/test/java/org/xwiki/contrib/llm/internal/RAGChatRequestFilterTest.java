@@ -61,9 +61,11 @@ import org.xwiki.test.junit5.LogCaptureExtension;
 import com.xpn.xwiki.XWikiContext;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertThrows;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.Mockito.inOrder;
 import static org.mockito.Mockito.mock;
@@ -203,7 +205,7 @@ class RAGChatRequestFilterTest
     private RAGChatRequestFilter createFilter(boolean rewriteQuestions) throws Exception
     {
         return new RAGChatRequestFilter(COLLECTIONS, PARAMETERS, "Answer with:\n{{search_results}}", null, null,
-            rewriteQuestions, new WikiReference(FILTER_WIKI), this.componentManager);
+            new QuestionRewriting(rewriteQuestions, null), new WikiReference(FILTER_WIKI), this.componentManager);
     }
 
     private Model connect(RAGChatRequestFilter connected, String questions)
@@ -634,11 +636,44 @@ class RAGChatRequestFilterTest
             .trace(request);
         RAGTrace withoutModel = createFilter(true).trace(request);
 
-        assertEquals(new Rewriting(null, 0, Failure.MODEL_UNAVAILABLE, "No access to the model.", null, 0),
+        assertEquals(
+            new Rewriting(null, 0, Failure.MODEL_UNAVAILABLE, "No access to the model.", null, 0, null, null),
             marked.rewriting());
         assertEquals(Failure.MODEL_UNAVAILABLE, withoutModel.rewriting().failure());
         assertEquals("No model follows the filter.", withoutModel.rewriting().failureDetail());
         assertEquals(new ChatMessage(USER, DOCUMENT + QUESTION), marked.messages().get(1));
+    }
+
+    @Test
+    void traceShowsTheRequestOfTheRewritingWithTheReasoningEffortOfTheSetting() throws Exception
+    {
+        RAGChatRequestFilter rewriting = new RAGChatRequestFilter(COLLECTIONS, PARAMETERS, null, null, null,
+            new QuestionRewriting(true, "none"), new WikiReference(FILTER_WIKI), this.componentManager);
+        Model model = connect(rewriting, TWO_QUESTIONS);
+        found(REWRITTEN, CHUNK);
+
+        RAGTrace trace = rewriting.withSearchParameters(PARAMETERS).trace(request(new ChatMessage(SYSTEM, "Be brief."),
+            new ChatMessage(USER, QUESTION)));
+
+        assertEquals(List.of(new ChatMessage(SYSTEM, QuestionRewriter.INSTRUCTION), new ChatMessage(USER, QUESTION)),
+            trace.rewriting().messages());
+        assertEquals("none", trace.rewriting().reasoningEffort());
+        assertEquals("none", model.requests.get(0).reasoningEffort());
+        assertTrue(model.requests.get(0).fixedReasoningEffort());
+    }
+
+    @Test
+    void answerKeepsTheReasoningEffortOfTheClientWhenTheRewritingHasItsOwn() throws Exception
+    {
+        RAGChatRequestFilter rewriting = new RAGChatRequestFilter(COLLECTIONS, PARAMETERS, null, null, null,
+            new QuestionRewriting(true, "none"), new WikiReference(FILTER_WIKI), this.componentManager);
+        Model model = connect(rewriting, TWO_QUESTIONS);
+        found(REWRITTEN, CHUNK);
+
+        rewriting.process(request(new ChatMessage(USER, QUESTION)).but().reasoningEffort("high").build());
+
+        assertEquals("high", model.requests.get(1).reasoningEffort());
+        assertFalse(model.requests.get(1).fixedReasoningEffort());
     }
 
     private static Context chunk(String document, int index, String content, Continuation continuation)

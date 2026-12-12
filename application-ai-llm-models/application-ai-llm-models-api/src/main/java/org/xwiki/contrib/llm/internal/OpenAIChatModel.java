@@ -174,14 +174,15 @@ public class OpenAIChatModel extends AbstractModel implements ChatRequestFilter
     /**
      * Adapt the request of the client to the model configuration. The configured reasoning effort replaces the one of
      * the request so that administrators can limit the cost of reasoning models; without one, the request's value is
-     * sent.
+     * sent. A fixed reasoning effort of a request, which only a filter can set, is sent as it is.
      */
     private ChatCompletionRequest adaptRequest(ChatCompletionRequest request, boolean stream, boolean supportsUsage)
     {
         ChatCompletionRequest.Builder builder = request.but()
             .model(this.modelConfiguration.getModel())
             .stream(stream);
-        if (this.modelConfiguration.getReasoningEffort() != null) {
+        boolean fixed = request.fixedReasoningEffort() && request.reasoningEffort() != null;
+        if (this.modelConfiguration.getReasoningEffort() != null && !fixed) {
             builder.reasoningEffort(this.modelConfiguration.getReasoningEffort());
         }
         if (stream && supportsUsage) {
