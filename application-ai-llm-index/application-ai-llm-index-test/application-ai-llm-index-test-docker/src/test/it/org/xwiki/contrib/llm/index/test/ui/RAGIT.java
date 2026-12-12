@@ -431,7 +431,7 @@ class RAGIT
             List<String> roles = rewritingMessages.stream().map(message -> message.path("role").asText()).toList();
             assertEquals(SYSTEM, roles.get(0));
             assertThat(rewritingMessages.get(0).path("content").asText(),
-                startsWith("You write the questions to search for in the documents"));
+                startsWith("You help an assistant that answers questions about the content of a wiki."));
             assertFalse(roles.subList(1, roles.size()).contains(SYSTEM), roles.toString());
             assertThat(roles.subList(1, roles.size() - 1).stream().filter(USER::equals).count(),
                 lessThanOrEqualTo(3L));
@@ -443,7 +443,7 @@ class RAGIT
             assertThat(lastUserMessage(), allOf(startsWith(DOCUMENTS), containsString(FACT), endsWith(FOLLOW_UP)));
 
             // A message that needs no search is sent without search results.
-            aiServer.setStructuredAnswer("{\"questions\": []}");
+            aiServer.setStructuredAnswer("{\"search\": false, \"questions\": []}");
             chat.send("Thanks!");
             assertEquals("Thanks!", lastUserMessage());
 
@@ -494,7 +494,7 @@ class RAGIT
      */
     private static String questions(String question) throws IOException
     {
-        return new ObjectMapper().writeValueAsString(Map.of("questions",
+        return new ObjectMapper().writeValueAsString(Map.of("search", true, "questions",
             List.of(Map.of("question", question, "terms", List.of("Blauberg"), "alternatives", List.of()))));
     }
 

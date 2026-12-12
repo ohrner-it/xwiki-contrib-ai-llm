@@ -205,6 +205,11 @@
     'ui.rewriting.alternatives',
     'ui.rewriting.dropped',
     'ui.rewriting.answer',
+    'ui.rewriting.decision.search',
+    'ui.rewriting.decision.noSearch',
+    'ui.rewriting.decision.searchWithoutQuestion',
+    'ui.summary.rewritingNoSearch',
+    'ui.summary.rewritingLastMessage',
     'ui.rewriting.messages',
     'ui.rewriting.reasoningEffort',
     'ui.rewriting.modelReasoningEffort',
@@ -399,8 +404,15 @@ define('xwiki-llm-rag-trace', ['xwiki-l10n!xwiki-llm-rag-trace-messages'], funct
         'box warningmessage'));
       children.push(paragraph(l10n.get('ui.rewriting.fallback')));
       summary = l10n.get('ui.summary.rewritingFailed', rewriting.duration_millis);
+    } else if (rewriting.search === false) {
+      // The overview says that nothing is searched.
+      children.push(paragraph(l10n.get('ui.rewriting.decision.noSearch')));
+      summary = l10n.get('ui.summary.rewritingNoSearch', rewriting.duration_millis);
+    } else if (!rewriting.questions) {
+      children.push(paragraph(l10n.get('ui.rewriting.decision.searchWithoutQuestion')));
+      summary = l10n.get('ui.summary.rewritingLastMessage', rewriting.duration_millis);
     } else {
-      // Without questions, the overview says that nothing is searched.
+      children.push(paragraph(l10n.get('ui.rewriting.decision.search')));
       if (rewriting.questions.length &gt; 0) {
         const list = element('ol', 'llm-rag-trace-questions');
         rewriting.questions.forEach(question =&gt; {

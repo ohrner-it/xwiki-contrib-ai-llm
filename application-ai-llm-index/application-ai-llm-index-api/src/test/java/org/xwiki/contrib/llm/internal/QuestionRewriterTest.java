@@ -79,7 +79,7 @@ class QuestionRewriterTest
         List.of(new ChatMessage(SYSTEM, QuestionRewriter.INSTRUCTION), new ChatMessage(USER, QUESTION));
 
     private static final String ONE_QUESTION =
-        "{\"questions\":[{\"question\":\"How to configure LDAP in XWiki 17.4?\",\"terms\":[\"XWiki 17.4\",\"LDAP\"],"
+        "{\"search\":true,\"questions\":[{\"question\":\"How to configure LDAP in XWiki 17.4?\",\"terms\":[\"XWiki 17.4\",\"LDAP\"],"
             + "\"alternatives\":[\"Active Directory\"]}]}";
 
     private static final SearchQuestion EXPECTED = new SearchQuestion("How to configure LDAP in XWiki 17.4?",
@@ -263,8 +263,8 @@ class QuestionRewriterTest
 
         assertEquals(objectMapper.readTree("""
             {"type": "json_schema", "json_schema": {"name": "search_questions", "strict": true, "schema": {
-              "type": "object", "additionalProperties": false, "required": ["questions"],
-              "properties": {"questions": {"type": "array", "maxItems": 3, "items": {
+              "type": "object", "additionalProperties": false, "required": ["search", "questions"],
+              "properties": {"search": {"type": "boolean"}, "questions": {"type": "array", "maxItems": 3, "items": {
                 "type": "object", "additionalProperties": false, "required": ["question", "terms", "alternatives"],
                 "properties": {"question": {"type": "string"},
                                "terms": {"type": "array", "items": {"type": "string"}},
@@ -287,23 +287,47 @@ class QuestionRewriterTest
     @Test
     void validAnswerGivesTheQuestions()
     {
-        assertEquals(new Rewriting(List.of(EXPECTED), 0, null, null, ONE_QUESTION, 0, QUESTION_REQUEST, null),
+        assertEquals(new Rewriting(true, List.of(EXPECTED), 0, null, null, ONE_QUESTION, 0, QUESTION_REQUEST, null),
             rewrite(ONE_QUESTION));
     }
 
     @Test
-    void emptyListMeansNothingToSearch()
+    void decisionNotToSearchMeansNothingToSearch()
     {
-        Rewriting rewriting = rewrite("{\"questions\": []}");
+        Rewriting rewriting = rewrite("{\"search\": false, \"questions\": []}");
 
         assertEquals(List.of(), rewriting.questions());
+        assertEquals(false, rewriting.search());
         assertNull(rewriting.failure());
+    }
+
+    @Test
+    void questionsAreIgnoredWhenTheDecisionIsNotToSearch()
+    {
+        Rewriting rewriting =
+            rewrite("{\"search\": false, \"questions\": [{\"question\": \"q\"}, {\"question\": 5}]}");
+
+        assertEquals(List.of(), rewriting.questions());
+        assertEquals(false, rewriting.search());
+        assertNull(rewriting.failure());
+    }
+
+    @Test
+    void decisionToSearchWithoutQuestionSearchesTheLastMessage()
+    {
+        Rewriting rewriting = rewrite("{\"search\": true, \"questions\": []}");
+
+        // No question to search for: the last message is searched, which is no failure.
+        assertNull(rewriting.questions());
+        assertEquals(true, rewriting.search());
+        assertNull(rewriting.failure());
+        assertLogged(0);
     }
 
     @Test
     void moreThanThreeQuestionsAreCut()
     {
-        Rewriting rewriting = rewrite("{\"questions\":[{\"question\":\"one\"},{\"question\":\"two\"},"
+        Rewriting rewriting = rewrite("{\"search\":true,\"questions\":[{\"question\":\"one\"},{\"question\":\"two\"},"
             + "{\"question\":\"three\"},{\"question\":\"four\"},{\"question\":\"five\"}]}");
 
         assertEquals(List.of("one", "two", "three"), rewriting.questions().stream().map(SearchQuestion::text).toList());
@@ -313,7 +337,7 @@ class QuestionRewriterTest
     @Test
     void missingListsAreEmptyAndUnknownFieldsAreIgnored()
     {
-        Rewriting rewriting = rewrite("{\"reasoning\":\"none\",\"questions\":[{\"question\":\"one\",\"terms\":null,"
+        Rewriting rewriting = rewrite("{\"reasoning\":\"none\",\"search\":true,\"questions\":[{\"question\":\"one\",\"terms\":null,"
             + "\"weight\":3}]}");
 
         assertEquals(List.of(question("one", List.of(), List.of())), rewriting.questions());
@@ -322,7 +346,7 @@ class QuestionRewriterTest
     @Test
     void blankAndDuplicateEntriesAreLeftOut()
     {
-        Rewriting rewriting = rewrite("{\"questions\":[{\"question\":\" LDAP in XWiki? \","
+        Rewriting rewriting = rewrite("{\"search\":true,\"questions\":[{\"question\":\" LDAP in XWiki? \","
             + "\"terms\":[\" LDAP \",\"ldap\",\" \",\"XWiki\"],\"alternatives\":[\"\",\"xwiki\",\"AD\",\"ad\"]},"
             + "{\"question\":\"ldap   in xwiki?\"}]}");
 
@@ -337,7 +361,7 @@ class QuestionRewriterTest
         String tooLong = "Y".repeat(201);
         ChatCompletionRequest request = request(new ChatMessage(USER, QUESTION + " " + longest + " " + tooLong));
 
-        Rewriting rewriting = rewrite(request, "{\"questions\":[{\"question\":\"q\",\"terms\":[\"" + longest + "\",\""
+        Rewriting rewriting = rewrite(request, "{\"search\":true,\"questions\":[{\"question\":\"q\",\"terms\":[\"" + longest + "\",\""
             + tooLong + "\"],\"alternatives\":[\"" + tooLong + "\"]}]}");
 
         assertEquals(List.of(question("q", List.of(longest), List.of())), rewriting.questions());
@@ -349,7 +373,7 @@ class QuestionRewriterTest
         ChatCompletionRequest request = request(new ChatMessage(USER, "Which authenticator do I need?"),
             new ChatMessage(ASSISTANT, "The LDAP authenticator."), new ChatMessage(USER, "How do I install it?"));
 
-        Rewriting rewriting = rewrite(request, "{\"questions\":[{\"question\":\"How to install the LDAP "
+        Rewriting rewriting = rewrite(request, "{\"search\":true,\"questions\":[{\"question\":\"How to install the LDAP "
             + "authenticator?\",\"terms\":[\"LDAP\",\"Authenticator\"],\"alternatives\":[\"Active Directory\"]}]}");
 
         assertEquals(List.of(question("How to install the LDAP authenticator?", List.of("Authenticator"),
@@ -363,7 +387,7 @@ class QuestionRewriterTest
             request(new ChatMessage(SYSTEM, "The user runs XWiki 17.4."), new ChatMessage(USER, "How do I upgrade?"));
 
         Rewriting rewriting = rewrite(request,
-            "{\"questions\":[{\"question\":\"How to upgrade XWiki 17.4?\",\"terms\":[\"xwiki 17.4\"]}]}");
+            "{\"search\":true,\"questions\":[{\"question\":\"How to upgrade XWiki 17.4?\",\"terms\":[\"xwiki 17.4\"]}]}");
 
         assertEquals(List.of(question("How to upgrade XWiki 17.4?", List.of("xwiki 17.4"), List.of())),
             rewriting.questions());
@@ -420,16 +444,18 @@ class QuestionRewriterTest
     static Stream<Arguments> wrongStructures()
     {
         return Stream.of(
-            Arguments.of("[]", "The answer is not an object with the array \"questions\"."),
-            Arguments.of("{}", "The answer is not an object with the array \"questions\"."),
-            Arguments.of("{\"questions\":{}}", "The answer is not an object with the array \"questions\"."),
-            Arguments.of("{\"questions\":[1]}", "questions[0] is not an object."),
-            Arguments.of("{\"questions\":[{\"question\":5}]}", "questions[0].question is not a text."),
-            Arguments.of("{\"questions\":[{\"terms\":[]}]}", "questions[0].question is not a text."),
-            Arguments.of("{\"questions\":[{\"question\":\" \"}]}", "questions[0].question is blank."),
-            Arguments.of("{\"questions\":[{\"question\":\"q\"},{\"question\":\"r\",\"terms\":\"x\"}]}",
+            Arguments.of("[]", "The answer is not a JSON object."),
+            Arguments.of("{\"questions\":[]}", "The answer has no boolean \"search\"."),
+            Arguments.of("{\"search\":\"true\",\"questions\":[]}", "The answer has no boolean \"search\"."),
+            Arguments.of("{\"search\":true}", "The answer has no array \"questions\"."),
+            Arguments.of("{\"search\":true,\"questions\":{}}", "The answer has no array \"questions\"."),
+            Arguments.of("{\"search\":true,\"questions\":[1]}", "questions[0] is not an object."),
+            Arguments.of("{\"search\":true,\"questions\":[{\"question\":5}]}", "questions[0].question is not a text."),
+            Arguments.of("{\"search\":true,\"questions\":[{\"terms\":[]}]}", "questions[0].question is not a text."),
+            Arguments.of("{\"search\":true,\"questions\":[{\"question\":\" \"}]}", "questions[0].question is blank."),
+            Arguments.of("{\"search\":true,\"questions\":[{\"question\":\"q\"},{\"question\":\"r\",\"terms\":\"x\"}]}",
                 "questions[1].terms is not an array."),
-            Arguments.of("{\"questions\":[{\"question\":\"q\",\"alternatives\":[\"a\",1]}]}",
+            Arguments.of("{\"search\":true,\"questions\":[{\"question\":\"q\",\"alternatives\":[\"a\",1]}]}",
                 "questions[0].alternatives[1] is not a text."));
     }
 
@@ -439,7 +465,7 @@ class QuestionRewriterTest
     {
         Rewriting rewriting = rewrite(answer);
 
-        assertEquals(new Rewriting(null, 0, Failure.INVALID_RESULT, detail, answer, 0, QUESTION_REQUEST, null),
+        assertEquals(new Rewriting(null, null, 0, Failure.INVALID_RESULT, detail, answer, 0, QUESTION_REQUEST, null),
             rewriting);
         assertTrue(this.logCapture.getMessage(0).contains(detail), this.logCapture.getMessage(0));
     }
@@ -452,7 +478,7 @@ class QuestionRewriterTest
         });
 
         // The trace has the whole error, the log only the HTTP status: the error of the server can quote the input.
-        assertEquals(new Rewriting(null, 0, Failure.MODEL_ERROR,
+        assertEquals(new Rewriting(null, null, 0, Failure.MODEL_ERROR,
             "RequestError: 400: response_format is not supported for: secret question", null, 0, QUESTION_REQUEST,
             null), rewriting);
         assertEquals("The model [AI.Models.Assistant] did not rewrite the question for the context search "
@@ -486,7 +512,7 @@ class QuestionRewriterTest
     void unavailableModelFailsWithItsReasonLoggedAsDebug()
     {
         assertEquals(
-            new Rewriting(null, 0, Failure.MODEL_UNAVAILABLE, "No access to the model.", null, 0, null, null),
+            new Rewriting(null, null, 0, Failure.MODEL_UNAVAILABLE, "No access to the model.", null, 0, null, null),
             this.rewriter.unavailable(question(), "No access to the model."));
         // The trace of a model that is not running gets a new rewriter for every request: no warning each time.
         assertEquals(Level.DEBUG, this.logCapture.getLogEvent(0).getLevel());

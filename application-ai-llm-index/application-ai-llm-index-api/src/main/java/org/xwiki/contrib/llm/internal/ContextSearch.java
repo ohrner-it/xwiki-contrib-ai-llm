@@ -134,8 +134,9 @@ final class ContextSearch
     /**
      * @param request the request of the client, which is not modified
      * @param model the model that rewrites the question into search questions, without streaming, or {@code null}
-     *     when there is none; when the rewriting fails, the question is searched as it is. When there is a reason
-     *     why there is no model (see {@link #with(Integer, boolean, String)}), the model is not used.
+     *     when there is none; when the rewriting fails or the model decides to search without giving a question, the
+     *     question is searched as it is. When there is a reason why there is no model (see
+     *     {@link #with(Integer, boolean, String)}), the model is not used.
      * @param search searches for questions; {@code null} when the search failed and the failure was handled: the
      *     model is then told that nothing was found
      * @param <E> the exception of a failed search

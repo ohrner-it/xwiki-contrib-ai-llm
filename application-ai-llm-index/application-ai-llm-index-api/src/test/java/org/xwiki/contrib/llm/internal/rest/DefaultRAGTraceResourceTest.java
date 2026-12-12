@@ -175,7 +175,7 @@ class DefaultRAGTraceResourceTest
         {
             this.requests.add(request);
             return new ChatCompletionResult(null, null, 0, null, List.of(new ChatCompletionChoice(0,
-                new ChatMessage("assistant", "{\"questions\":[{\"question\":\"Installing zsh\"}]}"), "stop")), null);
+                new ChatMessage("assistant", "{\"search\":true,\"questions\":[{\"question\":\"Installing zsh\"}]}"), "stop")), null);
         }
     }
 

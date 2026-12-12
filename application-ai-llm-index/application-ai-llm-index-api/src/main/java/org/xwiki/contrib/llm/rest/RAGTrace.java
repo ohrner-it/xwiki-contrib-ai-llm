@@ -55,8 +55,11 @@ public record RAGTrace(Rewriting rewriting, QuestionsSearchTrace search, SearchR
     /**
      * How the model rewrote the last message of a request into the questions to search for.
      *
-     * @param questions the questions to search for, at most 3, none when the message needs no search; {@code null}
-     *     when the rewriting failed, the last message is then searched as it is
+     * @param search the decision of the model whether the message needs a search, {@code null} when the rewriting
+     *     failed
+     * @param questions the questions to search for, at most 3, none when the model decided that the message needs no
+     *     search; {@code null} when the rewriting failed or the model decided to search but wrote no question, the
+     *     last message is then searched as it is
      * @param droppedQuestions the number of questions of the model beyond the first 3, which are not searched
      * @param failure why the rewriting failed, or {@code null} when it did not fail
      * @param failureDetail what failed, e.g. the error of the AI server or the part of the answer that is not valid,
@@ -69,7 +72,7 @@ public record RAGTrace(Rewriting rewriting, QuestionsSearchTrace search, SearchR
      *     {@code null} for the one of the model
      */
     @JsonNaming(PropertyNamingStrategies.SnakeCaseStrategy.class)
-    public record Rewriting(List<SearchQuestion> questions, int droppedQuestions, Failure failure,
+    public record Rewriting(Boolean search, List<SearchQuestion> questions, int droppedQuestions, Failure failure,
         String failureDetail, String answer, long durationMillis, List<ChatMessage> messages, String reasoningEffort)
     {
         /**

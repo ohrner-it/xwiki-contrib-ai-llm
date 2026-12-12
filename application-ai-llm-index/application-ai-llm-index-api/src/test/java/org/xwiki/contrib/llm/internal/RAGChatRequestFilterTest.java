@@ -128,7 +128,7 @@ class RAGChatRequestFilterTest
     private static final String SEARCH_FAILED =
         "There was an error during similarity search: IndexException: Solr is down";
 
-    private static final String TWO_QUESTIONS = "{\"questions\":[{\"question\":\"How to install zsh on Debian?\","
+    private static final String TWO_QUESTIONS = "{\"search\":true,\"questions\":[{\"question\":\"How to install zsh on Debian?\","
         + "\"terms\":[\"zsh\"],\"alternatives\":[]},{\"question\":\"How to install oh-my-zsh?\"}]}";
 
     private static final List<SearchQuestion> REWRITTEN = List.of(
@@ -561,12 +561,29 @@ class RAGChatRequestFilterTest
     void emptyListOfQuestionsPassesTheQuestionOnWithoutDocuments() throws Exception
     {
         RAGChatRequestFilter rewriting = createFilter(true);
-        Model model = connect(rewriting, "{\"questions\":[]}");
+        Model model = connect(rewriting, "{\"search\":false,\"questions\":[]}");
 
         rewriting.process(request(new ChatMessage(USER, "Thanks!")));
 
         assertEquals(List.of(INSTRUCTIONS, new ChatMessage(USER, "Thanks!")), model.requests.get(1).messages());
         verifyNoInteractions(this.collectionManager);
+    }
+
+    @Test
+    void decisionToSearchWithoutQuestionSearchesTheLastMessage() throws Exception
+    {
+        RAGChatRequestFilter rewriting = createFilter(true);
+        Model model = connect(rewriting, "{\"search\":true,\"questions\":[]}");
+        QuestionsSearchTrace search = found(QUESTION, CHUNK);
+
+        RAGTrace trace = rewriting.trace(request(new ChatMessage(USER, QUESTION)));
+        rewriting.process(request(new ChatMessage(USER, QUESTION)));
+
+        assertEquals(true, trace.rewriting().search());
+        assertNull(trace.rewriting().failure());
+        assertSame(search, trace.search());
+        assertEquals(List.of(INSTRUCTIONS, new ChatMessage(USER, DOCUMENT + QUESTION)),
+            model.requests.get(model.requests.size() - 1).messages());
     }
 
     @Test
@@ -637,7 +654,7 @@ class RAGChatRequestFilterTest
         RAGTrace withoutModel = createFilter(true).trace(request);
 
         assertEquals(
-            new Rewriting(null, 0, Failure.MODEL_UNAVAILABLE, "No access to the model.", null, 0, null, null),
+            new Rewriting(null, null, 0, Failure.MODEL_UNAVAILABLE, "No access to the model.", null, 0, null, null),
             marked.rewriting());
         assertEquals(Failure.MODEL_UNAVAILABLE, withoutModel.rewriting().failure());
         assertEquals("No model follows the filter.", withoutModel.rewriting().failureDetail());
