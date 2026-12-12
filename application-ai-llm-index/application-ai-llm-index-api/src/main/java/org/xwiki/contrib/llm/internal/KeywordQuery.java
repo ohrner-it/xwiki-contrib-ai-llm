@@ -36,6 +36,7 @@ import org.apache.lucene.analysis.CharArraySet;
 import org.apache.lucene.analysis.WordlistLoader;
 import org.apache.lucene.analysis.snowball.SnowballFilter;
 import org.apache.lucene.util.IOUtils;
+import org.xwiki.contrib.llm.SearchQuestion;
 
 /**
  * Turns the text of a keyword search, typically a question in natural language, into a query for Solr's extended
@@ -54,6 +55,9 @@ import org.apache.lucene.util.IOUtils;
  * <li>Terms are kept once, in the spelling of their first occurrence, and their number is limited, below Solr's
  * maximum number of clauses.</li>
  * </ul>
+ * A question with exact terms and alternatives of them (see {@link #toQuery(SearchQuestion, Locale)}) adds them as
+ * phrases: the terms before the words of the text, the alternatives after them with a lower weight.
+ * <p>
  * The Snowball lists come from Lucene, which the platform's Solr API brings; it is deliberately not a declared
  * dependency, so that its version is always the one of the platform.
  *
@@ -67,6 +71,13 @@ public final class KeywordQuery
     private static final Pattern WHITESPACE = Pattern.compile("\\s+", Pattern.UNICODE_CHARACTER_CLASS);
 
     private static final String QUOTE = "\"";
+
+    /**
+     * The weight of an alternative of an exact term, relative to the weight 1 of a term or a word of the text.
+     */
+    private static final double ALTERNATIVE_WEIGHT = 0.5;
+
+    private static final String ALTERNATIVE_WEIGHT_SUFFIX = "^" + ALTERNATIVE_WEIGHT;
 
     private static final String NORWEGIAN = "norwegian_stop.txt";
 
@@ -105,6 +116,40 @@ public final class KeywordQuery
      */
     public static String toQuery(String text, Locale language)
     {
+        Map<String, String> clauses = new LinkedHashMap<>();
+        addWords(clauses, text, language);
+        return String.join(" ", clauses.values());
+    }
+
+    /**
+     * The query of a question: its exact terms, then the terms of its text as for {@link #toQuery(String, Locale)},
+     * then the alternatives of its terms with the weight 0.5. An exact term or an
+     * alternative is always a phrase, so that it is searched as it is written, stop words included, and cannot use
+     * query syntax. A clause is kept once, in its first spelling, so an alternative never replaces a term or a word
+     * of the text; when there are more clauses than allowed, the alternatives are left out first, then the words of
+     * the text.
+     *
+     * @param question the question to search for
+     * @param language the language of the question, see {@link #toQuery(String, Locale)}
+     * @return the query, or an empty string when no term remains
+     * @since 1.0.2
+     */
+    public static String toQuery(SearchQuestion question, Locale language)
+    {
+        // The clause of each term, by the term in lower case.
+        Map<String, String> clauses = new LinkedHashMap<>();
+        for (String term : question.terms()) {
+            addClause(clauses, toKey(term.strip()), quote(term.strip()));
+        }
+        addWords(clauses, question.text(), language);
+        for (String alternative : question.alternatives()) {
+            addClause(clauses, toKey(alternative.strip()), quote(alternative.strip()) + ALTERNATIVE_WEIGHT_SUFFIX);
+        }
+        return String.join(" ", clauses.values());
+    }
+
+    private static void addWords(Map<String, String> clauses, String text, Locale language)
+    {
         List<CharArraySet> stopWords = Stream.of(Locale.ENGLISH.getLanguage(),
                 language != null ? language.getLanguage() : "")
             .distinct()
@@ -113,19 +158,34 @@ public final class KeywordQuery
             .toList();
 
         boolean writtenInCapitals = text.codePoints().noneMatch(Character::isLowerCase);
-        // The clause of each term, by the term in lower case.
-        Map<String, String> clauses = new LinkedHashMap<>();
         for (String word : WHITESPACE.split(text.strip())) {
             String term = stripPunctuation(word);
-            // Stop word lists use the ASCII apostrophe, keyboards often produce the typographic one.
-            String key = term.toLowerCase(Locale.ROOT).replace('\u2019', '\'');
+            String key = toKey(term);
             boolean isStopWord = (writtenInCapitals || !isAcronym(term))
                 && stopWords.stream().anyMatch(set -> set.contains(key));
-            if (hasLetterOrDigit(term) && !isStopWord && clauses.size() < MAX_TERMS) {
-                clauses.putIfAbsent(key, toClause(term));
+            if (!isStopWord) {
+                addClause(clauses, key, toClause(term));
             }
         }
-        return String.join(" ", clauses.values());
+    }
+
+    /**
+     * Adds the clause of a term unless the term has no letter or digit, is already there or the clauses are full.
+     */
+    private static void addClause(Map<String, String> clauses, String key, String clause)
+    {
+        if (hasLetterOrDigit(key) && clauses.size() < MAX_TERMS) {
+            clauses.putIfAbsent(key, clause);
+        }
+    }
+
+    /**
+     * @return the term in lower case; stop word lists use the ASCII apostrophe, keyboards often produce the
+     *     typographic one
+     */
+    private static String toKey(String term)
+    {
+        return term.toLowerCase(Locale.ROOT).replace('\u2019', '\'');
     }
 
     private static CharArraySet getStopWords(String language)
@@ -181,6 +241,11 @@ public final class KeywordQuery
         if (!isPhrase) {
             return term;
         }
+        return quote(term);
+    }
+
+    private static String quote(String term)
+    {
         return QUOTE + term.replace("\\", "\\\\").replace(QUOTE, "\\\"") + QUOTE;
     }
 

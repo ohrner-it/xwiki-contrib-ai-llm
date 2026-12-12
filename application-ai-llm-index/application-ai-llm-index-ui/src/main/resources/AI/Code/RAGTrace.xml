@@ -195,7 +195,29 @@
     'ui.column.page',
     'ui.column.chunk',
     'ui.chunk.more',
-    'ui.chunk.less'
+    'ui.chunk.less',
+    'ui.step.rewriting',
+    'ui.summary.rewriting',
+    'ui.summary.rewritingFailed',
+    'ui.rewriting.note',
+    'ui.rewriting.noQuestion',
+    'ui.rewriting.terms',
+    'ui.rewriting.alternatives',
+    'ui.rewriting.dropped',
+    'ui.rewriting.answer',
+    'ui.rewriting.fallback',
+    'ui.rewriting.failure.MODEL_UNAVAILABLE',
+    'ui.rewriting.failure.MODEL_ERROR',
+    'ui.rewriting.failure.NO_ANSWER',
+    'ui.rewriting.failure.INVALID_JSON',
+    'ui.rewriting.failure.INVALID_RESULT',
+    'ui.searchedQuestions',
+    'ui.question',
+    'ui.step.questionsMerged',
+    'ui.summary.questionsMerged',
+    'ui.questionsMergedNote',
+    'ui.questionScore',
+    'ui.pagesLimit'
   ]
 });
 
@@ -334,18 +356,27 @@ define('xwiki-llm-rag-trace', ['xwiki-l10n!xwiki-llm-rag-trace-messages'], funct
     return result;
   }
 
-  function renderOverview(search, chatMessages) {
+  /**
+   * What was searched: the last message of the request, or the questions the model wrote for it.
+   */
+  function renderOverview(trace, chatMessages) {
     const overview = element('div', 'llm-rag-trace-overview');
-    if (!search) {
-      overview.appendChild(paragraph(l10n.get('ui.noMessage')));
+    const searches = trace.search ? trace.search.searches : [];
+    if (searches.length === 0) {
+      overview.appendChild(paragraph(l10n.get(trace.rewriting ? 'ui.rewriting.noQuestion' : 'ui.noMessage')));
       return overview;
     }
-    overview.appendChild(element('div', 'llm-rag-trace-label', l10n.get('ui.searchedText')));
-    overview.appendChild(element('blockquote', 'llm-rag-trace-question', search.text_query));
-    overview.appendChild(paragraph(l10n.get('ui.collections', search.searched_collections.join(', ') || '-')));
+    const rewritten = Boolean(trace.rewriting &amp;&amp; trace.rewriting.questions);
+    overview.appendChild(element('div', 'llm-rag-trace-label',
+      l10n.get(rewritten ? 'ui.searchedQuestions' : 'ui.searchedText')));
+    searches.forEach(search =&gt; {
+      overview.appendChild(element('blockquote', 'llm-rag-trace-question', search.question.text));
+    });
+    const first = searches[0];
+    overview.appendChild(paragraph(l10n.get('ui.collections', first.searched_collections.join(', ') || '-')));
     // Without any searched collection, renderTrace shows the skipped ones in its own warning.
-    if (search.skipped_collections.length &gt; 0 &amp;&amp; search.searched_collections.length &gt; 0) {
-      overview.appendChild(paragraph(l10n.get('ui.skippedCollections', search.skipped_collections.join(', ')),
+    if (first.skipped_collections.length &gt; 0 &amp;&amp; first.searched_collections.length &gt; 0) {
+      overview.appendChild(paragraph(l10n.get('ui.skippedCollections', first.skipped_collections.join(', ')),
         'box warningmessage'));
     }
     if (chatMessages) {
@@ -354,7 +385,47 @@ define('xwiki-llm-rag-trace', ['xwiki-l10n!xwiki-llm-rag-trace-messages'], funct
     return overview;
   }
 
-  function renderQueries(search) {
+  /**
+   * How the model rewrote the last message into the questions to search for, or why it failed.
+   */
+  function renderRewriting(number, rewriting) {
+    const children = [paragraph(l10n.get('ui.rewriting.note'), 'xHint')];
+    let summary;
+    if (rewriting.failure) {
+      children.push(paragraph(l10n.get('ui.rewriting.failure.' + rewriting.failure, rewriting.failure_detail),
+        'box warningmessage'));
+      children.push(paragraph(l10n.get('ui.rewriting.fallback')));
+      summary = l10n.get('ui.summary.rewritingFailed', rewriting.duration_millis);
+    } else {
+      // Without questions, the overview says that nothing is searched.
+      if (rewriting.questions.length &gt; 0) {
+        const list = element('ol', 'llm-rag-trace-questions');
+        rewriting.questions.forEach(question =&gt; {
+          const item = list.appendChild(element('li'));
+          item.appendChild(element('div', null, question.text));
+          if (question.terms.length &gt; 0) {
+            item.appendChild(element('div', 'xHint', l10n.get('ui.rewriting.terms', question.terms.join(', '))));
+          }
+          if (question.alternatives.length &gt; 0) {
+            item.appendChild(element('div', 'xHint',
+              l10n.get('ui.rewriting.alternatives', question.alternatives.join(', '))));
+          }
+        });
+        children.push(list);
+      }
+      if (rewriting.dropped_questions &gt; 0) {
+        children.push(paragraph(l10n.get('ui.rewriting.dropped', rewriting.dropped_questions)));
+      }
+      summary = l10n.get('ui.summary.rewriting', rewriting.questions.length, rewriting.duration_millis);
+    }
+    if (rewriting.answer !== null &amp;&amp; rewriting.answer !== undefined) {
+      children.push(element('div', 'llm-rag-trace-label', l10n.get('ui.rewriting.answer')));
+      children.push(chunkBlock(rewriting.answer));
+    }
+    return step(number, l10n.get('ui.step.rewriting'), summary, Boolean(rewriting.failure), ...children);
+  }
+
+  function renderQueries(number, search) {
     const parameters = search.parameters;
     const semanticSearch = search.semantic_search;
     const keywordSearch = search.keyword_search;
@@ -398,8 +469,8 @@ define('xwiki-llm-rag-trace', ['xwiki-l10n!xwiki-llm-rag-trace-messages'], funct
     if (keywordSearch) {
       keywordSummary = keywordSearch.query === '' ? l10n.get('ui.summary.keywordNoTerms') : keywordSearch.query;
     }
-    return step(1, l10n.get('ui.step.queries'), l10n.get('ui.summary.queries', semanticSummary, keywordSummary),
-      false, columns);
+    return step(number, l10n.get('ui.step.queries'),
+      l10n.get('ui.summary.queries', semanticSummary, keywordSummary), false, columns);
   }
 
   function searchSummary(search) {
@@ -480,7 +551,7 @@ define('xwiki-llm-rag-trace', ['xwiki-l10n!xwiki-llm-rag-trace-messages'], funct
     return container;
   }
 
-  function renderMerged(search) {
+  function renderMerged(number, search) {
     const children = [paragraph(l10n.get('ui.mergedNote'), 'xHint')];
     if (search.results.length === 0) {
       children.push(paragraph(l10n.get('ui.noResults')));
@@ -491,8 +562,57 @@ define('xwiki-llm-rag-trace', ['xwiki-l10n!xwiki-llm-rag-trace-messages'], funct
         cell(scoreBar(result, maximumScore), 'llm-rag-trace-score'), pageCell(result.context),
         cell(chunkBlock(result.context.content))))));
     }
-    return step(4, l10n.get('ui.step.merged'),
+    return step(number, l10n.get('ui.step.merged'),
       l10n.get('ui.summary.merged', (search.pages || []).length, search.results.length), false, ...children);
+  }
+
+  /**
+   * The score of a page in the search results: split into the searches of its question, or into the questions.
+   */
+  function pageScore(page, maximumScore) {
+    return page.scores ? questionsScoreBar(page, maximumScore) : scoreBar(page, maximumScore);
+  }
+
+  /**
+   * The score of a page of several questions as a bar, and in words: the sum of its scores for each question.
+   */
+  function questionsScoreBar(page, maximumScore) {
+    const container = element('div', 'llm-rag-trace-rrf');
+    const bar = element('div', 'llm-rag-trace-rrf-bar');
+    // The text below the bar says the same.
+    bar.setAttribute('aria-hidden', 'true');
+    bar.style.width = (100 * page.score / maximumScore) + '%';
+    bar.appendChild(element('span', 'llm-rag-trace-rrf-questions')).style.width = '100%';
+    container.appendChild(bar);
+    container.appendChild(element('div', 'llm-rag-trace-rrf-value', formatNumber(page.score)));
+    const parts = page.scores.map((score, index) =&gt; score === null ? null
+      : l10n.get('ui.questionScore', index + 1, formatNumber(score))).filter(Boolean);
+    container.appendChild(element('div', 'xHint', parts.join(' + ')));
+    return container;
+  }
+
+  /**
+   * The pages of the searches of all questions, ranked by the sum of their scores, and those left out.
+   */
+  function renderQuestionsMerged(number, search) {
+    const children = [paragraph(l10n.get('ui.questionsMergedNote'), 'xHint')];
+    const maximumScore = Math.max(...search.pages.map(page =&gt; page.score), 0);
+    if (search.pages.length === 0) {
+      children.push(paragraph(l10n.get('ui.noResults')));
+    } else {
+      children.push(table([l10n.get('ui.column.rank'), l10n.get('ui.pageScore'), l10n.get('ui.column.page')],
+        search.pages.map((page, index) =&gt; {
+          const score = questionsScoreBar(page, maximumScore);
+          if (page.left_out) {
+            score.appendChild(element('div', 'xHint', l10n.get('ui.pagesLimit')));
+          }
+          return row(page.left_out ? 'llm-rag-trace-left-out' : null, cell(index + 1),
+            cell(score, 'llm-rag-trace-score'), pageCell(page));
+        })));
+    }
+    const used = search.pages.filter(page =&gt; !page.left_out).length;
+    return step(number, l10n.get('ui.step.questionsMerged'),
+      l10n.get('ui.summary.questionsMerged', used, search.pages.length), false, ...children);
   }
 
   function pageKey(page) {
@@ -534,8 +654,10 @@ define('xwiki-llm-rag-trace', ['xwiki-l10n!xwiki-llm-rag-trace-messages'], funct
     if (passages.length === 0) {
       children.push(paragraph(l10n.get('ui.noResults')));
     } else {
-      const pageResults = new Map((search.pages || []).map(page =&gt; [pageKey(page), page]));
-      const maximumScore = Math.max(...(search.pages || []).map(page =&gt; page.score), 0);
+      // With one question, its pages, whose score shows the part of each search; with several, the merged pages.
+      const pages = (search.searches.length === 1 ? search.searches[0].pages : search.pages) || [];
+      const pageResults = new Map(pages.map(page =&gt; [pageKey(page), page]));
+      const maximumScore = Math.max(...pages.map(page =&gt; page.score), 0);
       const rows = [];
       searchResults.pages.forEach((page, pageIndex) =&gt; {
         const pageResult = pageResults.get(pageKey(page));
@@ -543,7 +665,8 @@ define('xwiki-llm-rag-trace', ['xwiki-l10n!xwiki-llm-rag-trace-messages'], funct
           const passageCell = cell(chunkBlock(passage.context.content));
           passageCell.appendChild(passageDetails(passage));
           const cells = passageIndex === 0 ? [cell(pageIndex + 1),
-            cell(pageResult &amp;&amp; maximumScore &gt; 0 ? scoreBar(pageResult, maximumScore) : '', 'llm-rag-trace-score'),
+            cell(pageResult &amp;&amp; maximumScore &gt; 0 ? pageScore(pageResult, maximumScore) : '',
+              'llm-rag-trace-score'),
             pageCell(passage.context)] : [cell(''), cell(''), cell('')];
           rows.push(row(passage.use === 'LEFT_OUT' ? 'llm-rag-trace-left-out' : null, ...cells, passageCell));
         });
@@ -591,19 +714,35 @@ define('xwiki-llm-rag-trace', ['xwiki-l10n!xwiki-llm-rag-trace-messages'], funct
         container.appendChild(paragraph(l10n.get('ui.mismatch'), 'box warningmessage'));
       }
     }
-    container.appendChild(renderOverview(search, chat &amp;&amp; chat.messages));
-    const searched = Boolean(search &amp;&amp; search.searched_collections.length &gt; 0);
-    if (search &amp;&amp; !searched) {
-      container.appendChild(paragraph(l10n.get('ui.noCollection', search.skipped_collections.join(', ')),
+    let number = 1;
+    if (trace.rewriting) {
+      container.appendChild(renderRewriting(number++, trace.rewriting));
+    }
+    container.appendChild(renderOverview(trace, chat &amp;&amp; chat.messages));
+    const searches = search ? search.searches : [];
+    const searched = searches.length &gt; 0 &amp;&amp; searches[0].searched_collections.length &gt; 0;
+    if (searches.length &gt; 0 &amp;&amp; !searched) {
+      container.appendChild(paragraph(l10n.get('ui.noCollection', searches[0].skipped_collections.join(', ')),
         'box warningmessage'));
     } else if (searched) {
-      container.appendChild(renderQueries(search));
-      container.appendChild(renderHits(2, 'semantic', search.semantic_search));
-      container.appendChild(renderHits(3, 'keyword', search.keyword_search));
-      container.appendChild(renderMerged(search));
-      container.appendChild(renderSearchResults(5, trace.search_results, search));
+      searches.forEach((questionSearch, index) =&gt; {
+        // With several questions, the steps of each question come under its text.
+        const parent = searches.length === 1 ? container
+          : container.appendChild(element('section', 'llm-rag-trace-question-search'));
+        if (searches.length &gt; 1) {
+          parent.appendChild(element('h5', null, l10n.get('ui.question', index + 1, questionSearch.question.text)));
+        }
+        parent.appendChild(renderQueries(number++, questionSearch));
+        parent.appendChild(renderHits(number++, 'semantic', questionSearch.semantic_search));
+        parent.appendChild(renderHits(number++, 'keyword', questionSearch.keyword_search));
+        parent.appendChild(renderMerged(number++, questionSearch));
+      });
+      if (searches.length &gt; 1) {
+        container.appendChild(renderQuestionsMerged(number++, search));
+      }
+      container.appendChild(renderSearchResults(number++, trace.search_results, search));
     }
-    container.appendChild(renderMessages(searched ? 6 : 1, trace.messages));
+    container.appendChild(renderMessages(number, trace.messages));
     return container;
   }
 
@@ -1054,6 +1193,22 @@ define('xwiki-llm-rag-trace', ['xwiki-l10n!xwiki-llm-rag-trace-messages'], funct
 
   .llm-rag-trace-rrf-keyword {
     background-color: @llm-rag-trace-keyword;
+  }
+
+  // The score of a page summed over the questions: one part, as the text below the bar gives the parts.
+  .llm-rag-trace-rrf-questions {
+    background-color: @gray;
+  }
+
+  // The steps of the search of each question, when several questions are searched.
+  .llm-rag-trace-question-search {
+    margin: @line-height-computed 0;
+    padding-left: @line-height-computed / 2;
+    border-left: 2px solid @panel-default-border;
+  }
+
+  .llm-rag-trace-questions {
+    padding-left: @line-height-computed;
   }
 
   .llm-rag-trace-role {

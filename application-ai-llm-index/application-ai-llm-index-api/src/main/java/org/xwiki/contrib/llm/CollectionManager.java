@@ -229,23 +229,32 @@ public interface CollectionManager
     }
 
     /**
-     * Perform the same search as {@link #hybridSearch(String, List, HybridSearchParameters)} and describe how it went:
-     * the queries of the semantic and the keyword search, their results with their scores, and how the results were
-     * merged. Meant for checking the configuration of a search.
+     * Search for several questions, as {@link #hybridSearch(String, List, HybridSearchParameters)} searches for a
+     * text, and merge the results. The texts of all questions are embedded together, the keyword search of each
+     * question looks for its words, its exact terms and, with a lower weight, their alternatives, and the results the
+     * current user may not view are left out for all questions at once.
+     * <p>
+     * When the limits count pages, the pages of all questions are ranked by the sum of their scores in the search of
+     * each question, and only the best pages are kept, as many as the limits of the semantic and the keyword search
+     * together: the most one question can find, so that several questions do not make the results longer. The chunks
+     * of these pages are returned ordered by page.
+     * <p>
+     * The searches are described as {@link HybridSearchTrace}, with their queries, for checking the configuration of
+     * a search.
      *
-     * @param textQuery the text query
+     * @param questions the questions to search for, at least one
      * @param collections the collections to search in
-     * @param parameters the limits, the content language and the minimum semantic score of the search
-     * @return the description of the search, with its results
-     * @throws IndexException if the search fails or the text embedded for the semantic search cannot be determined;
-     *     the default implementation, which cannot trace a search, always throws it
+     * @param parameters the limits, the content language and the minimum semantic score of the search of each question
+     * @return the searches of the questions, how they were merged, and the chunks found
+     * @throws IndexException if a search fails or the text embedded for the semantic search cannot be determined; the
+     *     default implementation, which cannot search for questions, always throws it
      * @since 1.0.2
      */
     @Unstable
-    default HybridSearchTrace traceHybridSearch(String textQuery, List<String> collections,
+    default QuestionsSearchTrace searchQuestions(List<SearchQuestion> questions, List<String> collections,
         HybridSearchParameters parameters) throws IndexException
     {
-        throw new IndexException("This collection manager cannot trace a search.");
+        throw new IndexException("This collection manager cannot search for questions.");
     }
 
     /**

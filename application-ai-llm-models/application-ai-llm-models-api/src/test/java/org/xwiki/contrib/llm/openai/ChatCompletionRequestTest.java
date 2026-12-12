@@ -19,12 +19,18 @@
  */
 package org.xwiki.contrib.llm.openai;
 
+import java.util.List;
+import java.util.Map;
+
 import org.junit.jupiter.api.Test;
 
+import com.fasterxml.jackson.annotation.JsonInclude;
+import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.fasterxml.jackson.databind.json.JsonMapper;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertNull;
 
 /**
  * Unit tests for {@link ChatCompletionRequest}.
@@ -36,6 +42,14 @@ class ChatCompletionRequestTest
     private static final String MODEL = "gpt-5";
 
     private static final String LOW = "low";
+
+    private static final ResponseFormat RESPONSE_FORMAT = new ResponseFormat("json_schema",
+        new ResponseFormat.JsonSchema("answer", null, Map.of("type", "object", "properties",
+            Map.of("answer", Map.of("type", "string")), "required", List.of("answer")), true));
+
+    private static final String RESPONSE_FORMAT_JSON = """
+        {"type":"json_schema","json_schema":{"name":"answer","strict":true,"schema":{"type":"object",\
+        "properties":{"answer":{"type":"string"}},"required":["answer"]}}}""";
 
     @Test
     void readsReasoningEffort() throws Exception
@@ -58,5 +72,49 @@ class ChatCompletionRequestTest
         ChatCompletionRequest copy = request.but().model("other").build();
 
         assertEquals(LOW, copy.reasoningEffort());
+    }
+
+    @Test
+    void readsResponseFormatWithJSONSchema() throws Exception
+    {
+        // The mapper of the REST server fails on unknown properties: a client's response_format used to be refused.
+        ChatCompletionRequest request = JsonMapper.builder().build().readValue(
+            "{\"model\":\"gpt-5\",\"messages\":[],\"response_format\":" + RESPONSE_FORMAT_JSON + "}",
+            ChatCompletionRequest.class);
+
+        assertEquals(RESPONSE_FORMAT, request.responseFormat());
+    }
+
+    @Test
+    void readsResponseFormatWithoutSchema() throws Exception
+    {
+        ChatCompletionRequest request = JsonMapper.builder().build().readValue(
+            "{\"model\":\"gpt-5\",\"messages\":[],\"response_format\":{\"type\":\"json_object\"}}",
+            ChatCompletionRequest.class);
+
+        assertEquals("json_object", request.responseFormat().type());
+        assertNull(request.responseFormat().jsonSchema());
+    }
+
+    @Test
+    void writesResponseFormatWithTheNamesOfTheAPI() throws Exception
+    {
+        // Configured as the request helper that sends requests to the AI server.
+        ObjectMapper objectMapper =
+            JsonMapper.builder().serializationInclusion(JsonInclude.Include.NON_NULL).build();
+
+        JsonNode json = objectMapper.valueToTree(
+            ChatCompletionRequest.builder().model(MODEL).responseFormat(RESPONSE_FORMAT).build());
+
+        assertEquals(objectMapper.readTree(RESPONSE_FORMAT_JSON), json.get("response_format"));
+    }
+
+    @Test
+    void butKeepsResponseFormat()
+    {
+        ChatCompletionRequest request =
+            ChatCompletionRequest.builder().model(MODEL).responseFormat(RESPONSE_FORMAT).build();
+
+        assertEquals(RESPONSE_FORMAT, request.but().model("other").build().responseFormat());
     }
 }

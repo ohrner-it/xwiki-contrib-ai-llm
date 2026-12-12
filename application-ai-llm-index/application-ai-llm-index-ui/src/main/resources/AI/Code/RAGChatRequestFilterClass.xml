@@ -172,6 +172,21 @@ and stringprop.id.name='id'</sql>
       <validationRegExp/>
       <classType>com.xpn.xwiki.objects.classes.NumberClass</classType>
     </minSemanticScore>
+    <rewriteQuestions>
+      <customDisplay/>
+      <defaultValue>0</defaultValue>
+      <disabled>0</disabled>
+      <displayFormType>checkbox</displayFormType>
+      <displayType>yesno</displayType>
+      <hint>AI.Code.RAGChatRequestFilterClass_rewriteQuestions_hint</hint>
+      <name>rewriteQuestions</name>
+      <number>8</number>
+      <prettyName>Rewrite the question for the search</prettyName>
+      <unmodifiable>0</unmodifiable>
+      <validationMessage/>
+      <validationRegExp/>
+      <classType>com.xpn.xwiki.objects.classes.BooleanClass</classType>
+    </rewriteQuestions>
   </class>
   <object>
     <name>AI.Code.RAGChatRequestFilterClass</name>

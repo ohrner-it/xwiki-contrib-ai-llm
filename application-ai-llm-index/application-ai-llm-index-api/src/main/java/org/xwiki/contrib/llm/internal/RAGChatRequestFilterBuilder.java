@@ -32,11 +32,14 @@ import org.slf4j.Logger;
 import org.xwiki.component.annotation.Component;
 import org.xwiki.component.manager.ComponentLookupException;
 import org.xwiki.component.manager.ComponentManager;
+import org.xwiki.contrib.llm.ChatModelManager;
 import org.xwiki.contrib.llm.ChatRequestFilter;
 import org.xwiki.contrib.llm.ChatRequestFilterBuilder;
+import org.xwiki.contrib.llm.GPTAPIException;
 import org.xwiki.contrib.llm.HybridSearchParameters;
 import org.xwiki.model.reference.EntityReference;
 import org.xwiki.model.reference.LocalDocumentReference;
+import org.xwiki.user.CurrentUserReference;
 
 import com.xpn.xwiki.doc.XWikiDocument;
 import com.xpn.xwiki.objects.BaseObject;
@@ -65,6 +68,8 @@ public class RAGChatRequestFilterBuilder implements ChatRequestFilterBuilder
 
     private static final String COLLECTIONS_FIELD = "collections";
 
+    private static final String REWRITE_QUESTIONS_FIELD = "rewriteQuestions";
+
     @Inject
     @Named("context")
     private Provider<ComponentManager> componentManagerProvider;
@@ -72,11 +77,37 @@ public class RAGChatRequestFilterBuilder implements ChatRequestFilterBuilder
     @Inject
     private Logger logger;
 
+    // A provider, as the chat models use this builder.
+    @Inject
+    private Provider<ChatModelManager> chatModelManagerProvider;
+
     @Override
     public List<ChatRequestFilter> build(BaseObject object)
     {
         RAGChatRequestFilter filter = createFilter(object);
         return filter == null ? List.of() : List.of(filter);
+    }
+
+    /**
+     * @param model the identifier of the model, as in a chat request
+     * @param document the page of the model
+     * @return the RAG filter of the model: the one of the running model, which passes requests on to the model and can
+     *     have it rewrite questions; when the model is not running or the current user may not use it, the one
+     *     configured on the page, whose rewriting of questions fails for that reason; {@code null} when the model has
+     *     none, or one without collections or with an invalid configuration
+     * @since 1.0.2
+     */
+    public RAGChatRequestFilter getModelFilter(String model, XWikiDocument document)
+    {
+        try {
+            return this.chatModelManagerProvider.get()
+                .getModel(model, CurrentUserReference.INSTANCE,
+                    document.getDocumentReference().getWikiReference().getName())
+                .getFilter(RAGChatRequestFilter.class).orElse(null);
+        } catch (GPTAPIException e) {
+            RAGChatRequestFilter filter = buildFilter(document);
+            return filter == null ? null : filter.withUnavailableModel(e.getMessage());
+        }
     }
 
     /**
@@ -113,7 +144,8 @@ public class RAGChatRequestFilterBuilder implements ChatRequestFilterBuilder
         try {
             return collections.isEmpty() ? null
                 : new RAGChatRequestFilter(collections, searchParameters, contextPrompt, chunkTemplate,
-                    object.getIntValue("maxSearchResultsLength"), object.getDocumentReference().getWikiReference(),
+                    object.getIntValue("maxSearchResultsLength"), object.getIntValue(REWRITE_QUESTIONS_FIELD) == 1,
+                    object.getDocumentReference().getWikiReference(),
                     this.componentManagerProvider.get());
         } catch (ComponentLookupException e) {
             this.logger.error("Error building RAG chat request filter for [{}]", object.getReference(), e);

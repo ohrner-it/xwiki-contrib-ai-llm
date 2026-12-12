@@ -29,7 +29,6 @@ import java.util.function.Function;
 import java.util.function.Predicate;
 import java.util.stream.Stream;
 
-import org.apache.solr.client.solrj.SolrServerException;
 import org.xwiki.contrib.llm.HybridSearchParameters;
 import org.xwiki.contrib.llm.HybridSearchTrace;
 import org.xwiki.contrib.llm.HybridSearchTrace.Hit;
@@ -40,13 +39,16 @@ import org.xwiki.contrib.llm.HybridSearchTrace.Result;
 import org.xwiki.contrib.llm.HybridSearchTrace.SemanticQuery;
 import org.xwiki.contrib.llm.HybridSearchTrace.SemanticSearch;
 import org.xwiki.contrib.llm.IndexException;
+import org.xwiki.contrib.llm.SearchQuestion;
 import org.xwiki.contrib.llm.SolrConnector;
 import org.xwiki.contrib.llm.openai.Context;
 
 /**
- * One hybrid search in collections, as described by
- * {@link org.xwiki.contrib.llm.CollectionManager#hybridSearch(String, List, HybridSearchParameters)}: the semantic and
- * the keyword search, without the results the current user may not view, and their results merged.
+ * The hybrid searches for one or more questions in collections, as described by
+ * {@link org.xwiki.contrib.llm.CollectionManager#hybridSearch(String, List, HybridSearchParameters)} and
+ * {@link org.xwiki.contrib.llm.CollectionManager#searchQuestions(List, List, HybridSearchParameters)}: for each
+ * question the semantic and the keyword search, without the results the current user may not view, and their results
+ * merged. The texts of all questions are embedded together, and the rights are checked once for all results.
  *
  * @version $Id$
  * @since 1.0.2
@@ -73,7 +75,7 @@ final class HybridSearch
 
     private final SolrConnector solrConnector;
 
-    private final String textQuery;
+    private final List<SearchQuestion> questions;
 
     private final HybridSearchParameters parameters;
 
@@ -81,17 +83,17 @@ final class HybridSearch
 
     /**
      * @param solrConnector the connector that performs the searches
-     * @param textQuery the text to search for
-     * @param parameters the parameters of the search
+     * @param questions the questions to search for
+     * @param parameters the parameters of the search of each question
      * @param viewableDocuments gives, for the results of both searches together, whether the current user may view
      *     each of their documents, by collection and document identifier; a document that is missing may not be
      *     viewed
      */
-    HybridSearch(SolrConnector solrConnector, String textQuery, HybridSearchParameters parameters,
+    HybridSearch(SolrConnector solrConnector, List<SearchQuestion> questions, HybridSearchParameters parameters,
         Function<List<Context>, Map<String, Map<String, Boolean>>> viewableDocuments)
     {
         this.solrConnector = solrConnector;
-        this.textQuery = textQuery;
+        this.questions = questions;
         this.parameters = parameters;
         this.viewableDocuments = viewableDocuments;
     }
@@ -102,10 +104,11 @@ final class HybridSearch
      * @param collectionStoreHintMap the document store hint of each collection that can be searched
      * @param describeQueries whether to describe the queries of the searches, which only a trace needs: without, the
      *     semantic search has no queries and the keyword search a {@code null} query
-     * @return the search, with its results
-     * @throws IndexException if a search fails, or the text embedded for the semantic search cannot be determined
+     * @return the search of each question, with its results, in the order of the questions
+     * @throws IndexException if the text embedded for the semantic search cannot be determined; a failed search is
+     *     logged by the connector and gives the results found until then
      */
-    HybridSearchTrace run(List<String> requestedCollections, Map<String, String> collectionEmbeddingModelMap,
+    List<HybridSearchTrace> run(List<String> requestedCollections, Map<String, String> collectionEmbeddingModelMap,
         Map<String, String> collectionStoreHintMap, boolean describeQueries) throws IndexException
     {
         List<String> searchedCollections =
@@ -114,33 +117,64 @@ final class HybridSearch
             .filter(collection -> !collectionEmbeddingModelMap.containsKey(collection))
             .toList();
         if (collectionEmbeddingModelMap.isEmpty()) {
-            return new HybridSearchTrace(this.textQuery, this.parameters, searchedCollections, skippedCollections,
-                null, null, List.of(), null);
+            return this.questions.stream().map(question -> new HybridSearchTrace(question, this.parameters,
+                searchedCollections, skippedCollections, null, null, List.<Result>of(), null)).toList();
         }
 
         int semanticCandidates = getCandidates(this.parameters.limitSemanticSimilarity());
         int keywordCandidates = getCandidates(this.parameters.limitKeywordSearch());
-        List<Context> semanticResults;
-        List<Context> keywordResults;
-        try {
-            semanticResults = this.solrConnector.similaritySearch(this.textQuery, collectionEmbeddingModelMap,
-                collectionStoreHintMap, semanticCandidates, this.parameters.locale());
-            keywordResults = this.solrConnector.keywordSearch(this.textQuery, collectionStoreHintMap,
-                keywordCandidates, this.parameters.locale());
-        } catch (SolrServerException e) {
-            throw new IndexException("Failed to perform similarity search", e);
+        // The connector logs a failed search and returns what it found.
+        List<List<Context>> semanticResults = this.solrConnector.similaritySearch(
+            this.questions.stream().map(SearchQuestion::text).toList(), collectionEmbeddingModelMap,
+            collectionStoreHintMap, semanticCandidates, this.parameters.locale());
+        List<List<Context>> keywordResults = new ArrayList<>();
+        for (SearchQuestion question : this.questions) {
+            keywordResults.add(this.solrConnector.keywordSearch(question, collectionStoreHintMap,
+                keywordCandidates, this.parameters.locale()));
         }
 
-        // Authorize the results of both searches together, so that a duplicate in a document the user cannot view
-        // cannot hide the viewable one.
-        Map<String, Map<String, Boolean>> viewableDocumentMap =
-            this.viewableDocuments.apply(Stream.concat(semanticResults.stream(), keywordResults.stream()).toList());
+        // Authorize the results of all searches together, so that a duplicate in a document the user cannot view
+        // cannot hide the viewable one, and the rights of a document are checked once.
+        Map<String, Map<String, Boolean>> viewableDocumentMap = this.viewableDocuments.apply(
+            Stream.concat(semanticResults.stream(), keywordResults.stream()).flatMap(List::stream).toList());
         Predicate<Context> viewable = context -> viewableDocumentMap.getOrDefault(context.collectionId(), Map.of())
             .getOrDefault(context.documentId(), false);
-        SemanticSearch semanticSearch = this.parameters.limitSemanticSimilarity() > 0 ? getSemanticSearch(
-            semanticResults, viewable, semanticCandidates, collectionEmbeddingModelMap, describeQueries) : null;
+        Scope scope = new Scope(searchedCollections, skippedCollections, collectionEmbeddingModelMap, viewable,
+            semanticCandidates, keywordCandidates, describeQueries);
+        List<HybridSearchTrace> searches = new ArrayList<>();
+        for (int i = 0; i < this.questions.size(); i++) {
+            searches.add(search(this.questions.get(i), semanticResults.get(i), keywordResults.get(i), scope));
+        }
+        return searches;
+    }
+
+    /**
+     * What the searches of all questions share.
+     *
+     * @param searchedCollections the collections that are searched
+     * @param skippedCollections the requested collections that are not searched
+     * @param embeddingModels the embedding model of each collection that is searched
+     * @param viewable whether the current user may view the document of a result
+     * @param semanticCandidates the number of results asked from the index by the semantic search
+     * @param keywordCandidates the number of results asked from the index by the keyword search
+     * @param describeQueries whether to describe the queries of the searches
+     */
+    private record Scope(List<String> searchedCollections, List<String> skippedCollections,
+        Map<String, String> embeddingModels, Predicate<Context> viewable, int semanticCandidates,
+        int keywordCandidates, boolean describeQueries)
+    {
+    }
+
+    /**
+     * @return the hybrid search of one question, from the results of its semantic and its keyword search
+     */
+    private HybridSearchTrace search(SearchQuestion question, List<Context> semanticResults,
+        List<Context> keywordResults, Scope scope) throws IndexException
+    {
+        SemanticSearch semanticSearch = this.parameters.limitSemanticSimilarity() > 0
+            ? getSemanticSearch(question, semanticResults, scope) : null;
         KeywordSearch keywordSearch = this.parameters.limitKeywordSearch() > 0
-            ? getKeywordSearch(keywordResults, viewable, keywordCandidates, describeQueries) : null;
+            ? getKeywordSearch(question, keywordResults, scope) : null;
 
         List<Context> semanticCounting = getCounting(semanticSearch == null ? List.of() : semanticSearch.results());
         List<Context> keywordCounting = getCounting(keywordSearch == null ? List.of() : keywordSearch.results());
@@ -150,32 +184,32 @@ final class HybridSearch
             pages = ReciprocalRankFusion.fusePages(semanticCounting, keywordCounting);
             results = orderByPage(results, pages);
         }
-        return new HybridSearchTrace(this.textQuery, this.parameters, searchedCollections, skippedCollections,
-            semanticSearch, keywordSearch, results, pages);
+        return new HybridSearchTrace(question, this.parameters, scope.searchedCollections(),
+            scope.skippedCollections(), semanticSearch, keywordSearch, results, pages);
     }
 
-    private SemanticSearch getSemanticSearch(List<Context> semanticResults, Predicate<Context> viewable,
-        int candidates, Map<String, String> collectionEmbeddingModelMap, boolean describeQueries) throws IndexException
+    private SemanticSearch getSemanticSearch(SearchQuestion question, List<Context> semanticResults, Scope scope)
+        throws IndexException
     {
-        List<SemanticQuery> queries = describeQueries
-            ? this.solrConnector.getSemanticQueries(this.textQuery, collectionEmbeddingModelMap) : List.of();
+        List<SemanticQuery> queries = scope.describeQueries()
+            ? this.solrConnector.getSemanticQueries(question.text(), scope.embeddingModels()) : List.of();
         // The minimum applies before the fusion: a chunk below it can still come from the keyword search.
         double minimum = this.parameters.minSemanticScore();
-        List<Hit> hits = semanticResults.stream().filter(viewable)
+        List<Hit> hits = semanticResults.stream().filter(scope.viewable())
             .map(context -> new Hit(context, context.similarityScore() < minimum ? LeftOut.BELOW_MINIMUM_SCORE : null))
             .toList();
         return new SemanticSearch(queries, limitPages(hits, this.parameters.limitSemanticSimilarity()),
-            semanticResults.size() - hits.size(), candidates);
+            semanticResults.size() - hits.size(), scope.semanticCandidates());
     }
 
-    private KeywordSearch getKeywordSearch(List<Context> keywordResults, Predicate<Context> viewable, int candidates,
-        boolean describeQueries)
+    private KeywordSearch getKeywordSearch(SearchQuestion question, List<Context> keywordResults, Scope scope)
     {
         String query =
-            describeQueries ? this.solrConnector.getKeywordQuery(this.textQuery, this.parameters.locale()) : null;
-        List<Hit> hits = keywordResults.stream().filter(viewable).map(context -> new Hit(context, null)).toList();
+            scope.describeQueries() ? this.solrConnector.getKeywordQuery(question, this.parameters.locale()) : null;
+        List<Hit> hits =
+            keywordResults.stream().filter(scope.viewable()).map(context -> new Hit(context, null)).toList();
         return new KeywordSearch(query, limitPages(hits, this.parameters.limitKeywordSearch()),
-            keywordResults.size() - hits.size(), candidates);
+            keywordResults.size() - hits.size(), scope.keywordCandidates());
     }
 
     /**

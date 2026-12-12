@@ -81,7 +81,7 @@ class RAGChatRequestFilterSheetPageTest extends PageTest
     private static final String FIELD = "AI.Code.RAGChatRequestFilterClass_0_";
 
     private static final List<String> PROPERTIES = List.of("collections", "maxResults", "minSemanticScore",
-        "maxKeywordResults", "maxSearchResultsLength", "contextPrompt", "chunkTemplate");
+        "maxKeywordResults", "maxSearchResultsLength", "rewriteQuestions", "contextPrompt", "chunkTemplate");
 
     // The collections are chosen from a list of the collections of the wiki.
     @MockComponent
@@ -166,6 +166,33 @@ class RAGChatRequestFilterSheetPageTest extends PageTest
             // Without translations, the keys are rendered.
             assertEquals("AI.Code.RAGChatRequestFilterClass_" + property + "_hint",
                 label.parent().selectFirst(".xHint").text());
+        }
+    }
+
+    @Test
+    void rewritingOfTheQuestionIsExplained() throws Exception
+    {
+        Document page = renderModel(true, true);
+
+        Element label = page.selectFirst("label[for=AI.Code.RAGChatRequestFilterClass_0_rewriteQuestions]");
+        assertEquals("AI.Code.RAGChatRequestFilterClass_rewriteQuestions_hint",
+            label.parent().selectFirst(".xHint").text());
+        assertEquals("checkbox", page.getElementById(FIELD + "rewriteQuestions").attr("type"));
+    }
+
+    @Test
+    void searchTestHasARewritingSwitchSetLikeTheSetting() throws Exception
+    {
+        for (boolean rewrite : List.of(true, false)) {
+            XWikiDocument model = new XWikiDocument(MODEL);
+            model.newXObject(FILTER_CLASS, this.context).setIntValue("rewriteQuestions", rewrite ? 1 : 0);
+
+            Element field = render(model, false, true)
+                .selectFirst("form.llm-rag-trace-form input[type=checkbox][name=rewriteQuestions]");
+
+            assertNotNull(field, "The search test has no switch for the rewriting of the question");
+            assertEquals(rewrite, field.hasAttr("checked"));
+            assertEquals("llm.rag.trace.form.rewriteQuestions", field.parent().text());
         }
     }
 

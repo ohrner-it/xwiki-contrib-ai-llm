@@ -21,7 +21,8 @@ package org.xwiki.contrib.llm.rest;
 
 import java.util.List;
 
-import org.xwiki.contrib.llm.HybridSearchTrace;
+import org.xwiki.contrib.llm.QuestionsSearchTrace;
+import org.xwiki.contrib.llm.SearchQuestion;
 import org.xwiki.contrib.llm.openai.ChatMessage;
 import org.xwiki.contrib.llm.openai.Context;
 import org.xwiki.stability.Unstable;
@@ -32,8 +33,11 @@ import com.fasterxml.jackson.databind.annotation.JsonNaming;
 /**
  * How the RAG filter of a model handles a chat request, see {@link RAGTraceResource}.
  *
- * @param search the search in the collections of the filter for the content of the last message of the request, or
- *     {@code null} when the last message is not a user message with text
+ * @param rewriting how the model rewrote the last message of the request into search questions, or {@code null} when
+ *     the rewriting of questions is off or the last message is not a user message with text
+ * @param search the search in the collections of the filter: for the questions of the rewriting, or for the content of
+ *     the last message of the request without rewriting or when it failed; {@code null} when nothing was searched,
+ *     because the last message is not a user message with text or the rewriting found nothing to search for
  * @param searchResults how the chunks found became the search results sent with the question, or {@code null} when
  *     nothing was searched
  * @param messages the messages of the request after the RAG filter: the context prompt as first message, merged with
@@ -45,8 +49,43 @@ import com.fasterxml.jackson.databind.annotation.JsonNaming;
  */
 @Unstable
 @JsonNaming(PropertyNamingStrategies.SnakeCaseStrategy.class)
-public record RAGTrace(HybridSearchTrace search, SearchResults searchResults, List<ChatMessage> messages)
+public record RAGTrace(Rewriting rewriting, QuestionsSearchTrace search, SearchResults searchResults,
+    List<ChatMessage> messages)
 {
+    /**
+     * How the model rewrote the last message of a request into the questions to search for.
+     *
+     * @param questions the questions to search for, at most 3, none when the message needs no search; {@code null}
+     *     when the rewriting failed, the last message is then searched as it is
+     * @param droppedQuestions the number of questions of the model beyond the first 3, which are not searched
+     * @param failure why the rewriting failed, or {@code null} when it did not fail
+     * @param failureDetail what failed, e.g. the error of the AI server or the part of the answer that is not valid,
+     *     or {@code null}
+     * @param answer the answer of the model, or {@code null} when there is none
+     * @param durationMillis the time the call to the model and the reading of its answer took, in milliseconds
+     */
+    @JsonNaming(PropertyNamingStrategies.SnakeCaseStrategy.class)
+    public record Rewriting(List<SearchQuestion> questions, int droppedQuestions, Failure failure,
+        String failureDetail, String answer, long durationMillis)
+    {
+        /**
+         * Why the rewriting failed.
+         */
+        public enum Failure
+        {
+            /** No model to call: the model is not running, or the current user may not use it. */
+            MODEL_UNAVAILABLE,
+            /** The call to the model failed, e.g. because the AI server refused the request. */
+            MODEL_ERROR,
+            /** The model gave no answer, or an empty one. */
+            NO_ANSWER,
+            /** The answer is not a JSON object, or has other text around it. */
+            INVALID_JSON,
+            /** The JSON object of the answer does not have the structure of the questions. */
+            INVALID_RESULT
+        }
+    }
+
     /**
      * Why a passage of a page is not joined to the passage before it, although their chunks are neighbours.
      */
