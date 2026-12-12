@@ -125,7 +125,7 @@
       <cache>long</cache>
     </property>
     <property>
-      <code>define("xwiki-llm", ['jquery', 'xwiki-events-bridge'], function ($) {
+      <code>define("xwiki-llm", ['jquery', 'xwiki-llm-conversation', 'xwiki-events-bridge'], function ($, llmConversation) {
     // Set Markdown options
     marked.use({
       breaks: true
@@ -139,11 +139,11 @@
     };
     var initDone = false;
     var nbAssistMsg = 0;
-    var context = new Array();
-    let contextSize = 0;
-    let nbToken = 0;
+    // The questions and answers of the conversation, as messages of a chat completion request.
+    let conversation = [];
     let btnEnabled = true;
-    let maxToken = 2000;
+    // Number of tokens the conversation may take when the model has no context size.
+    const BUDGET_WITHOUT_CONTEXT_SIZE = 2000;
     let domain = window.location.origin;
     let paramView, paramExist = false;
     // True once the user moved the temperature slider (or typed in its display box) for the current prompt
@@ -550,23 +550,6 @@
     }
 
     /**
-     * /!\ This method is extremely approximative and need to be change with appropriate tokenizer.
-     * @param {JSON} query A json representation of the last context.
-     * @return {number} The number of token from the specified query.
-     */
-    function countTokens(query) {
-        let strContext;
-        strContext += query.user;
-        strContext += query.assistant;
-        strContext.trim();
-        const words = strContext.split(' ');
-        const filteredWords = words.filter(word =&gt; word !== '');
-        // One token equal to approximatively 1.3 token (based on OpenAI tokenization)
-        const tokenCount = filteredWords.length * 1.3;
-        return Math.floor(tokenCount);
-    }
-
-    /**
      * Tell whether a temperature value is set. An unset temperature (undefined, null, empty string or NaN)
      * is left out of the request so that the model provider applies its own default.
      * @param {*} temperature The temperature value to check.
@@ -626,22 +609,6 @@
     }
 
     /**
-     * /!\ This method is extremely approximative and need to be change with appropriate tokenizer.
-     * Manage the context size based on the number of token and the maximum token usable.
-     */
-    function tokenManager() {
-        nbToken += countTokens(context[contextSize]);
-        contextSize++;
-        // Manage the number of token so the request is not too long.
-        let ind = 0;
-        while (nbToken &gt; maxToken) {
-            nbToken -= countTokens(context[ind]);
-            context.shift();
-            ind++;
-        }
-    }
-
-    /**
      * Handle some of the button click event (copy and edit).
      * @param {Event} event the catched event.
      * @return {Promise&lt;string&gt;} A promise containing The HTML ID of the element the click came from.
@@ -683,8 +650,7 @@
         let actualMsgID = nbAssistMsg;
         document.querySelector('#copy-button-' + actualMsgID).style.display = "block";
         document.querySelector('#include-button-' + actualMsgID).style.display = "block";
-        context.push({ user: userText, assistant: generatedContent });
-        tokenManager();
+        conversation.push({ role: 'user', content: userText }, { role: 'assistant', content: generatedContent });
         attachSourcesBubbleListeners();
     }
 
@@ -700,12 +666,11 @@
     }
 
     /**
-     * Update the chat information in the back (number of token and context) at the end of the stream communication.
+     * Add the answer to the conversation at the end of the stream communication.
      * @param {string} completedReply The full reply at the end of the communication.
      */
     function updateChatOnStream(completedReply) {
-        context[contextSize].assistant = completedReply;
-        tokenManager();
+        conversation.push({ role: 'assistant', content: completedReply });
         scrollToBottom();
     }
 
@@ -804,7 +769,7 @@
                     const copyBtn = document.querySelector('#copy-button-' + nbAssistMsg);
                     const includeBtn = document.querySelector('#include-button-' + nbAssistMsg);
                     if (copyBtn &amp;&amp; includeBtn) {
-                        context.push({ user: userText });
+                        conversation.push({ role: 'user', content: userText });
                         copyBtn.style.display = "block";
                         includeBtn.style.display = "block";
                         updateChatOnStream(completedReply);
@@ -1307,7 +1272,6 @@
             : promptData.temperature;
         settingsTemp = isTemperatureSet(temp) ? Number(temp) : 'default';
         const isStreaming = modelMenu.options[modelMenu.selectedIndex].getAttribute("data-streaming");
-        maxToken = contextLength &gt; 0 ? maxToken : 2000;
         // Adding the user chat in the page
         const chatContent = document.querySelector('#chatContent');
         if (promptData.prompt !== '') {
@@ -1325,13 +1289,11 @@
         if (promptData.prompt !== '') {
             messages.push({"role": "system", "content": promptData.prompt});
         }
-        // Add the context messages.
-        for (let i = 0; i &lt; contextSize; i++) {
-            messages.push({"role": "user", "content": context[i].user});
-            messages.push({"role": "assistant", "content": context[i].assistant});
-        }
-        // Add the user message.
-        messages.push({"role": "user", "content": userText});
+        // Add the latest messages of the conversation that fit into the context of the model, and the user message.
+        const contextBudget = llmConversation.conversationBudget(contextLength);
+        const budget = contextBudget === null ? BUDGET_WITHOUT_CONTEXT_SIZE : contextBudget;
+        const question = {"role": "user", "content": userText};
+        messages.push(...llmConversation.fitConversation([...conversation, question], budget).messages);
 
         const params = getRequestParams(messages, model, temp);
         const options = {
@@ -1437,9 +1399,7 @@
         newConvButton.addEventListener('click', (event) =&gt; {
             document.querySelector('#chatContent').innerHTML = '';
             nbAssistMsg = 0;
-            context.splice(0, context.length);
-            contextSize = 0;
-            nbToken = 0;
+            conversation = [];
         });
 
         const stopRqstButton = document.querySelector('#stopRqst');
@@ -1839,6 +1799,150 @@
     <property>
       <parameters>id=xwiki-llm
 path=$xwiki.getURL('AI.Code.Javascript', 'jsx', $escapetool.url({'language': $xcontext.locale, 'docVersion': $xwiki.getDocument('AI.Code.Javascript').version}))</parameters>
+    </property>
+    <property>
+      <scope>wiki</scope>
+    </property>
+  </object>
+  <object>
+    <name>AI.Code.Javascript</name>
+    <number>1</number>
+    <className>XWiki.UIExtensionClass</className>
+    <guid>3e84002c-9dde-4e5e-aeea-e9a97c402460</guid>
+    <class>
+      <name>XWiki.UIExtensionClass</name>
+      <customClass/>
+      <customMapping/>
+      <defaultViewSheet/>
+      <defaultEditSheet/>
+      <defaultWeb/>
+      <nameField/>
+      <validationScript/>
+      <async_cached>
+        <defaultValue>0</defaultValue>
+        <disabled>0</disabled>
+        <displayFormType>select</displayFormType>
+        <displayType/>
+        <name>async_cached</name>
+        <number>3</number>
+        <prettyName>Cached</prettyName>
+        <unmodifiable>0</unmodifiable>
+        <classType>com.xpn.xwiki.objects.classes.BooleanClass</classType>
+      </async_cached>
+      <async_context>
+        <cache>0</cache>
+        <disabled>0</disabled>
+        <displayType>select</displayType>
+        <freeText>forbidden</freeText>
+        <largeStorage>0</largeStorage>
+        <multiSelect>1</multiSelect>
+        <name>async_context</name>
+        <number>4</number>
+        <prettyName>Context elements</prettyName>
+        <relationalStorage>0</relationalStorage>
+        <separator>, </separator>
+        <separators>|, </separators>
+        <size>5</size>
+        <unmodifiable>0</unmodifiable>
+        <values>action=Action|doc.reference=Document|doc.revision|icon.theme=Icon theme|locale=Language|rendering.defaultsyntax=Default syntax|rendering.restricted=Restricted|rendering.targetsyntax=Target syntax|request.base=Request base URL|request.cookies|request.headers|request.parameters=Request parameters|request.remoteAddr|request.session|request.url=Request URL|request.wiki=Request wiki|sheet|user=User|wiki=Wiki</values>
+        <classType>com.xpn.xwiki.objects.classes.StaticListClass</classType>
+      </async_context>
+      <async_enabled>
+        <defaultValue>0</defaultValue>
+        <disabled>0</disabled>
+        <displayFormType>select</displayFormType>
+        <displayType/>
+        <name>async_enabled</name>
+        <number>2</number>
+        <prettyName>Asynchronous rendering</prettyName>
+        <unmodifiable>0</unmodifiable>
+        <classType>com.xpn.xwiki.objects.classes.BooleanClass</classType>
+      </async_enabled>
+      <content>
+        <disabled>0</disabled>
+        <editor>Text</editor>
+        <name>content</name>
+        <number>1</number>
+        <prettyName>Executed Content</prettyName>
+        <restricted>0</restricted>
+        <rows>25</rows>
+        <size>120</size>
+        <unmodifiable>0</unmodifiable>
+        <classType>com.xpn.xwiki.objects.classes.TextAreaClass</classType>
+      </content>
+      <extensionPointId>
+        <disabled>0</disabled>
+        <name>extensionPointId</name>
+        <number>5</number>
+        <prettyName>Extension Point ID</prettyName>
+        <size>30</size>
+        <unmodifiable>0</unmodifiable>
+        <classType>com.xpn.xwiki.objects.classes.StringClass</classType>
+      </extensionPointId>
+      <name>
+        <disabled>0</disabled>
+        <name>name</name>
+        <number>6</number>
+        <prettyName>Extension ID</prettyName>
+        <size>30</size>
+        <unmodifiable>0</unmodifiable>
+        <classType>com.xpn.xwiki.objects.classes.StringClass</classType>
+      </name>
+      <parameters>
+        <contenttype>PureText</contenttype>
+        <disabled>0</disabled>
+        <editor>PureText</editor>
+        <name>parameters</name>
+        <number>7</number>
+        <prettyName>Extension Parameters</prettyName>
+        <restricted>0</restricted>
+        <rows>10</rows>
+        <size>40</size>
+        <unmodifiable>0</unmodifiable>
+        <classType>com.xpn.xwiki.objects.classes.TextAreaClass</classType>
+      </parameters>
+      <scope>
+        <cache>0</cache>
+        <disabled>0</disabled>
+        <displayType>select</displayType>
+        <freeText>forbidden</freeText>
+        <largeStorage>0</largeStorage>
+        <multiSelect>0</multiSelect>
+        <name>scope</name>
+        <number>8</number>
+        <prettyName>Extension Scope</prettyName>
+        <relationalStorage>0</relationalStorage>
+        <separator> </separator>
+        <separators>|, </separators>
+        <size>1</size>
+        <unmodifiable>0</unmodifiable>
+        <values>wiki=Current Wiki|user=Current User|global=Global</values>
+        <classType>com.xpn.xwiki.objects.classes.StaticListClass</classType>
+      </scope>
+    </class>
+    <property>
+      <async_cached>0</async_cached>
+    </property>
+    <property>
+      <async_context/>
+    </property>
+    <property>
+      <async_enabled>0</async_enabled>
+    </property>
+    <property>
+      <content/>
+    </property>
+    <property>
+      <extensionPointId>org.xwiki.platform.requirejs.module</extensionPointId>
+    </property>
+    <property>
+      <name>org.xwiki.platform.requirejs.module.llm.conversation</name>
+    </property>
+    <property>
+      <parameters># Each value is evaluated on its own. As in the configuration of the skin, .js is removed from a URL without query
+# string, as RequireJS adds it.
+id=xwiki-llm-conversation
+path=#set ($url = $services.webjars.url('org.xwiki.contrib.llm:application-ai-llm-chat-webjar', 'conversation.js'))#if ($url.contains('?'))$url#else$stringtool.removeEnd($url, '.js')#end</parameters>
     </property>
     <property>
       <scope>wiki</scope>
