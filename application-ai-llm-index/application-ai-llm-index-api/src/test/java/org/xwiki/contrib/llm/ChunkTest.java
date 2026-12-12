@@ -22,6 +22,7 @@ package org.xwiki.contrib.llm;
 import java.util.List;
 
 import org.junit.jupiter.api.Test;
+import org.xwiki.contrib.llm.openai.Context.Continuation;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertNotEquals;
@@ -48,6 +49,25 @@ class ChunkTest
 
         withTranslations.setTranslation(true);
         assertNotEquals(withoutTranslations, withTranslations);
+    }
+
+    @Test
+    void chunksDifferingOnlyInHowTheyContinueTheChunkBeforeAreNotEqual()
+    {
+        Chunk notContinuing = chunk();
+        notContinuing.setPrefixLength(0);
+        Chunk continuing = chunk();
+        continuing.setPrefixLength(0);
+        continuing.setContinuation(new Continuation("", 2));
+
+        // A chunk indexed before the continuation was recorded must be stored again.
+        assertNotEquals(notContinuing, continuing);
+        notContinuing.setContinuation(new Continuation("", 2));
+        assertEquals(notContinuing, continuing);
+        assertEquals(notContinuing.hashCode(), continuing.hashCode());
+
+        continuing.setPrefixLength(1);
+        assertNotEquals(notContinuing, continuing);
     }
 
     private static Chunk chunk()

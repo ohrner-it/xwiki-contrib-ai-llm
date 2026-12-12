@@ -19,6 +19,7 @@
  */
 package org.xwiki.contrib.llm.internal;
 
+import java.util.Arrays;
 import java.util.List;
 
 import org.junit.jupiter.api.BeforeEach;
@@ -27,6 +28,7 @@ import org.mockito.Mock;
 import org.xwiki.contrib.llm.ChunkText;
 import org.xwiki.contrib.llm.Collection;
 import org.xwiki.contrib.llm.Document;
+import org.xwiki.contrib.llm.openai.Context.Continuation;
 import org.xwiki.rendering.block.ParagraphBlock;
 import org.xwiki.rendering.block.RawBlock;
 import org.xwiki.rendering.block.SpaceBlock;
@@ -170,6 +172,42 @@ class MaxCharsChunkingMethodTest
     }
 
     @Test
+    void chunksWithoutOverlapContinueTheChunkBeforeWhereItEnds()
+    {
+        when(this.collection.getChunkingMaxSize()).thenReturn(60);
+        when(this.collection.getChunkingOverlapOffset()).thenReturn(0);
+
+        List<ChunkText> chunks = this.chunkingMethod.chunk(this.collection, this.document);
+
+        // Seven chunks, see chunkWithoutOverlap: even a chunk cut in the middle of a sentence continues the text of
+        // the chunk before without any separator.
+        Continuation contiguous = new Continuation("", 0);
+        assertEquals(Arrays.asList(null, contiguous, contiguous, contiguous, contiguous, contiguous, contiguous),
+            chunks.stream().map(ChunkText::continuation).toList());
+        assertEquals(List.of(0, 0, 0, 0, 0, 0, 0), chunks.stream().map(ChunkText::prefixLength).toList());
+    }
+
+    @Test
+    void overlappingChunksRecordTheTextTheyRepeat()
+    {
+        when(this.collection.getChunkingMaxSize()).thenReturn(80);
+        when(this.collection.getChunkingOverlapOffset()).thenReturn(30);
+
+        List<ChunkText> chunks = this.chunkingMethod.chunk(this.collection, this.document);
+
+        // The chunks of chunkWithOverlap: each one starts with the end of the one before.
+        assertEquals(Arrays.asList(null, repeating("Another paragraph.\n\n"), repeating("## Markdown heading\n\n"),
+            repeating("line of the paragraph.\n"), repeating("line of the paragraph.\n\n"),
+            repeating("Heading\n=======\n\n"), repeating("sentence in this paragraph. "),
+            repeating("very long sentence that just ")), chunks.stream().map(ChunkText::continuation).toList());
+    }
+
+    private static Continuation repeating(String overlap)
+    {
+        return new Continuation("", overlap.length());
+    }
+
+    @Test
     void positionsAreTheRangeOfTheChunkInTheContent()
     {
         when(this.collection.getChunkingMaxSize()).thenReturn(80);
@@ -197,7 +235,7 @@ class MaxCharsChunkingMethodTest
 
         List<ChunkText> chunks = this.chunkingMethod.chunk(this.collection, this.document);
 
-        assertEquals(List.of(new ChunkText("# Employee handbook\n\nLaptops first.", 0, 35)), chunks);
+        assertEquals(List.of(ChunkText.notContinuing("# Employee handbook\n\nLaptops first.", 0, 0, 35)), chunks);
     }
 
     @Test
@@ -208,7 +246,7 @@ class MaxCharsChunkingMethodTest
         when(this.document.getTitle()).thenReturn("Empty page");
         when(this.document.getIndexableXDOM()).thenReturn(new XDOM(List.of()));
 
-        assertEquals(List.of(new ChunkText("# Empty page", 0, 12)), this.chunkingMethod.chunk(this.collection,
-            this.document));
+        assertEquals(List.of(ChunkText.notContinuing("# Empty page", 0, 0, 12)),
+            this.chunkingMethod.chunk(this.collection, this.document));
     }
 }

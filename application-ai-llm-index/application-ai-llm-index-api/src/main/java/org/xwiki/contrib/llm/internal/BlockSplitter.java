@@ -28,6 +28,7 @@ import java.util.function.IntUnaryOperator;
 import org.apache.commons.lang3.StringUtils;
 import org.xwiki.contrib.llm.internal.DocumentSections.Part;
 import org.xwiki.contrib.llm.internal.TextSplitter.Piece;
+import org.xwiki.contrib.llm.openai.Context.Continuation;
 import org.xwiki.rendering.block.Block;
 import org.xwiki.rendering.block.BulletedListBlock;
 import org.xwiki.rendering.block.ListBLock;
@@ -47,6 +48,14 @@ import org.xwiki.rendering.block.VerbatimBlock;
  * <p>
  * The pieces of a table, list or verbatim block are all given the position of the whole block, the first one from the
  * start of its lead; the pieces of a text their position in it.
+ * <p>
+ * Each piece says how it continues the piece or chunk before it (see
+ * {@link org.xwiki.contrib.llm.ChunkText#continuation()}): the first piece repeats its lead, or starts after an empty
+ * line without one; the pieces of a text repeat their overlap or follow the whitespace before them. A piece of a table,
+ * list or verbatim block continues the piece before only when it is exact: when the piece before, followed by this
+ * piece without its repeated start (the header row and the repeated rows, items or lines), or by a line break and this
+ * piece when nothing is repeated, renders the elements of both pieces as one block. Pieces of a verbatim block, which
+ * are fenced again, do not continue each other.
  *
  * @version $Id$
  * @since 1.0.2
@@ -56,6 +65,8 @@ final class BlockSplitter
     private static final String START = "start";
 
     private static final String EMPTY_LINE = "\n\n";
+
+    private static final String NEW_LINE = "\n";
 
     private final IndexTextRenderer renderer;
 
@@ -90,22 +101,40 @@ final class BlockSplitter
         if (!isStructured(part.block())) {
             return splitText(part, lead);
         }
-        Elements elements;
-        if (part.block() instanceof TableBlock table) {
-            elements = getRows(table);
-        } else if (part.block() instanceof ListBLock list) {
-            elements = getItems(list);
-        } else {
-            elements = getLines((VerbatimBlock) part.block());
-        }
+        Elements elements = getElements(part.block());
         boolean withLead = lead != null
             && (lead.text() + EMPTY_LINE + elements.render(0, 1)).length() <= this.maxLength;
-        List<String> texts = group(elements, withLead ? lead.text() : null);
+        List<Piece> texts = group(elements, withLead ? lead.text() : null);
         List<Piece> result = new ArrayList<>();
         for (int i = 0; i < texts.size(); i++) {
-            result.add(new Piece(texts.get(i), i == 0 && withLead ? lead.start() : part.start(), part.end()));
+            Piece text = texts.get(i);
+            result.add(new Piece(text.text(), i == 0 && withLead ? lead.start() : part.start(), part.end(),
+                i == 0 ? getFirstContinuation(withLead ? lead : null) : text.continuation()));
         }
         return result;
+    }
+
+    private Elements getElements(Block block)
+    {
+        Elements result;
+        if (block instanceof TableBlock table) {
+            result = getRows(table);
+        } else if (block instanceof ListBLock list) {
+            result = getItems(list);
+        } else {
+            result = getLines((VerbatimBlock) block);
+        }
+        return result;
+    }
+
+    /**
+     * @param lead the lead the first piece starts with, or {@code null} for none
+     * @return how the first piece of a block continues the chunk before the block: it repeats the lead, which is the
+     *     end of that chunk, or it starts a new block after it
+     */
+    private static Continuation getFirstContinuation(Part lead)
+    {
+        return lead != null ? new Continuation("", lead.text().length()) : new Continuation(EMPTY_LINE, 0);
     }
 
     /**
@@ -122,10 +151,14 @@ final class BlockSplitter
     private List<Piece> splitText(Part part, Part lead)
     {
         String prefix = lead == null ? "" : lead.text() + EMPTY_LINE;
-        return this.textSplitter.split(prefix + part.text(), prefix.length()).stream()
-            .map(piece -> new Piece(piece.text(), toPosition(piece.start(), part, lead, prefix.length()),
-                toPosition(piece.end(), part, lead, prefix.length())))
-            .toList();
+        List<Piece> pieces = this.textSplitter.split(prefix + part.text(), prefix.length());
+        List<Piece> result = new ArrayList<>(pieces.size());
+        for (Piece piece : pieces) {
+            result.add(new Piece(piece.text(), toPosition(piece.start(), part, lead, prefix.length()),
+                toPosition(piece.end(), part, lead, prefix.length()),
+                result.isEmpty() ? getFirstContinuation(lead) : piece.continuation()));
+        }
+        return result;
     }
 
     /**
@@ -177,7 +210,7 @@ final class BlockSplitter
     {
         List<String> lines = StringUtils.strip(verbatim.getProtectedString(), "\r\n").lines().toList();
         return new Elements(lines.size(), (first, last) -> render(new VerbatimBlock(
-            String.join("\n", lines.subList(first, last)), verbatim.getParameters(), false)),
+            String.join(NEW_LINE, lines.subList(first, last)), verbatim.getParameters(), false)),
             index -> lines.get(index).length());
     }
 
@@ -202,45 +235,81 @@ final class BlockSplitter
     }
 
     /**
+     * A piece of whole elements.
+     *
+     * @param prefix the lead and the empty line after it that the piece starts with, or an empty string
+     * @param first the index of the first element of the piece
+     * @param last the index after the last element of the piece
+     * @param text the text of the piece
+     */
+    private record ElementPiece(String prefix, int first, int last, String text)
+    {
+    }
+
+    /**
      * Group consecutive elements, given by their index, into pieces that are as long as possible but not longer than
      * the maximum length, each one repeating the last elements of the previous piece that fit into the overlap; a
      * single element that is too long is split as text, without repeating the elements before it.
      *
      * @param lead the text to start the first piece with, or {@code null}
+     * @return the pieces, with their continuation of the piece before; their positions are not set, and the first one
+     *     has no continuation
      */
-    private List<String> group(Elements elements, String lead)
+    private List<Piece> group(Elements elements, String lead)
     {
-        List<String> result = new ArrayList<>();
+        List<Piece> result = new ArrayList<>();
         String prefix = lead == null ? "" : lead + EMPTY_LINE;
         // The first element of the piece, repeated ones included, and the first element that is new in it.
         int first = 0;
         int next = 0;
+        // The piece before, when it is made of whole elements, so that this one can continue it.
+        ElementPiece previous = null;
         while (next < elements.count()) {
-            int last = next + 1;
-            String text = prefix + elements.render(first, last);
-            // Repeated elements are left out as long as they leave no room for a new one.
-            while (first < next && text.length() > this.maxLength) {
-                first++;
-                text = prefix + elements.render(first, last);
-            }
-            boolean longerFits = true;
-            while (last < elements.count() && longerFits) {
-                String longer = prefix + elements.render(first, last + 1);
-                longerFits = longer.length() <= this.maxLength;
-                if (longerFits) {
-                    text = longer;
-                    last++;
-                }
-            }
+            ElementPiece piece = getPiece(elements, prefix, first, next);
             // A piece without text, e.g. of an empty line of code, is no chunk.
-            if (!text.isBlank()) {
-                result.addAll(text.length() > this.maxLength ? splitText(text) : List.of(text));
+            if (piece.text().isBlank()) {
+                previous = null;
+            } else if (piece.text().length() > this.maxLength) {
+                // Neither the first nor the last piece of an element split as text are a block of whole elements.
+                result.addAll(this.textSplitter.split(piece.text()));
+                previous = null;
+            } else {
+                Continuation continuation = previous == null ? null : getContinuation(elements, previous, piece, next);
+                result.add(new Piece(piece.text(), 0, 0, continuation));
+                previous = piece;
             }
-            first = getRepeatedStart(elements, first, last);
-            next = last;
+            first = getRepeatedStart(elements, piece.first(), piece.last());
+            next = piece.last();
             prefix = "";
         }
         return result;
+    }
+
+    /**
+     * @param first the index of the first element the piece can start with, repeated ones included
+     * @param next the index of the first element that is new in the piece
+     * @return the piece starting at the first element that leaves room for a new one, with as many new elements as fit
+     */
+    private ElementPiece getPiece(Elements elements, String prefix, int first, int next)
+    {
+        int start = first;
+        int last = next + 1;
+        String text = prefix + elements.render(start, last);
+        // Repeated elements are left out as long as they leave no room for a new one.
+        while (start < next && text.length() > this.maxLength) {
+            start++;
+            text = prefix + elements.render(start, last);
+        }
+        boolean longerFits = true;
+        while (last < elements.count() && longerFits) {
+            String longer = prefix + elements.render(start, last + 1);
+            longerFits = longer.length() <= this.maxLength;
+            if (longerFits) {
+                text = longer;
+                last++;
+            }
+        }
+        return new ElementPiece(prefix, start, last, text);
     }
 
     /**
@@ -263,9 +332,27 @@ final class BlockSplitter
         return start;
     }
 
-    private List<String> splitText(String text)
+    /**
+     * @param previous the piece before
+     * @param piece the piece
+     * @param next the index of the first element that is new in the piece
+     * @return how the piece continues the piece before, or {@code null} when no continuation gives the text of both
+     *     pieces as one block
+     */
+    private Continuation getContinuation(Elements elements, ElementPiece previous, ElementPiece piece, int next)
     {
-        return this.textSplitter.split(text).stream().map(Piece::text).toList();
+        // The header row, if any, and the repeated elements.
+        String repeated = elements.render(piece.first(), next);
+        Continuation result = null;
+        if (piece.text().startsWith(repeated)) {
+            // The elements of a block are separated by line breaks.
+            String separator = repeated.isEmpty() ? NEW_LINE : "";
+            String joined = previous.text() + separator + piece.text().substring(repeated.length());
+            if (joined.equals(previous.prefix() + elements.render(previous.first(), piece.last()))) {
+                result = new Continuation(separator, repeated.length());
+            }
+        }
+        return result;
     }
 
     private static List<Block> copy(List<Block> blocks)

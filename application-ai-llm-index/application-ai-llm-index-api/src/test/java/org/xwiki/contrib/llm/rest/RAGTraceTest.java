@@ -26,11 +26,17 @@ import org.xwiki.contrib.llm.HybridSearchParameters;
 import org.xwiki.contrib.llm.HybridSearchTrace;
 import org.xwiki.contrib.llm.HybridSearchTrace.Hit;
 import org.xwiki.contrib.llm.HybridSearchTrace.KeywordSearch;
+import org.xwiki.contrib.llm.HybridSearchTrace.LeftOut;
 import org.xwiki.contrib.llm.HybridSearchTrace.Result;
 import org.xwiki.contrib.llm.HybridSearchTrace.SemanticQuery;
 import org.xwiki.contrib.llm.HybridSearchTrace.SemanticSearch;
 import org.xwiki.contrib.llm.openai.ChatMessage;
 import org.xwiki.contrib.llm.openai.Context;
+import org.xwiki.contrib.llm.rest.RAGTrace.Page;
+import org.xwiki.contrib.llm.rest.RAGTrace.Passage;
+import org.xwiki.contrib.llm.rest.RAGTrace.SearchResults;
+import org.xwiki.contrib.llm.rest.RAGTrace.Separation;
+import org.xwiki.contrib.llm.rest.RAGTrace.Use;
 
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
@@ -51,27 +57,43 @@ class RAGTraceTest
     void traceIsWrittenWithTheFieldNamesOfTheDisplay() throws Exception
     {
         Context chunk = new Context("handbook", "doc", "en", "https://wiki/page", "content", 0.75, null);
-        HybridSearchTrace search = new HybridSearchTrace("question", new HybridSearchParameters(3, 7, null, 0.5),
+        HybridSearchTrace search = new HybridSearchTrace("question", new HybridSearchParameters(3, 7, null, 0.5, false),
             List.of("handbook"), List.of("missing"),
             new SemanticSearch(List.of(new SemanticQuery("model", List.of("handbook"), "query: question")),
-                List.of(new Hit(chunk, true)), 1),
-            new KeywordSearch("question", List.of(), 2), List.of(new Result(chunk, 0.5, 1, 0.5, null, null)));
+                List.of(new Hit(chunk, LeftOut.BELOW_MINIMUM_SCORE)), 1, 3),
+            new KeywordSearch("question", List.of(), 2, 7), List.of(new Result(chunk, 0.5, 1, 0.5, null, null)), null);
 
-        JsonNode json = this.objectMapper.readTree(
-            this.objectMapper.writeValueAsString(new RAGTrace(search, List.of(new ChatMessage("system", "prompt")))));
+        Context passage = new Context("handbook", "doc", "en", "https://wiki/page", "content", 0.75, null, 2, 0, null);
+        Page page = new Page("handbook", "doc", "https://wiki/page",
+            List.of(new Passage(passage, List.of(chunk), Separation.NOT_CONTINUED, Use.CUT, 3)), List.of(chunk));
+        SearchResults searchResults = new SearchResults(100, 40, 5, List.of(page), List.of(passage));
+
+        JsonNode json = this.objectMapper.readTree(this.objectMapper.writeValueAsString(
+            new RAGTrace(search, searchResults, List.of(new ChatMessage("system", "prompt")))));
 
         assertEquals("""
             {"text_query":"question","parameters":{"limit_semantic_similarity":3,"limit_keyword_search":7,\
-            "locale":null,"min_semantic_score":0.5},"searched_collections":["handbook"],\
+            "locale":null,"min_semantic_score":0.5,"limits_count_pages":false},"searched_collections":["handbook"],\
             "skipped_collections":["missing"],"semantic_search":{"queries":[{"embedding_model":"model",\
             "collections":["handbook"],"text":"query: question"}],"results":[{"context":{"collection_id":"handbook",\
             "document_id":"doc","language":"en","url":"https://wiki/page","content":"content",\
-            "similarity_score":0.75},"below_minimum_score":true}],"hidden_results":1},\
-            "keyword_search":{"query":"question","results":[],"hidden_results":2},\
+            "similarity_score":0.75},"left_out":"BELOW_MINIMUM_SCORE"}],"hidden_results":1,"candidates":3},\
+            "keyword_search":{"query":"question","results":[],"hidden_results":2,"candidates":7},\
             "results":[{"context":{"collection_id":"handbook","document_id":"doc","language":"en",\
             "url":"https://wiki/page","content":"content","similarity_score":0.75},"score":0.5,"semantic_rank":1,\
-            "semantic_contribution":0.5,"keyword_rank":null,"keyword_contribution":null}]}""",
+            "semantic_contribution":0.5,"keyword_rank":null,"keyword_contribution":null}],"pages":null}""",
             json.get("search").toString());
+        assertEquals("""
+            {"max_length":100,"length":40,"max_chunks_per_page":5,"pages":[{"collection_id":"handbook","document_id":"doc",\
+            "url":"https://wiki/page","passages":[{"context":{"collection_id":"handbook","document_id":"doc",\
+            "language":"en","url":"https://wiki/page","content":"content","similarity_score":0.75,"chunk_index":2,\
+            "prefix_length":0},"chunks":[{"collection_id":"handbook","document_id":"doc","language":"en",\
+            "url":"https://wiki/page","content":"content","similarity_score":0.75}],"separation":"NOT_CONTINUED",\
+            "use":"CUT","sent_length":3}],"left_out_chunks":[{"collection_id":"handbook","document_id":"doc",\
+            "language":"en","url":"https://wiki/page","content":"content","similarity_score":0.75}]}],\
+            "sent":[{"collection_id":"handbook","document_id":"doc","language":"en","url":"https://wiki/page",\
+            "content":"content","similarity_score":0.75,"chunk_index":2,"prefix_length":0}]}""",
+            json.get("search_results").toString());
         assertEquals("system", json.get("messages").get(0).get("role").asText());
         assertEquals("prompt", json.get("messages").get(0).get("content").asText());
         assertFalse(json.get("search").has("contexts"));
@@ -82,10 +104,10 @@ class RAGTraceTest
     {
         RAGTraceRequest request = this.objectMapper.readValue("""
             {"model":"AI.Models.Assistant","messages":[{"role":"user","content":"question"}],
-            "limit_semantic_results":5,"limit_keyword_results":0,"min_semantic_score":0.6}""",
-            RAGTraceRequest.class);
+            "limit_semantic_results":5,"limit_keyword_results":0,"min_semantic_score":0.6,
+            "max_search_results_length":2000}""", RAGTraceRequest.class);
 
         assertEquals(new RAGTraceRequest("AI.Models.Assistant", List.of(new ChatMessage("user", "question")), 5, 0,
-            0.6), request);
+            0.6, 2000), request);
     }
 }

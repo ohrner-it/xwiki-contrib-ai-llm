@@ -132,7 +132,8 @@ class RAGChatRequestFilterBuilderTest
 
         assertEquals(1, filters.size());
         processQuestion(filters.get(0));
-        verify(this.collectionManager).hybridSearch(QUESTION, COLLECTIONS, new HybridSearchParameters(3, 7, null, 0.5));
+        verify(this.collectionManager).hybridSearch(QUESTION, COLLECTIONS,
+            new HybridSearchParameters(3, 7, null, 0.5, true));
     }
 
     @Test
@@ -141,7 +142,8 @@ class RAGChatRequestFilterBuilderTest
         List<ChatRequestFilter> filters = this.builder.build(this.object);
 
         processQuestion(filters.get(0));
-        verify(this.collectionManager).hybridSearch(QUESTION, COLLECTIONS, new HybridSearchParameters(3, 7, null, 0));
+        verify(this.collectionManager).hybridSearch(QUESTION, COLLECTIONS,
+            new HybridSearchParameters(3, 7, null, 0, true));
     }
 
     @Test
@@ -166,7 +168,8 @@ class RAGChatRequestFilterBuilderTest
 
         processQuestion(this.builder.build(this.object).get(0));
 
-        verify(this.collectionManager).hybridSearch(QUESTION, COLLECTIONS, new HybridSearchParameters(5, -10, null, 0));
+        verify(this.collectionManager).hybridSearch(QUESTION, COLLECTIONS,
+            new HybridSearchParameters(5, -10, null, 0, true));
     }
 
     @Test
@@ -178,7 +181,8 @@ class RAGChatRequestFilterBuilderTest
 
         processQuestion(this.builder.build(this.object).get(0));
 
-        verify(this.collectionManager).hybridSearch(QUESTION, COLLECTIONS, new HybridSearchParameters(3, 7, null, 0.5));
+        verify(this.collectionManager).hybridSearch(QUESTION, COLLECTIONS,
+            new HybridSearchParameters(3, 7, null, 0.5, true));
     }
 
     @Test
@@ -190,7 +194,28 @@ class RAGChatRequestFilterBuilderTest
         RAGChatRequestFilter filter = this.builder.buildFilter(document);
 
         assertEquals(COLLECTIONS, filter.getCollections());
-        assertEquals(new HybridSearchParameters(3, 7, null, 0), filter.getSearchParameters());
+        assertEquals(new HybridSearchParameters(3, 7, null, 0, true), filter.getSearchParameters());
+    }
+
+    @Test
+    void buildFilterReadsTheMaximumLengthOfTheSearchResults()
+    {
+        XWikiDocument document = mock();
+        when(document.getXObject(this.builder.getClassReference())).thenReturn(this.object);
+        when(this.object.getIntValue("maxSearchResultsLength")).thenReturn(4000);
+
+        assertEquals(4000, this.builder.buildFilter(document).getMaxSearchResultsLength());
+    }
+
+    @Test
+    void emptyMaximumLengthOfTheSearchResultsIsNoMaximum()
+    {
+        XWikiDocument document = mock();
+        when(document.getXObject(this.builder.getClassReference())).thenReturn(this.object);
+        // The value of an empty number property.
+        when(this.object.getIntValue("maxSearchResultsLength")).thenReturn(0);
+
+        assertNull(this.builder.buildFilter(document).getMaxSearchResultsLength());
     }
 
     @Test

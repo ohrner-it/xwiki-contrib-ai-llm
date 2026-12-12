@@ -66,6 +66,9 @@
       &lt;label#if ($editing) for="AI.Code.RAGChatRequestFilterClass_0_maxResults"#end&gt;
         $escapetool.xml($doc.displayPrettyName('maxResults', false, false))
       &lt;/label&gt;
+      &lt;span class="xHint"&gt;
+        $escapetool.xml($services.localization.render('AI.Code.RAGChatRequestFilterClass_maxResults_hint'))
+      &lt;/span&gt;
     &lt;/dt&gt;
     &lt;dd&gt;$doc.display('maxResults')&lt;/dd&gt;
     &lt;dt #if (!$editing &amp;&amp; $hasEdit)
@@ -89,8 +92,24 @@
       &lt;label#if ($editing) for="AI.Code.RAGChatRequestFilterClass_0_maxKeywordResults"#end&gt;
         $escapetool.xml($doc.displayPrettyName('maxKeywordResults', false, false))
       &lt;/label&gt;
+      &lt;span class="xHint"&gt;
+        $escapetool.xml($services.localization.render('AI.Code.RAGChatRequestFilterClass_maxKeywordResults_hint'))
+      &lt;/span&gt;
     &lt;/dt&gt;
     &lt;dd&gt;$doc.display('maxKeywordResults')&lt;/dd&gt;
+    &lt;dt #if (!$editing &amp;&amp; $hasEdit)
+        class="editableProperty"
+        data-property="$escapetool.xml($services.model.serialize($object.getPropertyReference('maxSearchResultsLength')))"
+        data-object-policy="updateOrCreate"
+        data-property-type="object"#end&gt;
+      &lt;label#if ($editing) for="AI.Code.RAGChatRequestFilterClass_0_maxSearchResultsLength"#end&gt;
+        $escapetool.xml($doc.displayPrettyName('maxSearchResultsLength', false, false))
+      &lt;/label&gt;
+      &lt;span class="xHint"&gt;
+        $escapetool.xml($services.localization.render('AI.Code.RAGChatRequestFilterClass_maxSearchResultsLength_hint'))
+      &lt;/span&gt;
+    &lt;/dt&gt;
+    &lt;dd&gt;$doc.display('maxSearchResultsLength')&lt;/dd&gt;
     &lt;dt #if (!$editing &amp;&amp; $hasEdit)
         class="editableProperty"
         data-property="$escapetool.xml($services.model.serialize($object.getPropertyReference('contextPrompt')))"
@@ -164,6 +183,16 @@
               $escapetool.xml($services.localization.render('llm.rag.trace.form.limit'))
               &lt;input type="number" class="form-control input-sm" name="limitKeywordResults" min="0" step="1"
                 placeholder="$escapetool.xml("$!object.getValue('maxKeywordResults')")"/&gt;
+            &lt;/label&gt;
+          &lt;/fieldset&gt;
+          &lt;fieldset class="llm-rag-trace-parameter-row"&gt;
+            &lt;legend class="llm-rag-trace-parameter-search"&gt;
+              $escapetool.xml($services.localization.render('llm.rag.trace.ui.step.searchResults'))
+            &lt;/legend&gt;
+            &lt;label&gt;
+              $escapetool.xml($services.localization.render('llm.rag.trace.form.maxSearchResultsLength'))
+              &lt;input type="number" class="form-control input-sm" name="maxSearchResultsLength" min="0" step="1"
+                placeholder="$escapetool.xml("$!object.getValue('maxSearchResultsLength')")"/&gt;
             &lt;/label&gt;
           &lt;/fieldset&gt;
         &lt;/div&gt;
@@ -307,7 +336,8 @@ require(['xwiki-llm-rag-trace', 'xwiki-l10n!xwiki-llm-rag-trace-form-messages'],
       messages: [{ role: 'user', content: form.elements.question.value }],
       limit_semantic_results: optionalNumber(form, 'limitSemanticResults'),
       limit_keyword_results: optionalNumber(form, 'limitKeywordResults'),
-      min_semantic_score: optionalNumber(form, 'minSemanticScore')
+      min_semantic_score: optionalNumber(form, 'minSemanticScore'),
+      max_search_results_length: optionalNumber(form, 'maxSearchResultsLength')
     }).then(() =&gt; {
       status.textContent = l10n.get('done');
     }, () =&gt; {

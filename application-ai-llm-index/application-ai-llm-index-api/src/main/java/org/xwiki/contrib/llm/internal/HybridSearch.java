@@ -19,6 +19,10 @@
  */
 package org.xwiki.contrib.llm.internal;
 
+import java.util.ArrayList;
+import java.util.Arrays;
+import java.util.Comparator;
+import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.function.Function;
@@ -30,6 +34,8 @@ import org.xwiki.contrib.llm.HybridSearchParameters;
 import org.xwiki.contrib.llm.HybridSearchTrace;
 import org.xwiki.contrib.llm.HybridSearchTrace.Hit;
 import org.xwiki.contrib.llm.HybridSearchTrace.KeywordSearch;
+import org.xwiki.contrib.llm.HybridSearchTrace.LeftOut;
+import org.xwiki.contrib.llm.HybridSearchTrace.PageResult;
 import org.xwiki.contrib.llm.HybridSearchTrace.Result;
 import org.xwiki.contrib.llm.HybridSearchTrace.SemanticQuery;
 import org.xwiki.contrib.llm.HybridSearchTrace.SemanticSearch;
@@ -47,6 +53,24 @@ import org.xwiki.contrib.llm.openai.Context;
  */
 final class HybridSearch
 {
+    /**
+     * When the limits count pages, the smallest number of chunks a search asks for: the semantic search computes that
+     * many nearest neighbours anyway.
+     */
+    private static final int MIN_CANDIDATES = 100;
+
+    /**
+     * When the limits count pages, the number of chunks a search asks for per page, so that the best pages are found
+     * even when other pages have many chunks that match.
+     */
+    private static final int CANDIDATES_PER_PAGE = 20;
+
+    /**
+     * The largest number of chunks a search asks for, which bounds the work of a search and of the rights check of
+     * its results.
+     */
+    private static final int MAX_CANDIDATES = 1000;
+
     private final SolrConnector solrConnector;
 
     private final String textQuery;
@@ -91,16 +115,18 @@ final class HybridSearch
             .toList();
         if (collectionEmbeddingModelMap.isEmpty()) {
             return new HybridSearchTrace(this.textQuery, this.parameters, searchedCollections, skippedCollections,
-                null, null, List.of());
+                null, null, List.of(), null);
         }
 
+        int semanticCandidates = getCandidates(this.parameters.limitSemanticSimilarity());
+        int keywordCandidates = getCandidates(this.parameters.limitKeywordSearch());
         List<Context> semanticResults;
         List<Context> keywordResults;
         try {
             semanticResults = this.solrConnector.similaritySearch(this.textQuery, collectionEmbeddingModelMap,
-                collectionStoreHintMap, this.parameters.limitSemanticSimilarity(), this.parameters.locale());
+                collectionStoreHintMap, semanticCandidates, this.parameters.locale());
             keywordResults = this.solrConnector.keywordSearch(this.textQuery, collectionStoreHintMap,
-                this.parameters.limitKeywordSearch(), this.parameters.locale());
+                keywordCandidates, this.parameters.locale());
         } catch (SolrServerException e) {
             throw new IndexException("Failed to perform similarity search", e);
         }
@@ -111,41 +137,83 @@ final class HybridSearch
             this.viewableDocuments.apply(Stream.concat(semanticResults.stream(), keywordResults.stream()).toList());
         Predicate<Context> viewable = context -> viewableDocumentMap.getOrDefault(context.collectionId(), Map.of())
             .getOrDefault(context.documentId(), false);
-        SemanticSearch semanticSearch = null;
-        if (this.parameters.limitSemanticSimilarity() > 0) {
-            List<SemanticQuery> queries = describeQueries
-                ? this.solrConnector.getSemanticQueries(this.textQuery, collectionEmbeddingModelMap) : List.of();
-            // The minimum applies before the fusion: a chunk below it can still come from the keyword search.
-            List<Hit> hits = semanticResults.stream().filter(viewable)
-                .map(context -> new Hit(context, context.similarityScore() < this.parameters.minSemanticScore()))
-                .toList();
-            semanticSearch = new SemanticSearch(queries, hits, semanticResults.size() - hits.size());
-        }
-        KeywordSearch keywordSearch = null;
-        if (this.parameters.limitKeywordSearch() > 0) {
-            String query =
-                describeQueries ? this.solrConnector.getKeywordQuery(this.textQuery, this.parameters.locale()) : null;
-            List<Hit> hits =
-                keywordResults.stream().filter(viewable).map(context -> new Hit(context, false)).toList();
-            keywordSearch = new KeywordSearch(query, hits, keywordResults.size() - hits.size());
-        }
+        SemanticSearch semanticSearch = this.parameters.limitSemanticSimilarity() > 0 ? getSemanticSearch(
+            semanticResults, viewable, semanticCandidates, collectionEmbeddingModelMap, describeQueries) : null;
+        KeywordSearch keywordSearch = this.parameters.limitKeywordSearch() > 0
+            ? getKeywordSearch(keywordResults, viewable, keywordCandidates, describeQueries) : null;
 
+        List<Context> semanticCounting = getCounting(semanticSearch == null ? List.of() : semanticSearch.results());
+        List<Context> keywordCounting = getCounting(keywordSearch == null ? List.of() : keywordSearch.results());
+        List<Result> results = ReciprocalRankFusion.fuse(semanticCounting, keywordCounting);
+        List<PageResult> pages = null;
+        if (this.parameters.limitsCountPages()) {
+            pages = ReciprocalRankFusion.fusePages(semanticCounting, keywordCounting);
+            results = orderByPage(results, pages);
+        }
         return new HybridSearchTrace(this.textQuery, this.parameters, searchedCollections, skippedCollections,
-            semanticSearch, keywordSearch, merge(semanticSearch, keywordSearch));
+            semanticSearch, keywordSearch, results, pages);
+    }
+
+    private SemanticSearch getSemanticSearch(List<Context> semanticResults, Predicate<Context> viewable,
+        int candidates, Map<String, String> collectionEmbeddingModelMap, boolean describeQueries) throws IndexException
+    {
+        List<SemanticQuery> queries = describeQueries
+            ? this.solrConnector.getSemanticQueries(this.textQuery, collectionEmbeddingModelMap) : List.of();
+        // The minimum applies before the fusion: a chunk below it can still come from the keyword search.
+        double minimum = this.parameters.minSemanticScore();
+        List<Hit> hits = semanticResults.stream().filter(viewable)
+            .map(context -> new Hit(context, context.similarityScore() < minimum ? LeftOut.BELOW_MINIMUM_SCORE : null))
+            .toList();
+        return new SemanticSearch(queries, limitPages(hits, this.parameters.limitSemanticSimilarity()),
+            semanticResults.size() - hits.size(), candidates);
+    }
+
+    private KeywordSearch getKeywordSearch(List<Context> keywordResults, Predicate<Context> viewable, int candidates,
+        boolean describeQueries)
+    {
+        String query =
+            describeQueries ? this.solrConnector.getKeywordQuery(this.textQuery, this.parameters.locale()) : null;
+        List<Hit> hits = keywordResults.stream().filter(viewable).map(context -> new Hit(context, null)).toList();
+        return new KeywordSearch(query, limitPages(hits, this.parameters.limitKeywordSearch()),
+            keywordResults.size() - hits.size(), candidates);
     }
 
     /**
-     * Merges the results of the searches that were performed by reciprocal rank fusion, without the results of the
-     * semantic search below the minimum score.
+     * @param limit the limit of a search
+     * @return the number of results to ask the index for: the limit, or, when the limits count pages, enough chunks
+     *     to find the chunks of that many pages, within bounds; 0 or less when the search is not performed
      */
-    private static List<Result> merge(SemanticSearch semanticSearch, KeywordSearch keywordSearch)
+    private int getCandidates(int limit)
     {
-        List<Context> semanticResults = semanticSearch == null ? List.of() : semanticSearch.results().stream()
-            .filter(hit -> !hit.belowMinimumScore())
-            .map(Hit::context)
-            .toList();
-        List<Context> keywordResults =
-            keywordSearch == null ? List.of() : keywordSearch.results().stream().map(Hit::context).toList();
-        return ReciprocalRankFusion.fuse(semanticResults, keywordResults);
+        return this.parameters.limitsCountPages() && limit > 0
+            ? Math.min(Math.max(MIN_CANDIDATES, CANDIDATES_PER_PAGE * limit), MAX_CANDIDATES) : limit;
+    }
+
+    private List<Hit> limitPages(List<Hit> hits, int limit)
+    {
+        return this.parameters.limitsCountPages() ? PageLimit.apply(hits, limit) : hits;
+    }
+
+    /**
+     * @return the chunks of the given results that count for the hybrid search
+     */
+    private static List<Context> getCounting(List<Hit> hits)
+    {
+        return hits.stream().filter(hit -> hit.leftOut() == null).map(Hit::context).toList();
+    }
+
+    /**
+     * @return the results ordered by the rank of their page, and by their own rank within a page
+     */
+    private static List<Result> orderByPage(List<Result> results, List<PageResult> pages)
+    {
+        Map<List<String>, Integer> pageRanks = new HashMap<>();
+        for (PageResult page : pages) {
+            pageRanks.put(Arrays.asList(page.collectionId(), page.documentId()), pageRanks.size());
+        }
+        List<Result> ordered = new ArrayList<>(results);
+        // The sort is stable: the results of a page keep their order.
+        ordered.sort(Comparator.comparing(result -> pageRanks.get(PageLimit.getPage(result.context()))));
+        return ordered;
     }
 }

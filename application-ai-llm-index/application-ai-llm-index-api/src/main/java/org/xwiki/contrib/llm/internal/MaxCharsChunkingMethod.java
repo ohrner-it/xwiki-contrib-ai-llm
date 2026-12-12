@@ -35,13 +35,14 @@ import org.xwiki.contrib.llm.ChunkText;
 import org.xwiki.contrib.llm.ChunkingMethod;
 import org.xwiki.contrib.llm.Collection;
 import org.xwiki.contrib.llm.Document;
+import org.xwiki.contrib.llm.openai.Context.Continuation;
 
 /**
  * Splits the text of a document (its title as heading, followed by its indexed body rendered by
  * {@link IndexTextRenderer}) into chunks of at most the maximum chunk size of the collection, preferring to
  * end a chunk before a heading, then at an empty line, a line break, the end of a sentence or a space, as long as the
  * chunk keeps at least half the maximum size. Consecutive chunks overlap by up to the overlap offset of the
- * collection.
+ * collection; each chunk records the overlap as its continuation of the chunk before. The chunks have no prefix.
  *
  * @version $Id$
  * @since 1.0.2
@@ -79,6 +80,9 @@ public class MaxCharsChunkingMethod implements ChunkingMethod
 
         int start = 0;
         int end;
+        // The end of the chunk before, which the next chunk continues: its text starts with the text from its start
+        // to this end.
+        Integer previousEnd = null;
 
         while (start < content.length()) {
             // Find the next index to end the chunk
@@ -96,7 +100,9 @@ public class MaxCharsChunkingMethod implements ChunkingMethod
                 }
             }
 
-            result.add(new ChunkText(chunkContent, start, end));
+            Continuation continuation = previousEnd == null ? null : new Continuation("", previousEnd - start);
+            result.add(new ChunkText(chunkContent, 0, continuation, start, end));
+            previousEnd = end;
 
             // Prepare for the next iteration
             if (end < content.length() && offset > 0) {

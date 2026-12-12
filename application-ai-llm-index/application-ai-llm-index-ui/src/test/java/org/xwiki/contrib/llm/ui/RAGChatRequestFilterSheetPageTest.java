@@ -41,6 +41,7 @@ import org.xwiki.test.page.PageTest;
 import org.xwiki.test.page.XWikiSyntax21ComponentList;
 
 import com.xpn.xwiki.doc.XWikiDocument;
+import com.xpn.xwiki.objects.BaseObject;
 import com.xpn.xwiki.objects.classes.DBListClass;
 
 import static org.hamcrest.MatcherAssert.assertThat;
@@ -73,8 +74,8 @@ class RAGChatRequestFilterSheetPageTest extends PageTest
 
     private static final DocumentReference MODEL = new DocumentReference("xwiki", List.of("AI", "Models"), "Test");
 
-    private static final List<String> PROPERTIES =
-        List.of("collections", "maxResults", "minSemanticScore", "maxKeywordResults", "contextPrompt", "chunkTemplate");
+    private static final List<String> PROPERTIES = List.of("collections", "maxResults", "minSemanticScore",
+        "maxKeywordResults", "maxSearchResultsLength", "contextPrompt", "chunkTemplate");
 
     // The collections are chosen from a list of the collections of the wiki.
     @MockComponent
@@ -102,13 +103,20 @@ class RAGChatRequestFilterSheetPageTest extends PageTest
 
     private Document renderModel(boolean editing, boolean withFilter) throws Exception
     {
+        return renderModel(editing, withFilter, false);
+    }
+
+    private Document renderModel(boolean editing, boolean withFilter, boolean hasEdit) throws Exception
+    {
         XWikiDocument model = new XWikiDocument(MODEL);
         if (withFilter) {
-            model.newXObject(FILTER_CLASS, this.context);
+            BaseObject filter = model.newXObject(FILTER_CLASS, this.context);
+            filter.setIntValue("maxSearchResultsLength", 4000);
         }
-        // The model sheet includes this sheet, with $editing telling whether the page is edited.
-        model.setContent("{{velocity}}#set ($editing = " + editing + "){{/velocity}}"
-            + "{{include reference=\"AI.Code.RAGChatRequestFilterSheet\" /}}");
+        // The model sheet includes this sheet, with $editing telling whether the page is edited; the skin sets
+        // $hasEdit.
+        model.setContent("{{velocity}}#set ($editing = " + editing + ")#set ($hasEdit = " + hasEdit
+            + "){{/velocity}}{{include reference=\"AI.Code.RAGChatRequestFilterSheet\" /}}");
         this.xwiki.saveDocument(model, this.context);
         this.context.setDoc(model);
         // The edit action has the fields displayed for editing.
@@ -131,6 +139,30 @@ class RAGChatRequestFilterSheetPageTest extends PageTest
             assertNotNull(field, "The label [" + label.text() + "] is bound to no field");
             assertThat(field.tagName(), in(List.of("input", "select", "textarea")));
         }
+    }
+
+    @Test
+    void limitsAndTheMaximumLengthOfTheSearchResultsAreExplained() throws Exception
+    {
+        Document page = renderModel(true, true);
+
+        for (String property : List.of("maxResults", "maxKeywordResults", "maxSearchResultsLength")) {
+            Element label = page.selectFirst("label[for=AI.Code.RAGChatRequestFilterClass_0_" + property + "]");
+            // Without translations, the keys are rendered.
+            assertEquals("AI.Code.RAGChatRequestFilterClass_" + property + "_hint",
+                label.parent().selectFirst(".xHint").text());
+        }
+    }
+
+    @Test
+    void searchTestReplacesTheMaximumLengthOfTheSearchResults() throws Exception
+    {
+        Document page = renderModel(false, true, true);
+
+        Element field = page.selectFirst("form.llm-rag-trace-form input[name=maxSearchResultsLength]");
+        assertNotNull(field, "The search test has no field for the maximum length of the search results");
+        assertEquals("4000", field.attr("placeholder"));
+        assertEquals("llm.rag.trace.form.maxSearchResultsLength", field.parent().ownText());
     }
 
     @Test

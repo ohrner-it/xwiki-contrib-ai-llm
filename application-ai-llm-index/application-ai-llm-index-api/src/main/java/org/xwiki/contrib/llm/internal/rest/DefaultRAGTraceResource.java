@@ -102,8 +102,9 @@ public class DefaultRAGTraceResource extends XWikiResource implements RAGTraceRe
             DocumentReference modelReference = getModelReference(wikiName, request);
             RAGChatRequestFilter filter = getAllowedFilter(modelReference, request);
             HybridSearchParameters parameters = getSearchParameters(filter.getSearchParameters(), request);
-            return Response.ok(trace(filter.withSearchParameters(parameters), request, modelReference),
-                MediaType.APPLICATION_JSON).build();
+            RAGChatRequestFilter traced = filter.withSearchParameters(parameters)
+                .withMaxSearchResultsLength(getMaxSearchResultsLength(filter, request));
+            return Response.ok(trace(traced, request, modelReference), MediaType.APPLICATION_JSON).build();
         } catch (TraceError error) {
             String message =
                 this.localization.getTranslationPlain(TRANSLATION_PREFIX + error.reason, error.parameters);
@@ -176,10 +177,25 @@ public class DefaultRAGTraceResource extends XWikiResource implements RAGTraceRe
             : filterParameters.minSemanticScore();
         try {
             return new HybridSearchParameters(limitSemantic, limitKeyword, filterParameters.locale(),
-                minSemanticScore);
+                minSemanticScore, filterParameters.limitsCountPages());
         } catch (IllegalArgumentException e) {
             throw new TraceError(Response.Status.BAD_REQUEST, "INVALID_MIN_SCORE");
         }
+    }
+
+    /**
+     * @return the maximum length of the search results of the filter, or the one of the request; 0 for no maximum
+     */
+    private static Integer getMaxSearchResultsLength(RAGChatRequestFilter filter, RAGTraceRequest request)
+        throws TraceError
+    {
+        Integer result = request.maxSearchResultsLength();
+        if (result == null) {
+            result = filter.getMaxSearchResultsLength();
+        } else if (result < 0) {
+            throw new TraceError(Response.Status.BAD_REQUEST, "INVALID_MAX_LENGTH");
+        }
+        return result;
     }
 
     /**

@@ -139,6 +139,32 @@ public class AiLLMSolrCoreInitializer extends AbstractSolrCoreInitializer
      */
     public static final String FIELD_STORE_HINT = "storeHint";
 
+    /**
+     * The name of the field with the length of the prefix of a chunk, see
+     * {@link org.xwiki.contrib.llm.ChunkText#prefixLength()}.
+     *
+     * @since 1.0.2
+     */
+    public static final String FIELD_PREFIX_LENGTH = "prefixLength";
+
+    /**
+     * The name of the field with the overlap length of the continuation of a chunk, see
+     * {@link org.xwiki.contrib.llm.ChunkText#continuation()}; it is set only for a chunk that continues the chunk
+     * before it.
+     *
+     * @since 1.0.2
+     */
+    public static final String FIELD_OVERLAP_LENGTH = "overlapLength";
+
+    /**
+     * The name of the field with the separator of the continuation of a chunk, see
+     * {@link org.xwiki.contrib.llm.ChunkText#continuation()}; it is set only for a non-empty separator, so a
+     * continuation without it has an empty separator.
+     *
+     * @since 1.0.2
+     */
+    public static final String FIELD_SEPARATOR = "separator";
+
     private static final String FIELD_TYPE_KNN_VECTOR = "knn_vector";
 
     // Last version that required a re-index, after that there are currently only field additions
@@ -160,7 +186,11 @@ public class AiLLMSolrCoreInitializer extends AbstractSolrCoreInitializer
     // The version that introduces the translation fields; chunks get them when they are indexed again
     private static final long TRANSLATIONS_VERSION = 121000008;
 
-    private static final long CURRENT_VERSION = TRANSLATIONS_VERSION;
+    // The version that introduces the fields for joining neighbouring chunks; chunks get them when they are indexed
+    // again
+    private static final long JOINING_VERSION = 121000009;
+
+    private static final long CURRENT_VERSION = JOINING_VERSION;
 
     private static final String SOLR_DENSE_VECTOR_FIELD = "solr.DenseVectorField";
 
@@ -232,13 +262,29 @@ public class AiLLMSolrCoreInitializer extends AbstractSolrCoreInitializer
             this.setTextGeneralField(FIELD_CONTENT_INDEX, false, false);
         }
 
+        migrateChunkFields(cversion);
+
+        if (!create) {
+            migrateExistingData(cversion);
+        }
+    }
+
+    /**
+     * Adds the fields that chunks get when they are indexed again.
+     *
+     * @param cversion the version of the schema currently stored
+     */
+    private void migrateChunkFields(long cversion) throws SolrException
+    {
         if (cversion < TRANSLATIONS_VERSION) {
             this.setBooleanField(FIELD_IS_TRANSLATION, false, false);
             this.setStringField(FIELD_TRANSLATIONS, true, false);
         }
 
-        if (!create) {
-            migrateExistingData(cversion);
+        if (cversion < JOINING_VERSION) {
+            this.setPIntField(FIELD_PREFIX_LENGTH, false, false);
+            this.setPIntField(FIELD_OVERLAP_LENGTH, false, false);
+            this.setStringField(FIELD_SEPARATOR, false, false);
         }
     }
 

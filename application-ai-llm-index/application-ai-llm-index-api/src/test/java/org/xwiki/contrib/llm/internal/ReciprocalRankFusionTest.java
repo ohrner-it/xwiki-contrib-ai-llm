@@ -22,6 +22,7 @@ package org.xwiki.contrib.llm.internal;
 import java.util.List;
 
 import org.junit.jupiter.api.Test;
+import org.xwiki.contrib.llm.HybridSearchTrace.PageResult;
 import org.xwiki.contrib.llm.HybridSearchTrace.Result;
 import org.xwiki.contrib.llm.openai.Context;
 
@@ -168,5 +169,35 @@ class ReciprocalRankFusionTest
         assertEquals(List.of(new Result(first, RANK_1, null, null, 1, RANK_1),
             new Result(second, RANK_2, null, null, 2, RANK_2)),
             ReciprocalRankFusion.fuse(List.of(), List.of(first, repeated, second)));
+    }
+
+    @Test
+    void pagesAreRankedByTheirPositionAmongThePagesOfEachSearch()
+    {
+        Context a1 = page("a", "a1");
+        Context a2 = page("a", "a2");
+        Context a3 = page("a", "a3");
+        Context b1 = page("b", "b1");
+        Context b2 = page("b", "b2");
+
+        // Page a has the best chunks of the semantic search, page b is first in the keyword search and second in the
+        // semantic search. Counted by chunks, b would have rank 4 in the semantic search; among pages it is second.
+        List<PageResult> pages = ReciprocalRankFusion.fusePages(List.of(a1, a2, a3, b1), List.of(b2, a3));
+
+        assertEquals(List.of(new PageResult("collection", "a", "url-a", RANK_1 + RANK_2, 1, RANK_1, 2, RANK_2),
+            new PageResult("collection", "b", "url-b", RANK_2 + RANK_1, 2, RANK_2, 1, RANK_1)), pages);
+    }
+
+    @Test
+    void pageFoundByOneSearchOnlyHasOneRank()
+    {
+        List<PageResult> pages = ReciprocalRankFusion.fusePages(List.of(page("a", "a1")), List.of());
+
+        assertEquals(List.of(new PageResult("collection", "a", "url-a", RANK_1, 1, RANK_1, null, null)), pages);
+    }
+
+    private static Context page(String document, String content)
+    {
+        return new Context("collection", document, null, "url-" + document, content, 0.5, null);
     }
 }

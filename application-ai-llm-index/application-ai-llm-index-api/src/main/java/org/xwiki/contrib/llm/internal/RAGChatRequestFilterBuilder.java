@@ -101,8 +101,9 @@ public class RAGChatRequestFilterBuilder implements ChatRequestFilterBuilder
         String chunkTemplate = object.getLargeStringValue("chunkTemplate");
         HybridSearchParameters searchParameters;
         try {
+            // The limits count pages: the filter sets it whatever is given here.
             searchParameters = new HybridSearchParameters(object.getIntValue("maxResults"),
-                object.getIntValue("maxKeywordResults"), null, object.getDoubleValue("minSemanticScore"));
+                object.getIntValue("maxKeywordResults"), null, object.getDoubleValue("minSemanticScore"), false);
         } catch (IllegalArgumentException e) {
             this.logger.error("Invalid configuration of the RAG chat request filter [{}]: [{}]", object.getReference(),
                 e.getMessage());
@@ -112,7 +113,8 @@ public class RAGChatRequestFilterBuilder implements ChatRequestFilterBuilder
         try {
             return collections.isEmpty() ? null
                 : new RAGChatRequestFilter(collections, searchParameters, contextPrompt, chunkTemplate,
-                    object.getDocumentReference().getWikiReference(), this.componentManagerProvider.get());
+                    object.getIntValue("maxSearchResultsLength"), object.getDocumentReference().getWikiReference(),
+                    this.componentManagerProvider.get());
         } catch (ComponentLookupException e) {
             this.logger.error("Error building RAG chat request filter for [{}]", object.getReference(), e);
         }

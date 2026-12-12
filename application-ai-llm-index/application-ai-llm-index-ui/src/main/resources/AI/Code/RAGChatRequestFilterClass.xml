@@ -51,7 +51,7 @@
       <customDisplay/>
       <disabled>0</disabled>
       <editor>PureText</editor>
-      <hint>The template that is used for displaying a search result in the context. The placeholders {{url}}, {{index}} and {{content}} are replaced by the URL, index (1-based position in the result list), and content of the chunk, respectively. If the template is empty, a default template will be used.</hint>
+      <hint>The template of a search result in the context prompt. A search result is a passage: one chunk of a page, or several neighbouring chunks of it joined. The placeholders {{url}}, {{index}} and {{content}} are replaced by the URL of the page, the position of the result in the search results (starting at 1) and the text of the passage. If the template is empty, a default template is used.</hint>
       <name>chunkTemplate</name>
       <number>6</number>
       <picker>0</picker>
@@ -119,11 +119,11 @@ and stringprop.id.name='id'</sql>
     <maxKeywordResults>
       <customDisplay/>
       <disabled>0</disabled>
-      <hint>Maximum number of results returned by the keyword search (number)</hint>
+      <hint>AI.Code.RAGChatRequestFilterClass_maxKeywordResults_hint</hint>
       <name>maxKeywordResults</name>
       <number>4</number>
       <numberType>long</numberType>
-      <prettyName>Keyword search results limit (number)</prettyName>
+      <prettyName>Keyword search: number of pages</prettyName>
       <size>30</size>
       <unmodifiable>0</unmodifiable>
       <validationMessage/>
@@ -133,17 +133,31 @@ and stringprop.id.name='id'</sql>
     <maxResults>
       <customDisplay/>
       <disabled>0</disabled>
-      <hint>Maximum number of results returned by the similarity search (number)</hint>
+      <hint>AI.Code.RAGChatRequestFilterClass_maxResults_hint</hint>
       <name>maxResults</name>
       <number>2</number>
       <numberType>long</numberType>
-      <prettyName>Similarity search results limit (number)</prettyName>
+      <prettyName>Similarity search: number of pages</prettyName>
       <size>30</size>
       <unmodifiable>0</unmodifiable>
       <validationMessage/>
       <validationRegExp/>
       <classType>com.xpn.xwiki.objects.classes.NumberClass</classType>
     </maxResults>
+    <maxSearchResultsLength>
+      <customDisplay/>
+      <disabled>0</disabled>
+      <hint>AI.Code.RAGChatRequestFilterClass_maxSearchResultsLength_hint</hint>
+      <name>maxSearchResultsLength</name>
+      <number>7</number>
+      <numberType>integer</numberType>
+      <prettyName>Maximum length of the search results (characters)</prettyName>
+      <size>30</size>
+      <unmodifiable>0</unmodifiable>
+      <validationMessage/>
+      <validationRegExp/>
+      <classType>com.xpn.xwiki.objects.classes.NumberClass</classType>
+    </maxSearchResultsLength>
     <minSemanticScore>
       <customDisplay/>
       <disabled>0</disabled>

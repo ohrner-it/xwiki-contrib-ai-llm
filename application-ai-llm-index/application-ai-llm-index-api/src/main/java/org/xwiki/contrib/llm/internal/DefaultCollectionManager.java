@@ -253,7 +253,7 @@ public class DefaultCollectionManager implements CollectionManager
         int limitKeywordSearch, Locale locale) throws IndexException
     {
         return hybridSearch(textQuery, collections,
-            new HybridSearchParameters(limitSemanticSimilarity, limitKeywordSearch, locale, 0));
+            new HybridSearchParameters(limitSemanticSimilarity, limitKeywordSearch, locale, 0, false));
     }
 
     @Override
@@ -279,7 +279,7 @@ public class DefaultCollectionManager implements CollectionManager
         // A blank query has nothing to match: the semantic search would embed an empty text and the keyword search
         // would look for a literal empty or "null" term.
         if (StringUtils.isBlank(textQuery)) {
-            return new HybridSearchTrace(textQuery, parameters, List.of(), List.of(), null, null, List.of());
+            return new HybridSearchTrace(textQuery, parameters, List.of(), List.of(), null, null, List.of(), null);
         }
 
         Map<String, DefaultCollection> collectionMap = getAccessibleCollections(collections);

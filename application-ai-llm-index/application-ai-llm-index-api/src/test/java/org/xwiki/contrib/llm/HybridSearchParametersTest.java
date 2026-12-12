@@ -38,7 +38,8 @@ class HybridSearchParametersTest
     @ValueSource(doubles = { 0, 0.7, 1 })
     void minimumSemanticScoreBetweenZeroAndOneIsAccepted(double minSemanticScore)
     {
-        assertEquals(minSemanticScore, new HybridSearchParameters(3, 7, null, minSemanticScore).minSemanticScore());
+        assertEquals(minSemanticScore,
+            new HybridSearchParameters(3, 7, null, minSemanticScore, false).minSemanticScore());
     }
 
     @ParameterizedTest
@@ -48,7 +49,7 @@ class HybridSearchParametersTest
     void minimumSemanticScoreOutsideZeroAndOneIsRejected(double minSemanticScore, String expectedMessage)
     {
         IllegalArgumentException exception = assertThrows(IllegalArgumentException.class,
-            () -> new HybridSearchParameters(3, 7, null, minSemanticScore));
+            () -> new HybridSearchParameters(3, 7, null, minSemanticScore, false));
 
         assertEquals(expectedMessage, exception.getMessage());
     }
@@ -57,6 +58,6 @@ class HybridSearchParametersTest
     void negativeLimitsAreAccepted()
     {
         // A limit of 0 or less means that the search is not performed, as for the other hybrid search methods.
-        assertEquals(-1, new HybridSearchParameters(-1, 7, null, 0).limitSemanticSimilarity());
+        assertEquals(-1, new HybridSearchParameters(-1, 7, null, 0, false).limitSemanticSimilarity());
     }
 }

@@ -29,6 +29,8 @@ import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
 import java.util.Base64;
 import java.util.List;
+import java.util.Map;
+import java.util.regex.Pattern;
 
 import org.junit.jupiter.api.AfterAll;
 import org.junit.jupiter.api.BeforeAll;
@@ -38,6 +40,7 @@ import org.openqa.selenium.TimeoutException;
 import org.xwiki.contrib.llm.test.AIFixtures;
 import org.xwiki.contrib.llm.test.OpenAIStubServer;
 import org.xwiki.contrib.llm.test.po.ChatWidgetElement;
+import org.xwiki.contrib.llm.test.po.RAGTraceFormElement;
 import org.xwiki.model.reference.DocumentReference;
 import org.xwiki.model.reference.SpaceReference;
 import org.xwiki.test.docker.junit5.TestConfiguration;
@@ -51,9 +54,13 @@ import com.fasterxml.jackson.databind.ObjectMapper;
 import static org.hamcrest.MatcherAssert.assertThat;
 import static org.hamcrest.Matchers.allOf;
 import static org.hamcrest.Matchers.containsString;
+import static org.hamcrest.Matchers.greaterThan;
 import static org.hamcrest.Matchers.hasItem;
+import static org.hamcrest.Matchers.lessThanOrEqualTo;
 import static org.hamcrest.Matchers.not;
+import static org.hamcrest.Matchers.startsWith;
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 
 /**
  * Chats with a model that searches a collection of wiki pages for the context of its answers, against an AI server
@@ -78,6 +85,16 @@ class RAGIT
     private static final String ALL_USERS = "XWiki.XWikiAllGroup";
 
     private static final String FACT = "The keeper of the Blauberg lighthouse is called Ottilie.";
+
+    private static final String DUTIES_QUESTION = "What are the duties of the Blauberg lighthouse keeper?";
+
+    private static final List<String> MANUAL_STEPS = List.of(
+        "Step 1: the duties of the Blauberg lighthouse keeper include cleaning the lamp.",
+        "Step 2: the duties of the Blauberg lighthouse keeper include winding the clock.",
+        "Step 3: the duties of the Blauberg lighthouse keeper include logging the ships.",
+        "Step 4: the duties of the Blauberg lighthouse keeper include painting the door.",
+        "Step 5: the duties of the Blauberg lighthouse keeper include checking the fog horn.",
+        "Step 6: the duties of the Blauberg lighthouse keeper include sweeping the stairs.");
 
     private static OpenAIStubServer aiServer;
 
@@ -229,6 +246,117 @@ class RAGIT
         assertThat(systemMessages, hasItem(allOf(containsString("Lighthouse > Keepers"), containsString(FACT))));
     }
 
+    @Test
+    @Order(3)
+    void pagesFoundInManyChunksLeaveRoomForOtherPages(TestUtils setup, TestReference testReference) throws Exception
+    {
+        setup.login(ADMIN, PASSWORD);
+        SpaceReference testSpace = testReference.getLastSpaceReference();
+        DocumentReference embeddingModel = new DocumentReference("Embeddings", testSpace);
+        AIFixtures.addEmbeddingModel(setup, embeddingModel, "Stub embeddings", SERVER, "stub-embeddings", ALL_USERS);
+        // A collection of its own pages, in small overlapping chunks.
+        SpaceReference pagesSpace = new SpaceReference("Pages", testSpace);
+        String pagesCollection = "Pages";
+        DocumentReference collection = new DocumentReference("WebHome",
+            new SpaceReference(pagesCollection, new SpaceReference("Collections", new SpaceReference("AI",
+                testReference.getWikiReference()))));
+        setup.createPage(collection, "", "Pages");
+        setup.addObject(collection, "AI.Collections.Code.CollectionsClass", "id", pagesCollection, "documentStore",
+            "xwiki", "embeddingModel", setup.serializeLocalReference(embeddingModel), "documentSpaces",
+            setup.serializeLocalReference(pagesSpace), "chunkingMethod", "maxChars", "chunkingMaxSize", "200",
+            "chunkingOverlapOffset", "60", "rightsCheckMethod", "public", "queryGroups", ALL_USERS);
+        // Every chunk of the manual is more similar to the question than the page with the fact: with a limit of 2
+        // chunks, both would come from the manual. The manual has at most 5 chunks, which a page contributes at most.
+        setup.createPage(new DocumentReference("Manual", pagesSpace), String.join("\n\n", MANUAL_STEPS), "Manual");
+        setup.createPage(new DocumentReference("Keeper", pagesSpace), FACT, "Keeper");
+        waitUntilIndexed(setup, testReference.getWikiReference().getName(), pagesCollection, MANUAL_STEPS.get(5),
+            MANUAL_STEPS.get(5));
+        waitUntilIndexed(setup, testReference.getWikiReference().getName(), pagesCollection, FACT, FACT);
+        DocumentReference pagesModel = new DocumentReference("PagesModel", testSpace);
+        addPagesModel(setup, pagesModel, "Pages model", null);
+        DocumentReference shortModel = new DocumentReference("ShortModel", testSpace);
+        addPagesModel(setup, shortModel, "Short model", "400");
+
+        setup.login("RAGUser", PASSWORD);
+        setup.gotoPage(testReference);
+        ChatWidgetElement chat = new ChatWidgetElement().open();
+        chat.selectModel("Pages model").setStream(true).send(DUTIES_QUESTION);
+
+        // Both pages are in the context, each as one search result: the chunks of the manual are joined, and each
+        // step is there once, in the order of the page.
+        String searchResults = lastSystemMessages().get(0);
+        assertThat(searchResults, containsString(FACT));
+        assertEquals(2, searchResults.split("<document index=", -1).length - 1, searchResults);
+        int previous = -1;
+        for (String manualStep : MANUAL_STEPS) {
+            assertEquals(1, searchResults.split(Pattern.quote(manualStep), -1).length - 1, searchResults);
+            assertTrue(searchResults.indexOf(manualStep) > previous, searchResults);
+            previous = searchResults.indexOf(manualStep);
+        }
+
+        // With a maximum length, the best page is cut and the other one is left out.
+        chat.selectModel("Short model").send(DUTIES_QUESTION);
+        searchResults = lastSystemMessages().get(0);
+        assertThat(searchResults.length(), lessThanOrEqualTo(400));
+        assertThat(searchResults, allOf(containsString(MANUAL_STEPS.get(0)), not(containsString(FACT))));
+
+        // The trace of the search shows the pages and what became of their passages.
+        setup.login(ADMIN, PASSWORD);
+        JsonNode trace = traceSearch(setup, testReference.getWikiReference().getName(), shortModel);
+        JsonNode pages = trace.path("search_results").path("pages");
+        assertEquals(List.of("Manual", "Keeper"), List.of(pageName(pages.get(0)), pageName(pages.get(1))));
+        JsonNode manual = pages.get(0).path("passages");
+        assertEquals(1, manual.size(), pages.toString());
+        assertThat(manual.get(0).path("chunks").size(), greaterThan(1));
+        assertEquals("CUT", manual.get(0).path("use").asText());
+        assertEquals("LEFT_OUT", pages.get(1).path("passages").get(0).path("use").asText());
+
+        setup.gotoPage(shortModel);
+        List<String> uses = new RAGTraceFormElement().search(DUTIES_QUESTION).getPassageUses();
+        assertEquals(2, uses.size(), uses.toString());
+        assertThat(uses.get(0), startsWith("Cut after"));
+        assertThat(uses.get(1), startsWith("Left out"));
+    }
+
+    private static void addPagesModel(TestUtils setup, DocumentReference page, String title, String maxLength)
+    {
+        AIFixtures.addChatModel(setup, page, title, SERVER, "stub-chat", ALL_USERS);
+        List<Object> properties = new ArrayList<>(List.of("collections", "Pages", "maxResults", "2",
+            "maxKeywordResults", "0", "contextPrompt", "{{search_results}}"));
+        if (maxLength != null) {
+            properties.addAll(List.of("maxSearchResultsLength", maxLength));
+        }
+        setup.addObject(page, "AI.Code.RAGChatRequestFilterClass", properties.toArray());
+    }
+
+    private static String pageName(JsonNode page)
+    {
+        String documentId = page.path("document_id").asText();
+        // The identifier of a page of the wiki ends with its name and, after a semicolon, its language.
+        return documentId.substring(documentId.lastIndexOf('.') + 1, documentId.indexOf(';'));
+    }
+
+    /**
+     * @return the trace of the search of the model for {@link #DUTIES_QUESTION}, by the REST resource of the trace
+     */
+    private static JsonNode traceSearch(TestUtils setup, String wiki, DocumentReference model) throws IOException
+    {
+        HttpClient client = HttpClient.newHttpClient();
+        ObjectMapper objectMapper = new ObjectMapper();
+        String body = objectMapper.writeValueAsString(Map.of("model", setup.serializeLocalReference(model),
+            "messages", List.of(Map.of("role", "user", "content", DUTIES_QUESTION))));
+        HttpRequest request = HttpRequest.newBuilder(URI.create(setup.rest().getBaseURL() + "/wikis/" + wiki
+                + "/aiLLM/v1/rag-trace"))
+            .header("Accept", "application/json").header("Content-Type", "application/json")
+            .header("Authorization", credentials()).POST(HttpRequest.BodyPublishers.ofString(body)).build();
+        return objectMapper.readTree(send(client, request));
+    }
+
+    private static String credentials()
+    {
+        return "Basic " + Base64.getEncoder().encodeToString((ADMIN + ":" + PASSWORD).getBytes(StandardCharsets.UTF_8));
+    }
+
     /**
      * Waits until a search of the collection finds the page: the pages of a collection are indexed in the background.
      *
@@ -238,9 +366,22 @@ class RAGIT
      */
     private static void waitUntilIndexed(TestUtils setup, String wiki, String collectionId, String query)
     {
+        waitUntilIndexed(setup, wiki, collectionId, query, FACT);
+    }
+
+    /**
+     * Waits until a search of the collection finds a text: the pages of a collection are indexed in the background.
+     *
+     * @param wiki the wiki of the collection
+     * @param collectionId the collection to search, as the collection administrator
+     * @param query the text to search
+     * @param expected the text a chunk found must contain
+     */
+    private static void waitUntilIndexed(TestUtils setup, String wiki, String collectionId, String query,
+        String expected)
+    {
         HttpClient client = HttpClient.newHttpClient();
-        String credentials = "Basic "
-            + Base64.getEncoder().encodeToString((ADMIN + ":" + PASSWORD).getBytes(StandardCharsets.UTF_8));
+        String credentials = credentials();
         String aiLLM = setup.rest().getBaseURL() + "/wikis/" + wiki + "/aiLLM/";
         HttpRequest search = HttpRequest.newBuilder(URI.create(aiLLM + "search?collection=" + collectionId + "&query="
                 + URLEncoder.encode(query, StandardCharsets.UTF_8)))
@@ -250,7 +391,7 @@ class RAGIT
         try {
             setup.getDriver().waitUntilCondition(driver -> {
                 lastResults[0] = send(client, search);
-                return foundFact(lastResults[0]);
+                return found(lastResults[0], expected);
             }, 60);
         } catch (TimeoutException e) {
             HttpRequest collection = HttpRequest.newBuilder(URI.create(aiLLM + "collections/" + collectionId))
@@ -262,13 +403,14 @@ class RAGIT
 
     /**
      * @param searchResults the JSON results of a search: a list of contexts, with their content
-     * @return whether a result holds the fact
+     * @param expected the text to find
+     * @return whether a result holds the text
      */
-    private static boolean foundFact(String searchResults)
+    private static boolean found(String searchResults, String expected)
     {
         try {
             for (JsonNode result : new ObjectMapper().readTree(searchResults)) {
-                if (result.path("content").asText().contains(FACT)) {
+                if (result.path("content").asText().contains(expected)) {
                     return true;
                 }
             }

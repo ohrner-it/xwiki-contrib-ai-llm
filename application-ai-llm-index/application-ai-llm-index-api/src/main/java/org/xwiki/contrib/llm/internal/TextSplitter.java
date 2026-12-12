@@ -25,6 +25,8 @@ import java.util.List;
 import java.util.Locale;
 import java.util.OptionalInt;
 
+import org.xwiki.contrib.llm.openai.Context.Continuation;
+
 /**
  * Splits a text that is too long for one chunk into pieces of at most a maximum length, preferring to cut at the last
  * empty line, then line break, sentence end and space that keeps more than half of the new text that fits into the
@@ -48,8 +50,10 @@ final class TextSplitter
      * @param text the text of the piece, without surrounding whitespace
      * @param start the offset of the piece in the text, surrounding whitespace included
      * @param end the offset after the piece in the text, surrounding whitespace included
+     * @param continuation how the piece continues the piece before it, see
+     *     {@link org.xwiki.contrib.llm.ChunkText#continuation()}; {@code null} for the first piece
      */
-    record Piece(String text, int start, int end)
+    record Piece(String text, int start, int end, Continuation continuation)
     {
     }
 
@@ -95,20 +99,37 @@ final class TextSplitter
         int start = 0;
         // The length of the start of the piece that repeats the text before it.
         int repeated = leadLength;
+        // The offset after the text of the piece before, without the whitespace after it.
+        int previousTextEnd = -1;
         while (start < text.length()) {
             int end = Math.min(start + this.maxLength, text.length());
             if (end < text.length()) {
                 end = findEnd(text, start, end, start + repeated + (this.maxLength - repeated) / 2, sentences);
             }
-            String pieceText = text.substring(start, end).strip();
+            String withWhitespace = text.substring(start, end);
+            String pieceText = withWhitespace.strip();
             if (!pieceText.isEmpty()) {
-                pieces.add(new Piece(pieceText, start, end));
+                int textStart = start + withWhitespace.length() - withWhitespace.stripLeading().length();
+                Continuation continuation =
+                    previousTextEnd < 0 ? null : getContinuation(text, previousTextEnd, textStart);
+                pieces.add(new Piece(pieceText, start, end, continuation));
+                previousTextEnd = textStart + pieceText.length();
             }
             int nextStart = end < text.length() ? getOverlapStart(text, start, end, this.overlap, sentences) : end;
             repeated = end - nextStart;
             start = nextStart;
         }
         return pieces;
+    }
+
+    /**
+     * @return a piece starting at {@code textStart} continues the piece before, ending at {@code previousTextEnd}: it
+     *     repeats the text between both offsets, or it follows the whitespace between them
+     */
+    private static Continuation getContinuation(String text, int previousTextEnd, int textStart)
+    {
+        return textStart < previousTextEnd ? new Continuation("", previousTextEnd - textStart)
+            : new Continuation(text.substring(previousTextEnd, textStart), 0);
     }
 
     /**

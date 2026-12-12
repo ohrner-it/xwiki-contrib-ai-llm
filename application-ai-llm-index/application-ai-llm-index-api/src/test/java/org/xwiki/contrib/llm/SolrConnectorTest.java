@@ -47,6 +47,7 @@ import org.mockito.Mock;
 import org.xwiki.contrib.llm.HybridSearchTrace.SemanticQuery;
 import org.xwiki.contrib.llm.internal.AiLLMSolrCoreInitializer;
 import org.xwiki.contrib.llm.openai.Context;
+import org.xwiki.contrib.llm.openai.Context.Continuation;
 import org.xwiki.search.solr.Solr;
 import org.xwiki.search.solr.SolrUtils;
 import org.xwiki.search.solr.XWikiSolrCore;
@@ -184,6 +185,63 @@ class SolrConnectorTest
         // The platform caches one client per core and owns its lifecycle - the connector must never close it
         // (closing a remote HttpSolrClient destroys the shared connection pool for every later call).
         verify(this.client, never()).close();
+    }
+
+    @Test
+    void searchResultsCarryThePositionOfTheChunkInItsPage() throws Exception
+    {
+        SolrDocument document = new SolrDocument();
+        document.setField(AiLLMSolrCoreInitializer.FIELD_COLLECTION, "col1");
+        document.setField(AiLLMSolrCoreInitializer.FIELD_DOC_ID, DOC_ID);
+        document.setField(AiLLMSolrCoreInitializer.FIELD_CONTENT, CONTENT);
+        document.setField("score", 0.42f);
+        document.setField("index", 3);
+        document.setField("prefixLength", 2);
+        document.setField("overlapLength", 1);
+        document.setField("separator", " ");
+        SolrDocumentList documents = new SolrDocumentList();
+        documents.add(document);
+        when(this.queryResponse.getResults()).thenReturn(documents);
+
+        Context context = this.solrConnector.keywordSearch("query", List.of("col1"), 5).get(0);
+
+        assertEquals(3, context.chunkIndex());
+        assertEquals(2, context.prefixLength());
+        assertEquals(new Continuation(" ", 1), context.continuation());
+        SolrQuery query = capturedQuery();
+        assertTrue(Arrays.asList(query.getFields().split(",")).containsAll(
+            List.of("index", "prefixLength", "overlapLength", "separator")), query.getFields());
+    }
+
+    @Test
+    void searchResultsOfChunksIndexedBeforeTheirPrefixWasRecordedHaveNone() throws Exception
+    {
+        SolrDocument document = new SolrDocument();
+        document.setField(AiLLMSolrCoreInitializer.FIELD_COLLECTION, "col1");
+        document.setField(AiLLMSolrCoreInitializer.FIELD_DOC_ID, DOC_ID);
+        document.setField(AiLLMSolrCoreInitializer.FIELD_CONTENT, CONTENT);
+        document.setField("score", 0.42f);
+        document.setField("index", 3);
+        SolrDocumentList documents = new SolrDocumentList();
+        documents.add(document);
+        when(this.queryResponse.getResults()).thenReturn(documents);
+
+        Context context = this.solrConnector.keywordSearch("query", List.of("col1"), 5).get(0);
+
+        assertEquals(3, context.chunkIndex());
+        assertNull(context.prefixLength());
+        assertNull(context.continuation());
+    }
+
+    @Test
+    void simpleSearchFetchesThePositionOfTheChunks() throws Exception
+    {
+        when(this.queryResponse.getResults()).thenReturn(new SolrDocumentList());
+
+        this.solrConnector.search("*:*", 5, false);
+
+        assertTrue(Arrays.asList(capturedQuery().getFields().split(",")).containsAll(
+            List.of("index", "prefixLength", "overlapLength", "separator")));
     }
 
     @Test
@@ -485,6 +543,94 @@ class SolrConnectorTest
         SolrInputDocument document = captor.getValue().iterator().next();
         assertEquals(true, document.getFieldValue("isTranslation"));
         assertEquals(List.of("de", "fr"), List.copyOf(document.getFieldValues("translations")));
+    }
+
+    @Test
+    void storeChunksWritesThePrefixAndTheContinuationOfEachChunk() throws Exception
+    {
+        Chunk continuing = new Chunk();
+        continuing.initialize("wiki:Space.Page;", "col1", "url", "en", 0, 4, "P\n\ntext");
+        continuing.setWiki("mywiki");
+        continuing.setPrefixLength(3);
+        continuing.setContinuation(new Continuation("\n\n", 0));
+        Chunk first = new Chunk();
+        first.initialize("wiki:Space.Page;", "col1", "url", "en", 0, 4, "text");
+        first.setWiki("mywiki");
+        first.setPrefixLength(0);
+
+        this.solrConnector.storeChunks(List.of(continuing, first));
+
+        ArgumentCaptor<java.util.Collection<SolrInputDocument>> captor = ArgumentCaptor.captor();
+        verify(this.client).add(captor.capture());
+        List<SolrInputDocument> documents = List.copyOf(captor.getValue());
+        assertEquals(3, documents.get(0).getFieldValue("prefixLength"));
+        assertEquals(0, documents.get(0).getFieldValue("overlapLength"));
+        assertEquals("\n\n", documents.get(0).getFieldValue("separator"));
+        assertEquals(0, documents.get(1).getFieldValue("prefixLength"));
+        // No continuation: neither of its fields.
+        assertNull(documents.get(1).getFieldValue("overlapLength"));
+        assertNull(documents.get(1).getFieldValue("separator"));
+    }
+
+    @Test
+    void continuationWithAnEmptySeparatorIsStoredWithoutSeparatorAndReadBack() throws Exception
+    {
+        Chunk chunk = new Chunk();
+        chunk.initialize("wiki:Space.Page;", "col1", "url", "en", 0, 4, "text");
+        chunk.setWiki("mywiki");
+        chunk.setPrefixLength(0);
+        chunk.setContinuation(new Continuation("", 2));
+
+        this.solrConnector.storeChunks(List.of(chunk));
+
+        ArgumentCaptor<java.util.Collection<SolrInputDocument>> captor = ArgumentCaptor.captor();
+        verify(this.client).add(captor.capture());
+        SolrInputDocument stored = captor.getValue().iterator().next();
+        // The stored format: a continuation without separator field has an empty separator.
+        assertNull(stored.getFieldValue("separator"));
+        assertEquals(2, stored.getFieldValue("overlapLength"));
+        SolrDocument read = chunkDocument(0);
+        stored.getFieldNames().forEach(name -> read.setField(name, stored.getFieldValue(name)));
+        SolrDocumentList documents = new SolrDocumentList();
+        documents.add(read);
+        when(this.queryResponse.getResults()).thenReturn(documents);
+        when(this.chunkProvider.get()).thenAnswer(invocation -> new Chunk());
+
+        assertEquals(new Continuation("", 2),
+            this.solrConnector.getChunks("mywiki", "col1", "wiki:Space.Page;", 0, 1).get(0).getContinuation());
+    }
+
+    @Test
+    void getChunksReadsThePrefixAndTheContinuationBack() throws Exception
+    {
+        SolrDocument continuing = chunkDocument(0);
+        continuing.setField("prefixLength", 3);
+        continuing.setField("overlapLength", 2);
+        // An empty separator is not stored: the overlap length alone marks a continuation.
+        SolrDocument first = chunkDocument(1);
+        first.setField("prefixLength", 0);
+        SolrDocumentList documents = new SolrDocumentList();
+        documents.add(continuing);
+        documents.add(first);
+        documents.add(chunkDocument(2));
+        when(this.queryResponse.getResults()).thenReturn(documents);
+        when(this.chunkProvider.get()).thenAnswer(invocation -> new Chunk());
+
+        List<Chunk> chunks = this.solrConnector.getChunks("mywiki", "col1", "wiki:Space.Page;", 0, 3);
+
+        assertEquals(Arrays.asList(3, 0, null), chunks.stream().map(Chunk::getPrefixLength).toList());
+        assertEquals(Arrays.asList(new Continuation("", 2), null, null),
+            chunks.stream().map(Chunk::getContinuation).toList());
+    }
+
+    private static SolrDocument chunkDocument(int index)
+    {
+        SolrDocument document = new SolrDocument();
+        document.setField("docId", "wiki:Space.Page;");
+        document.setField("index", index);
+        document.setField("posFirstChar", 0);
+        document.setField("posLastChar", 4);
+        return document;
     }
 
     @Test

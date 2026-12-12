@@ -29,6 +29,10 @@ import org.xwiki.stability.Unstable;
  * the chunking method setting of a collection ({@link Collection#getChunkingMethod()}), so extensions can provide
  * further chunking methods that collections can then select.
  * <p>
+ * Each chunk says how long its prefix is and how it continues the chunk before it (see {@link ChunkText}), so that
+ * the context search of a model can join neighbouring chunks into one passage without repeating their overlap. A
+ * method that cannot tell gives no continuation: its chunks are then used one by one.
+ * <p>
  * Use {@link ChunkingUtils#chunkDocument(Collection, Document)} rather than calling
  * {@link #chunk(Collection, Document)} directly. Implementations must be thread-safe.
  *

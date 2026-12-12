@@ -59,6 +59,7 @@ import com.xpn.xwiki.XWikiContext;
 import com.xpn.xwiki.doc.XWikiDocument;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.Mockito.mock;
@@ -92,7 +93,12 @@ class DefaultRAGTraceResourceTest
 
     private static final List<ChatMessage> MESSAGES = List.of(new ChatMessage("user", QUESTION));
 
-    private static final HybridSearchParameters FILTER_PARAMETERS = new HybridSearchParameters(2, 4, null, 0.3);
+    private static final HybridSearchParameters FILTER_PARAMETERS = new HybridSearchParameters(2, 4, null, 0.3, false);
+
+    /**
+     * The parameters the filter searches with: its limits always count pages.
+     */
+    private static final HybridSearchParameters SEARCHED = new HybridSearchParameters(2, 4, null, 0.3, true);
 
     private static final String REASON = "reason";
 
@@ -158,17 +164,23 @@ class DefaultRAGTraceResourceTest
         when(componentManager.getInstance(CollectionManager.class)).thenReturn(this.collectionManager);
         when(componentManager.getInstance(XWikiContext.TYPE_PROVIDER)).thenReturn(this.contextProvider);
         RAGChatRequestFilter filter = new RAGChatRequestFilter(List.of(COLLECTION), FILTER_PARAMETERS, null, null,
-            new WikiReference(WIKI), componentManager);
+            null, new WikiReference(WIKI), componentManager);
         when(this.filterBuilder.buildFilter(this.modelDocument)).thenReturn(filter);
         when(this.collectionManager.traceHybridSearch(any(), any(), any())).then(invocation -> new HybridSearchTrace(
             invocation.getArgument(0), invocation.getArgument(2), List.of(COLLECTION), List.of(), null, null,
-            List.of()));
+            List.of(), List.of()));
     }
 
     private Response trace(Integer limitSemantic, Integer limitKeyword, Double minSemanticScore) throws Exception
     {
         return this.resource.trace(WIKI,
-            new RAGTraceRequest(MODEL, MESSAGES, limitSemantic, limitKeyword, minSemanticScore));
+            new RAGTraceRequest(MODEL, MESSAGES, limitSemantic, limitKeyword, minSemanticScore, null));
+    }
+
+    private Response traceWithMaximumLength(Integer maxSearchResultsLength) throws Exception
+    {
+        return this.resource.trace(WIKI,
+            new RAGTraceRequest(MODEL, MESSAGES, null, null, null, maxSearchResultsLength));
     }
 
     private static Object reason(Response response)
@@ -180,9 +192,8 @@ class DefaultRAGTraceResourceTest
     void traceUsesTheParametersOfTheFilter() throws Exception
     {
         HybridSearchTrace search =
-            new HybridSearchTrace(QUESTION, FILTER_PARAMETERS, List.of(COLLECTION), List.of(), null, null, List.of());
-        when(this.collectionManager.traceHybridSearch(QUESTION, List.of(COLLECTION), FILTER_PARAMETERS))
-            .thenReturn(search);
+            new HybridSearchTrace(QUESTION, SEARCHED, List.of(COLLECTION), List.of(), null, null, List.of(), List.of());
+        when(this.collectionManager.traceHybridSearch(QUESTION, List.of(COLLECTION), SEARCHED)).thenReturn(search);
 
         Response response = trace(null, null, null);
 
@@ -196,14 +207,33 @@ class DefaultRAGTraceResourceTest
     {
         trace(5, 0, 0.6);
 
+        // Like the chat, the trace searches with limits that count pages.
         verify(this.collectionManager).traceHybridSearch(QUESTION, List.of(COLLECTION),
-            new HybridSearchParameters(5, 0, null, 0.6));
+            new HybridSearchParameters(5, 0, null, 0.6, true));
+    }
+
+    @Test
+    void traceReplacesTheMaximumLengthOfTheSearchResults() throws Exception
+    {
+        assertEquals(50, ((RAGTrace) traceWithMaximumLength(50).getEntity()).searchResults().maxLength());
+        // 0 is no maximum, as for the filter.
+        assertNull(((RAGTrace) traceWithMaximumLength(0).getEntity()).searchResults().maxLength());
+        assertNull(((RAGTrace) traceWithMaximumLength(null).getEntity()).searchResults().maxLength());
+    }
+
+    @Test
+    void negativeMaximumLengthIsInvalid() throws Exception
+    {
+        Response response = traceWithMaximumLength(-1);
+
+        assertEquals(400, response.getStatus());
+        assertEquals("INVALID_MAX_LENGTH", reason(response));
     }
 
     @Test
     void traceWithoutModelIsInvalid() throws Exception
     {
-        Response response = this.resource.trace(WIKI, new RAGTraceRequest(" ", MESSAGES, null, null, null));
+        Response response = this.resource.trace(WIKI, new RAGTraceRequest(" ", MESSAGES, null, null, null, null));
 
         assertEquals(400, response.getStatus());
         assertEquals("INVALID_REQUEST", reason(response));
@@ -213,7 +243,7 @@ class DefaultRAGTraceResourceTest
     @Test
     void traceWithoutMessagesIsInvalid() throws Exception
     {
-        Response response = this.resource.trace(WIKI, new RAGTraceRequest(MODEL, null, null, null, null));
+        Response response = this.resource.trace(WIKI, new RAGTraceRequest(MODEL, null, null, null, null, null));
 
         assertEquals(400, response.getStatus());
         assertEquals("INVALID_REQUEST", reason(response));

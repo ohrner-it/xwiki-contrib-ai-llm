@@ -26,7 +26,9 @@ import java.util.List;
 import java.util.Map;
 import java.util.Set;
 import java.util.function.BiConsumer;
+import java.util.function.Function;
 
+import org.xwiki.contrib.llm.HybridSearchTrace.PageResult;
 import org.xwiki.contrib.llm.HybridSearchTrace.Result;
 import org.xwiki.contrib.llm.openai.Context;
 
@@ -84,6 +86,13 @@ public final class ReciprocalRankFusion
                 this.keywordRank, contributionOrNull(this.keywordRank));
         }
 
+        PageResult toPageResult()
+        {
+            return new PageResult(this.context.collectionId(), this.context.documentId(), this.context.url(), score(),
+                this.semanticRank, contributionOrNull(this.semanticRank), this.keywordRank,
+                contributionOrNull(this.keywordRank));
+        }
+
         private static double contribution(Integer rank)
         {
             return rank == null ? 0 : 1.0 / (K + rank);
@@ -110,26 +119,54 @@ public final class ReciprocalRankFusion
      */
     public static List<Result> fuse(List<Context> semanticResults, List<Context> keywordResults)
     {
-        Map<String, RankedResult> resultByContent = new LinkedHashMap<>();
-        addRanks(resultByContent, semanticResults, (result, rank) -> result.semanticRank = rank);
-        addRanks(resultByContent, keywordResults, (result, rank) -> result.keywordRank = rank);
-
-        List<RankedResult> fusedResults = new ArrayList<>(resultByContent.values());
-        // The sort is stable: results with the same fused score stay in the order in which they were first met.
-        fusedResults.sort((first, second) -> Double.compare(second.score(), first.score()));
-        return fusedResults.stream().map(RankedResult::toResult).toList();
+        return rank(semanticResults, keywordResults, Context::content).stream().map(RankedResult::toResult).toList();
     }
 
-    private static void addRanks(Map<String, RankedResult> resultByContent, List<Context> rankedResults,
-        BiConsumer<RankedResult, Integer> setRank)
+    /**
+     * Ranks the pages of two ranked lists of results in the same way as {@link #fuse(List, List)} ranks the results:
+     * the rank of a page in a list is its position among the pages of the list, given by its first result in the
+     * list, so that the number of results of the pages before it does not matter.
+     *
+     * @param semanticResults the results of the semantic search, the best one first
+     * @param keywordResults the results of the keyword search, the best one first
+     * @return the pages of the results of both lists, the best one first, each with its fusion score and the ranks it
+     *     is made of; pages of equal rank are in the order in which they were first met
+     * @since 1.0.2
+     */
+    public static List<PageResult> fusePages(List<Context> semanticResults, List<Context> keywordResults)
     {
-        // A content that a list holds several times, for instance a text repeated on several pages, counts once in
+        return rank(semanticResults, keywordResults, PageLimit::getPage).stream().map(RankedResult::toPageResult)
+            .toList();
+    }
+
+    /**
+     * @param key what makes two results the same result
+     * @return the distinct results, the best one first
+     */
+    private static List<RankedResult> rank(List<Context> semanticResults, List<Context> keywordResults,
+        Function<Context, Object> key)
+    {
+        Map<Object, RankedResult> resultByKey = new LinkedHashMap<>();
+        addRanks(resultByKey, semanticResults, key, (result, rank) -> result.semanticRank = rank);
+        addRanks(resultByKey, keywordResults, key, (result, rank) -> result.keywordRank = rank);
+
+        List<RankedResult> fusedResults = new ArrayList<>(resultByKey.values());
+        // The sort is stable: results with the same fused score stay in the order in which they were first met.
+        fusedResults.sort((first, second) -> Double.compare(second.score(), first.score()));
+        return fusedResults;
+    }
+
+    private static void addRanks(Map<Object, RankedResult> resultByKey, List<Context> rankedResults,
+        Function<Context, Object> key, BiConsumer<RankedResult, Integer> setRank)
+    {
+        // A result that a list holds several times, for instance a text repeated on several pages, counts once in
         // that list, at its first position, and the results that follow it move up.
-        Set<String> contentsOfList = new HashSet<>();
+        Set<Object> keysOfList = new HashSet<>();
         for (Context result : rankedResults) {
-            if (contentsOfList.add(result.content())) {
-                setRank.accept(resultByContent.computeIfAbsent(result.content(), content -> new RankedResult(result)),
-                    contentsOfList.size());
+            Object resultKey = key.apply(result);
+            if (keysOfList.add(resultKey)) {
+                setRank.accept(resultByKey.computeIfAbsent(resultKey, k -> new RankedResult(result)),
+                    keysOfList.size());
             }
         }
     }
