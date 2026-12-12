@@ -187,6 +187,20 @@ and stringprop.id.name='id'</sql>
       <validationRegExp/>
       <classType>com.xpn.xwiki.objects.classes.BooleanClass</classType>
     </rewriteQuestions>
+    <rewriteReasoningEffort>
+      <customDisplay/>
+      <disabled>0</disabled>
+      <hint>AI.Code.RAGChatRequestFilterClass_rewriteReasoningEffort_hint</hint>
+      <name>rewriteReasoningEffort</name>
+      <number>9</number>
+      <picker>0</picker>
+      <prettyName>Reasoning effort of the rewriting</prettyName>
+      <size>30</size>
+      <unmodifiable>0</unmodifiable>
+      <validationMessage/>
+      <validationRegExp/>
+      <classType>com.xpn.xwiki.objects.classes.StringClass</classType>
+    </rewriteReasoningEffort>
   </class>
   <object>
     <name>AI.Code.RAGChatRequestFilterClass</name>

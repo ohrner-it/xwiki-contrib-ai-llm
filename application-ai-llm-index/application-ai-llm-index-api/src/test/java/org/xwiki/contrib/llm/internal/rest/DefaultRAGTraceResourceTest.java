@@ -40,6 +40,7 @@ import org.xwiki.contrib.llm.HybridSearchParameters;
 import org.xwiki.contrib.llm.IndexException;
 import org.xwiki.contrib.llm.QuestionsSearchTrace;
 import org.xwiki.contrib.llm.SearchQuestion;
+import org.xwiki.contrib.llm.internal.QuestionRewriting;
 import org.xwiki.contrib.llm.internal.RAGChatRequestFilter;
 import org.xwiki.contrib.llm.internal.RAGChatRequestFilterBuilder;
 import org.xwiki.contrib.llm.openai.ChatCompletionChoice;
@@ -174,7 +175,7 @@ class DefaultRAGTraceResourceTest
         {
             this.requests.add(request);
             return new ChatCompletionResult(null, null, 0, null, List.of(new ChatCompletionChoice(0,
-                new ChatMessage("assistant", "{\"questions\":[{\"question\":\"Installing zsh\"}]}"), "stop")), null);
+                new ChatMessage("assistant", "{\"search\":true,\"questions\":[{\"question\":\"Installing zsh\"}]}"), "stop")), null);
         }
     }
 
@@ -221,8 +222,8 @@ class DefaultRAGTraceResourceTest
 
     private RAGChatRequestFilter createFilter(boolean rewriteQuestions) throws Exception
     {
-        return new RAGChatRequestFilter(List.of(COLLECTION), FILTER_PARAMETERS, null, null, null, rewriteQuestions,
-            new WikiReference(WIKI), this.filterComponentManager);
+        return new RAGChatRequestFilter(List.of(COLLECTION), FILTER_PARAMETERS, null, null, null,
+            new QuestionRewriting(rewriteQuestions, null), new WikiReference(WIKI), this.filterComponentManager);
     }
 
     /**

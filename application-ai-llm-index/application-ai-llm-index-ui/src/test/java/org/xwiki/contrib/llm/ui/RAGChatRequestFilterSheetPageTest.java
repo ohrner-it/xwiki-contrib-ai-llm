@@ -81,7 +81,8 @@ class RAGChatRequestFilterSheetPageTest extends PageTest
     private static final String FIELD = "AI.Code.RAGChatRequestFilterClass_0_";
 
     private static final List<String> PROPERTIES = List.of("collections", "maxResults", "minSemanticScore",
-        "maxKeywordResults", "maxSearchResultsLength", "rewriteQuestions", "contextPrompt", "chunkTemplate");
+        "maxKeywordResults", "maxSearchResultsLength", "rewriteQuestions", "rewriteReasoningEffort", "contextPrompt",
+        "chunkTemplate");
 
     // The collections are chosen from a list of the collections of the wiki.
     @MockComponent
@@ -178,6 +179,17 @@ class RAGChatRequestFilterSheetPageTest extends PageTest
         assertEquals("AI.Code.RAGChatRequestFilterClass_rewriteQuestions_hint",
             label.parent().selectFirst(".xHint").text());
         assertEquals("checkbox", page.getElementById(FIELD + "rewriteQuestions").attr("type"));
+    }
+
+    @Test
+    void reasoningEffortOfTheRewritingIsAnExplainedTextField() throws Exception
+    {
+        Document page = renderModel(true, true);
+
+        Element label = page.selectFirst("label[for=AI.Code.RAGChatRequestFilterClass_0_rewriteReasoningEffort]");
+        assertEquals("AI.Code.RAGChatRequestFilterClass_rewriteReasoningEffort_hint",
+            label.parent().selectFirst(".xHint").text());
+        assertEquals("text", page.getElementById(FIELD + "rewriteReasoningEffort").attr("type"));
     }
 
     @Test

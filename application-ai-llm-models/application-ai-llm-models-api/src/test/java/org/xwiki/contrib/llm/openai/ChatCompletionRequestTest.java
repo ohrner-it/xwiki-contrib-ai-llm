@@ -30,7 +30,9 @@ import com.fasterxml.jackson.databind.ObjectMapper;
 import com.fasterxml.jackson.databind.json.JsonMapper;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNull;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 
 /**
  * Unit tests for {@link ChatCompletionRequest}.
@@ -116,5 +118,31 @@ class ChatCompletionRequestTest
             ChatCompletionRequest.builder().model(MODEL).responseFormat(RESPONSE_FORMAT).build();
 
         assertEquals(RESPONSE_FORMAT, request.but().model("other").build().responseFormat());
+    }
+
+    @Test
+    void fixedReasoningEffortIsNeitherReadNorWritten() throws Exception
+    {
+        // A client cannot fix the reasoning effort against the one configured for the model.
+        ChatCompletionRequest read = JsonMapper.builder().build().readValue(
+            "{\"model\":\"gpt-5\",\"messages\":[],\"reasoning_effort\":\"high\",\"fixed_reasoning_effort\":true}",
+            ChatCompletionRequest.class);
+        JsonNode written = JsonMapper.builder().serializationInclusion(JsonInclude.Include.NON_NULL).build()
+            .valueToTree(ChatCompletionRequest.builder().model(MODEL).reasoningEffort(LOW).fixedReasoningEffort(true)
+                .build());
+
+        assertFalse(read.fixedReasoningEffort());
+        assertEquals("high", read.reasoningEffort());
+        assertFalse(written.has("fixed_reasoning_effort"), written.toString());
+        assertEquals(LOW, written.path("reasoning_effort").asText());
+    }
+
+    @Test
+    void butKeepsTheFixedReasoningEffort()
+    {
+        ChatCompletionRequest request =
+            ChatCompletionRequest.builder().model(MODEL).reasoningEffort(LOW).fixedReasoningEffort(true).build();
+
+        assertTrue(request.but().model("other").build().fixedReasoningEffort());
     }
 }
