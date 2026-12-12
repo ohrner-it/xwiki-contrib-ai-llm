@@ -187,8 +187,15 @@ public interface CollectionManager
      * parameters. Results of the semantic search below the minimum semantic score are left out before the results
      * are merged, so a chunk below it can still be found by the keyword search.
      *
-     * <p>The default implementation supports no minimum semantic score: without one, it delegates to
-     * {@link #hybridSearch(String, List, int, int, Locale)}; implementations that support the minimum override it.</p>
+     * <p>When the limits count pages ({@link HybridSearchParameters#limitsCountPages()}), the implementation shipped
+     * with this module asks each search for more chunks than its limit, keeps the chunks of its best pages (a page
+     * ranks by its best chunk), merges the chunks of both searches as above and returns them ordered by page: the
+     * pages are ranked by the same fusion of their positions among the pages of each search, and the chunks of a page
+     * follow each other in the order of their own rank.</p>
+     *
+     * <p>The default implementation supports neither a minimum semantic score nor limits that count pages: without
+     * them, it delegates to {@link #hybridSearch(String, List, int, int, Locale)}; implementations that support them
+     * override it.</p>
      *
      * <p>Without a content language, the implementation shipped with this module returns, of each document indexed in
      * several languages, only the language version for the locale of the current request, as
@@ -204,7 +211,7 @@ public interface CollectionManager
      * @return the context chunks matching the query, best first, in the order of the fusion of the two searches and
      *     not in the order of their {@code similarityScore}
      * @throws IndexException if the search fails, or, in the default implementation, if the parameters have a
-     *     minimum semantic score
+     *     minimum semantic score or limits that count pages
      * @since 1.0.2
      */
     @Unstable
@@ -213,6 +220,9 @@ public interface CollectionManager
     {
         if (parameters.minSemanticScore() > 0) {
             throw new IndexException("This collection manager supports no minimum semantic score.");
+        }
+        if (parameters.limitsCountPages()) {
+            throw new IndexException("This collection manager supports no limits that count pages.");
         }
         return hybridSearch(textQuery, collections, parameters.limitSemanticSimilarity(),
             parameters.limitKeywordSearch(), parameters.locale());

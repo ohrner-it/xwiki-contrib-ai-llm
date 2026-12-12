@@ -1,0 +1,152 @@
+/*
+ * See the NOTICE file distributed with this work for additional
+ * information regarding copyright ownership.
+ *
+ * This is free software; you can redistribute it and/or modify it
+ * under the terms of the GNU Lesser General Public License as
+ * published by the Free Software Foundation; either version 2.1 of
+ * the License, or (at your option) any later version.
+ *
+ * This software is distributed in the hope that it will be useful,
+ * but WITHOUT ANY WARRANTY; without even the implied warranty of
+ * MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE. See the GNU
+ * Lesser General Public License for more details.
+ *
+ * You should have received a copy of the GNU Lesser General Public
+ * License along with this software; if not, write to the Free
+ * Software Foundation, Inc., 51 Franklin St, Fifth Floor, Boston, MA
+ * 02110-1301 USA, or see the FSF site: http://www.fsf.org.
+ */
+package org.xwiki.contrib.llm.internal;
+
+import java.util.ArrayList;
+import java.util.Comparator;
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Map;
+
+import org.xwiki.contrib.llm.openai.Context;
+import org.xwiki.contrib.llm.rest.RAGTrace.Separation;
+
+/**
+ * Turns the chunks found by a hybrid search whose limits count pages into the passages of the search results: the
+ * best chunks of each page, the neighbouring ones joined with {@link ChunkJoiner}.
+ *
+ * @version $Id$
+ * @since 1.0.2
+ */
+final class ContextPassages
+{
+    /**
+     * The largest number of chunks of a page in the search results, so that a page found in many places does not take
+     * all of them.
+     */
+    static final int MAX_CHUNKS_PER_PAGE = 5;
+
+    /**
+     * The passages of a page.
+     *
+     * @param collectionId the collection of the page
+     * @param documentId the identifier of the page in the collection
+     * @param url the URL of the page
+     * @param passages the passages, in the order of the page
+     * @param leftOutChunks the chunks of the page after its best ones, best first
+     */
+    record PagePassages(String collectionId, String documentId, String url, List<JoinedPassage> passages,
+        List<Context> leftOutChunks)
+    {
+    }
+
+    /**
+     * Neighbouring chunks of a page joined into one text.
+     *
+     * @param context the passage, see {@link org.xwiki.contrib.llm.rest.RAGTrace.Passage#context()}
+     * @param chunks the chunks of the passage, in the order of the page
+     * @param separation why the passage is not joined to the passage before it although their chunks are neighbours,
+     *     or {@code null}
+     * @param rank the position of the best chunk of the passage among the chunks found, starting at 0
+     */
+    record JoinedPassage(Context context, List<Context> chunks, Separation separation, int rank)
+    {
+    }
+
+    private ContextPassages()
+    {
+        // Utility class.
+    }
+
+    /**
+     * @param chunks the chunks found, ordered by page, best first
+     * @return the pages of the chunks, in the order of their first chunk, each with the passages made of its best
+     *     chunks
+     */
+    static List<PagePassages> of(List<Context> chunks)
+    {
+        Map<List<String>, List<Context>> chunksByPage = new LinkedHashMap<>();
+        for (Context chunk : chunks) {
+            chunksByPage.computeIfAbsent(PageLimit.getPage(chunk), page -> new ArrayList<>()).add(chunk);
+        }
+        List<PagePassages> result = new ArrayList<>();
+        for (List<Context> pageChunks : chunksByPage.values()) {
+            List<Context> best = pageChunks.subList(0, Math.min(MAX_CHUNKS_PER_PAGE, pageChunks.size()));
+            Context first = pageChunks.get(0);
+            result.add(new PagePassages(first.collectionId(), first.documentId(), first.url(),
+                join(best, chunks), List.copyOf(pageChunks.subList(best.size(), pageChunks.size()))));
+        }
+        return result;
+    }
+
+    /**
+     * @param best chunks of one page, in any order
+     * @param chunks the chunks that give the rank of a passage, best first: those found by the search
+     * @return the passages of the given chunks of the page, in the order of the page: the neighbouring chunks that can
+     *     be joined, joined
+     */
+    static List<JoinedPassage> join(List<Context> best, List<Context> chunks)
+    {
+        List<Context> inPageOrder = new ArrayList<>(best);
+        // Chunks without position, which no search of this application returns, stay in the order of their rank.
+        inPageOrder.sort(Comparator.comparing(Context::chunkIndex, Comparator.nullsLast(Comparator.naturalOrder())));
+
+        List<JoinedPassage> result = new ArrayList<>();
+        List<Context> passageChunks = new ArrayList<>();
+        String text = null;
+        Separation separation = null;
+        for (Context chunk : inPageOrder) {
+            Context previous = passageChunks.isEmpty() ? null : passageChunks.get(passageChunks.size() - 1);
+            boolean neighbours = previous != null && areNeighbours(previous, chunk);
+            Separation chunkSeparation = neighbours ? ChunkJoiner.getSeparation(previous, chunk) : null;
+            if (neighbours && chunkSeparation == null) {
+                text = ChunkJoiner.join(text, chunk);
+            } else {
+                if (previous != null) {
+                    result.add(toPassage(passageChunks, text, separation, chunks));
+                }
+                passageChunks = new ArrayList<>();
+                text = chunk.content();
+                separation = chunkSeparation;
+            }
+            passageChunks.add(chunk);
+        }
+        if (!passageChunks.isEmpty()) {
+            result.add(toPassage(passageChunks, text, separation, chunks));
+        }
+        return result;
+    }
+
+    private static boolean areNeighbours(Context previous, Context chunk)
+    {
+        return previous.chunkIndex() != null && chunk.chunkIndex() != null
+            && chunk.chunkIndex() == previous.chunkIndex() + 1;
+    }
+
+    private static JoinedPassage toPassage(List<Context> passageChunks, String text, Separation separation,
+        List<Context> chunks)
+    {
+        Context best = passageChunks.stream().min(Comparator.comparingInt(chunks::indexOf)).orElseThrow();
+        Context first = passageChunks.get(0);
+        Context passage = new Context(first.collectionId(), first.documentId(), first.language(), first.url(), text,
+            best.similarityScore(), null, first.chunkIndex(), first.prefixLength(), null);
+        return new JoinedPassage(passage, List.copyOf(passageChunks), separation, chunks.indexOf(best));
+    }
+}

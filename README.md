@@ -25,6 +25,7 @@ yet):
 | [LLMAI-233](https://jira.xwiki.org/browse/LLMAI-233) | Improvement | Search results and RAG context contain each page once, in the language of the request |
 | [LLMAI-242](https://jira.xwiki.org/browse/LLMAI-242) | New Feature | Trace of the context search: a *Test the search* form on the model page and a search trace under each chat answer |
 | [LLMAI-244](https://jira.xwiki.org/browse/LLMAI-244) | New Feature | Delegated MCP access: a separate MCP endpoint acts as an AI user, limited to the rights of the requesting user (extension *MCP Server - Delegated Access*, configured in `xwiki.properties`) |
+| [LLMAI-246](https://jira.xwiki.org/browse/LLMAI-246) | Improvement | The context search limits count pages, neighbouring chunks of a page are joined without their overlap, and the length of the search results can be limited |
 | LLMAI-TBD | Task | *Add functional, page and JavaScript unit tests*: functional tests (Docker), page tests and JavaScript unit tests |
 | LLMAI-TBD | Improvement | *Restrict which users may use the MCP server*: the MCP configuration can refuse administrators and allow or refuse groups |
 

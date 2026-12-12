@@ -148,7 +148,7 @@ class AiLLMSolrCoreInitializerTest
         verify(this.client, never()).query(any());
 
         // The stored core version is bumped to the current one.
-        assertEquals("121000008", getStoredCoreVersion(false));
+        assertEquals("121000009", getStoredCoreVersion(false));
     }
 
     @Test
@@ -165,7 +165,7 @@ class AiLLMSolrCoreInitializerTest
         order.verify(this.client).query(any());
         // The content_index field is set, the keyword index step is run and the version is bumped.
         verify(this.solrSchemaUtils).setField(eq(this.core), eq("content_index"), eq("text_general"), eq(false));
-        assertEquals("121000008", getStoredCoreVersion(false));
+        assertEquals("121000009", getStoredCoreVersion(false));
     }
 
     @Test
@@ -180,7 +180,7 @@ class AiLLMSolrCoreInitializerTest
         verify(this.client, never()).deleteByQuery(anyString());
         verify(this.marker, never()).set();
         verify(this.client, never()).query(any());
-        assertEquals("121000008", getStoredCoreVersion(false));
+        assertEquals("121000009", getStoredCoreVersion(false));
     }
 
     @Test
@@ -193,7 +193,7 @@ class AiLLMSolrCoreInitializerTest
         verify(this.client, never()).deleteByQuery(anyString());
         verify(this.marker, never()).set();
         verify(this.client, never()).query(any());
-        assertEquals("121000008", getStoredCoreVersion(true));
+        assertEquals("121000009", getStoredCoreVersion(true));
     }
 
     @Test
@@ -213,9 +213,25 @@ class AiLLMSolrCoreInitializerTest
     }
 
     @Test
-    void currentVersionIsNotMigrated() throws Exception
+    void migrationFromTheTranslationsVersionAddsTheFieldsForJoiningChunksWithoutTouchingTheData() throws Exception
     {
         setStoredVersions(121000008L);
+
+        this.initializer.initialize(this.core);
+
+        verify(this.solrSchemaUtils).setField(eq(this.core), eq("prefixLength"), eq("pint"), eq(false));
+        verify(this.solrSchemaUtils).setField(eq(this.core), eq("overlapLength"), eq("pint"), eq(false));
+        verify(this.solrSchemaUtils).setField(eq(this.core), eq("separator"), eq("string"), eq(false));
+        verify(this.client, never()).deleteByQuery(anyString());
+        verify(this.marker, never()).set();
+        verify(this.client, never()).query(any());
+        assertEquals("121000009", getStoredCoreVersion(false));
+    }
+
+    @Test
+    void currentVersionIsNotMigrated() throws Exception
+    {
+        setStoredVersions(121000009L);
 
         this.initializer.initialize(this.core);
 

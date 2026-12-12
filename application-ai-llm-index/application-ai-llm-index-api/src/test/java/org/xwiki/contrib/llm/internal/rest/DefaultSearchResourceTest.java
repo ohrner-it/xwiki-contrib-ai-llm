@@ -93,7 +93,7 @@ class DefaultSearchResourceTest
     void searchWithoutLocaleForwardsNullLocaleAndRestoresWiki() throws XWikiRestException, IndexException
     {
         List<Context> results = List.of(new Context("col1", "doc1", null, null, "Some content", 0.9, null));
-        when(this.collectionManager.hybridSearch(QUERY, COLLECTIONS, new HybridSearchParameters(3, 5, null, 0)))
+        when(this.collectionManager.hybridSearch(QUERY, COLLECTIONS, new HybridSearchParameters(3, 5, null, 0, false)))
             .thenReturn(results);
 
         List<Context> actual = this.searchResource.search(WIKI, QUERY, COLLECTIONS, 5, 3, null, null);
@@ -112,7 +112,8 @@ class DefaultSearchResourceTest
         // until LLMAI-163, silently letting the keyword budget drive the KNN topK and vice versa.
         this.searchResource.search(WIKI, QUERY, COLLECTIONS, 5, 3, null, null);
 
-        verify(this.collectionManager).hybridSearch(QUERY, COLLECTIONS, new HybridSearchParameters(3, 5, null, 0));
+        verify(this.collectionManager).hybridSearch(QUERY, COLLECTIONS,
+            new HybridSearchParameters(3, 5, null, 0, false));
     }
 
     @Test
@@ -120,7 +121,8 @@ class DefaultSearchResourceTest
     {
         this.searchResource.search(WIKI, QUERY, COLLECTIONS, 5, 3, "   ", null);
 
-        verify(this.collectionManager).hybridSearch(QUERY, COLLECTIONS, new HybridSearchParameters(3, 5, null, 0));
+        verify(this.collectionManager).hybridSearch(QUERY, COLLECTIONS,
+            new HybridSearchParameters(3, 5, null, 0, false));
     }
 
     @Test
@@ -129,7 +131,7 @@ class DefaultSearchResourceTest
         this.searchResource.search(WIKI, QUERY, COLLECTIONS, 5, 3, "fr", null);
 
         verify(this.collectionManager).hybridSearch(QUERY, COLLECTIONS,
-            new HybridSearchParameters(3, 5, Locale.FRENCH, 0));
+            new HybridSearchParameters(3, 5, Locale.FRENCH, 0, false));
     }
 
     @Test
@@ -182,7 +184,8 @@ class DefaultSearchResourceTest
     {
         this.searchResource.search(WIKI, QUERY, COLLECTIONS, 5, 3, null, " 0.7 ");
 
-        verify(this.collectionManager).hybridSearch(QUERY, COLLECTIONS, new HybridSearchParameters(3, 5, null, 0.7));
+        verify(this.collectionManager).hybridSearch(QUERY, COLLECTIONS,
+            new HybridSearchParameters(3, 5, null, 0.7, false));
     }
 
     @Test
@@ -190,7 +193,8 @@ class DefaultSearchResourceTest
     {
         this.searchResource.search(WIKI, QUERY, COLLECTIONS, 5, 3, null, "");
 
-        verify(this.collectionManager).hybridSearch(QUERY, COLLECTIONS, new HybridSearchParameters(3, 5, null, 0));
+        verify(this.collectionManager).hybridSearch(QUERY, COLLECTIONS,
+            new HybridSearchParameters(3, 5, null, 0, false));
     }
 
     @ParameterizedTest

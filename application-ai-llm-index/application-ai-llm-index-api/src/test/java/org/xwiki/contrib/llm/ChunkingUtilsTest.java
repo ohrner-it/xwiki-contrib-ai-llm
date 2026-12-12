@@ -19,6 +19,7 @@
  */
 package org.xwiki.contrib.llm;
 
+import java.util.Arrays;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
@@ -32,6 +33,7 @@ import org.junit.jupiter.api.extension.RegisterExtension;
 import org.mockito.Mock;
 import org.xwiki.component.manager.ComponentLookupException;
 import org.xwiki.component.manager.ComponentManager;
+import org.xwiki.contrib.llm.openai.Context.Continuation;
 import org.xwiki.test.LogLevel;
 import org.xwiki.test.junit5.LogCaptureExtension;
 import org.xwiki.test.junit5.mockito.ComponentTest;
@@ -133,7 +135,8 @@ class ChunkingUtilsTest
     void chunkDocumentTurnsTheTextsOfTheCollectionsChunkingMethodIntoChunks() throws Exception
     {
         when(this.chunkingMethod.chunk(this.collection, this.document))
-            .thenReturn(List.of(new ChunkText("First text", 0, 10), new ChunkText("Second text", 8, 19)));
+            .thenReturn(List.of(ChunkText.notContinuing("First text", 0, 0, 10),
+                ChunkText.notContinuing("Second text", 0, 8, 19)));
 
         List<Chunk> chunks = this.chunkingUtils.chunkDocument(this.collection, this.document);
 
@@ -146,7 +149,8 @@ class ChunkingUtilsTest
     void chunksCarryTheTranslationFieldsOfTheirDocument() throws Exception
     {
         when(this.chunkingMethod.chunk(this.collection, this.document))
-            .thenReturn(List.of(new ChunkText("First text", 0, 10), new ChunkText("Second text", 8, 19)));
+            .thenReturn(List.of(ChunkText.notContinuing("First text", 0, 0, 10),
+                ChunkText.notContinuing("Second text", 0, 8, 19)));
         when(this.document.isTranslation()).thenReturn(true);
         when(this.document.getTranslationLocales()).thenReturn(List.of(Locale.GERMAN, Locale.ENGLISH));
 
@@ -159,10 +163,25 @@ class ChunkingUtilsTest
     }
 
     @Test
+    void chunksCarryThePrefixAndTheContinuationOfTheirText() throws Exception
+    {
+        Continuation continuation = new Continuation("", 2);
+        when(this.chunkingMethod.chunk(this.collection, this.document)).thenReturn(
+            List.of(ChunkText.notContinuing("Page\n\nFirst text", 6, 0, 10),
+                new ChunkText("Page\n\ntext and more", 6, continuation, 6, 19)));
+
+        List<Chunk> chunks = this.chunkingUtils.chunkDocument(this.collection, this.document);
+
+        assertEquals(List.of(6, 6), chunks.stream().map(Chunk::getPrefixLength).toList());
+        assertEquals(Arrays.asList(null, continuation), chunks.stream().map(Chunk::getContinuation).toList());
+    }
+
+    @Test
     void chunkDocumentWithoutCollectionReturnsTheChunksByIndex() throws Exception
     {
         when(this.chunkingMethod.chunk(this.collection, this.document))
-            .thenReturn(List.of(new ChunkText("First text", 0, 10), new ChunkText("Second text", 8, 19)));
+            .thenReturn(List.of(ChunkText.notContinuing("First text", 0, 0, 10),
+                ChunkText.notContinuing("Second text", 0, 8, 19)));
 
         Map<Integer, Chunk> chunks = this.chunkingUtils.chunkDocument(this.document);
 

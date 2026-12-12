@@ -26,6 +26,7 @@ import java.util.Comparator;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
+import java.util.Objects;
 import java.util.TreeMap;
 import java.util.stream.Collectors;
 
@@ -50,6 +51,7 @@ import org.xwiki.contrib.llm.internal.AiLLMSolrCoreInitializer;
 import org.xwiki.contrib.llm.internal.InternalDocumentStore;
 import org.xwiki.contrib.llm.internal.KeywordQuery;
 import org.xwiki.contrib.llm.openai.Context;
+import org.xwiki.contrib.llm.openai.Context.Continuation;
 import org.xwiki.search.solr.Solr;
 import org.xwiki.search.solr.SolrException;
 import org.xwiki.search.solr.SolrUtils;
@@ -163,6 +165,15 @@ public class SolrConnector
         solrDocument.addField(AiLLMSolrCoreInitializer.FIELD_STORE_HINT, chunk.getStoreHint());
         solrDocument.addField(AiLLMSolrCoreInitializer.FIELD_CONTENT, chunk.getContent());
         solrDocument.addField(AiLLMSolrCoreInitializer.FIELD_CONTENT_INDEX, chunk.getContent());
+        solrDocument.addField(AiLLMSolrCoreInitializer.FIELD_PREFIX_LENGTH, chunk.getPrefixLength());
+        if (chunk.getContinuation() != null) {
+            solrDocument.addField(AiLLMSolrCoreInitializer.FIELD_OVERLAP_LENGTH,
+                chunk.getContinuation().overlapLength());
+            // See the stored format of the separator in AiLLMSolrCoreInitializer#FIELD_SEPARATOR.
+            if (!chunk.getContinuation().separator().isEmpty()) {
+                solrDocument.addField(AiLLMSolrCoreInitializer.FIELD_SEPARATOR, chunk.getContinuation().separator());
+            }
+        }
         double[] embeddings = chunk.getEmbeddings();
         // The embeddings could be null if we got an error and want to store the error.
         if (embeddings != null) {
@@ -333,6 +344,8 @@ public class SolrConnector
         );
         result.setWiki((String) solrDocument.getFieldValue(AiLLMSolrCoreInitializer.FIELD_WIKI));
         result.setChunkIndex((Integer) solrDocument.getFieldValue(AiLLMSolrCoreInitializer.FIELD_INDEX));
+        result.setPrefixLength((Integer) solrDocument.getFieldValue(AiLLMSolrCoreInitializer.FIELD_PREFIX_LENGTH));
+        result.setContinuation(getContinuation(solrDocument));
         result.setErrorMessage((String) solrDocument.getFieldValue(AiLLMSolrCoreInitializer.FIELD_ERROR_MESSAGE));
         result.setStoreHint((String) solrDocument.getFieldValue(AiLLMSolrCoreInitializer.FIELD_STORE_HINT));
         result.setTranslation(
@@ -537,6 +550,9 @@ public class SolrConnector
                             AiLLMSolrCoreInitializer.FIELD_POS_FIRST_CHAR,
                             AiLLMSolrCoreInitializer.FIELD_POS_LAST_CHAR,
                             AiLLMSolrCoreInitializer.FIELD_CONTENT,
+                            AiLLMSolrCoreInitializer.FIELD_PREFIX_LENGTH,
+                            AiLLMSolrCoreInitializer.FIELD_OVERLAP_LENGTH,
+                            AiLLMSolrCoreInitializer.FIELD_SEPARATOR,
                             FIELD_SCORE,
                             AiLLMSolrCoreInitializer.FIELD_VECTOR
                             );
@@ -919,6 +935,9 @@ public class SolrConnector
                         AiLLMSolrCoreInitializer.FIELD_POS_FIRST_CHAR,
                         AiLLMSolrCoreInitializer.FIELD_POS_LAST_CHAR,
                         AiLLMSolrCoreInitializer.FIELD_CONTENT,
+                        AiLLMSolrCoreInitializer.FIELD_PREFIX_LENGTH,
+                        AiLLMSolrCoreInitializer.FIELD_OVERLAP_LENGTH,
+                        AiLLMSolrCoreInitializer.FIELD_SEPARATOR,
                         FIELD_SCORE);
     }
 
@@ -951,6 +970,17 @@ public class SolrConnector
             + PARENTHESIS_CLOSE;
     }
 
+    /**
+     * @return the continuation stored with a chunk, or {@code null} when it does not continue the chunk before it or
+     *     was indexed before continuations were stored
+     */
+    private static Continuation getContinuation(SolrDocument document)
+    {
+        Integer overlapLength = (Integer) document.getFieldValue(AiLLMSolrCoreInitializer.FIELD_OVERLAP_LENGTH);
+        return overlapLength == null ? null : new Continuation(
+            Objects.toString(document.getFieldValue(AiLLMSolrCoreInitializer.FIELD_SEPARATOR), ""), overlapLength);
+    }
+
     private List<Context> collectResults(SolrDocumentList documents, boolean includeVector)
     {
         //noinspection unchecked
@@ -964,7 +994,10 @@ public class SolrConnector
                 document.getFieldValue(FIELD_SCORE) instanceof Number numericScore
                     ? numericScore.doubleValue()
                     : Double.parseDouble(String.valueOf(document.getFieldValue(FIELD_SCORE))),
-                includeVector ? (List<Float>) document.getFieldValue(AiLLMSolrCoreInitializer.FIELD_VECTOR) : null
+                includeVector ? (List<Float>) document.getFieldValue(AiLLMSolrCoreInitializer.FIELD_VECTOR) : null,
+                (Integer) document.getFieldValue(AiLLMSolrCoreInitializer.FIELD_INDEX),
+                (Integer) document.getFieldValue(AiLLMSolrCoreInitializer.FIELD_PREFIX_LENGTH),
+                getContinuation(document)
             ))
             .toList();
     }

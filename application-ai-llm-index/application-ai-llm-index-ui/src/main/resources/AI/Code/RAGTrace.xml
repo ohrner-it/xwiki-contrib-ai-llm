@@ -145,14 +145,17 @@
     'ui.noCollection',
     'ui.step.queries',
     'ui.step.merged',
+    'ui.step.searchResults',
     'ui.step.messages',
     'ui.summary.queries',
     'ui.summary.off',
     'ui.summary.keywordNoTerms',
     'ui.summary.hits',
     'ui.summary.belowMinimum',
+    'ui.summary.pageLimit',
     'ui.summary.hidden',
     'ui.summary.merged',
+    'ui.summary.searchResults',
     'ui.summary.messages',
     'ui.queries.embedded',
     'ui.queries.keywordQuery',
@@ -162,9 +165,24 @@
     'ui.disabled',
     'ui.noResults',
     'ui.belowMinimum',
+    'ui.pageLimit',
     'ui.similarityNote',
     'ui.bm25Note',
     'ui.mergedNote',
+    'ui.searchResultsNote',
+    'ui.maxLength',
+    'ui.noMaxLength',
+    'ui.overrun',
+    'ui.pageScore',
+    'ui.chunks',
+    'ui.leftOutChunks',
+    'ui.use.USED',
+    'ui.use.CUT',
+    'ui.use.LEFT_OUT',
+    'ui.separation.NOT_INDEXED_FOR_JOINING',
+    'ui.separation.NOT_CONTINUED',
+    'ui.separation.DIFFERENT_PREFIX',
+    'ui.column.passage',
     'ui.messagesNote',
     'ui.contribution',
     'ui.short.semantic',
@@ -188,6 +206,9 @@
  */
 define('xwiki-llm-rag-trace', ['xwiki-l10n!xwiki-llm-rag-trace-messages'], function(l10n) {
   'use strict';
+
+  // Why a hit of a search is not used, by the value of its 'left_out' field.
+  const LEFT_OUT_REASONS = { BELOW_MINIMUM_SCORE: 'ui.belowMinimum', PAGE_LIMIT: 'ui.pageLimit' };
 
   // A chunk with more lines or characters is shortened until the user expands it. The style sheet shows the same
   // number of lines (@llm-rag-trace-chunk-lines).
@@ -344,7 +365,7 @@ define('xwiki-llm-rag-trace', ['xwiki-l10n!xwiki-llm-rag-trace-messages'], funct
       semantic.appendChild(paragraph(l10n.get('ui.disabled')));
     } else {
       semantic.appendChild(paragraph(l10n.get('ui.queries.semanticLimits', parameters.limit_semantic_similarity,
-        parameters.min_semantic_score), 'xHint'));
+        semanticSearch.candidates, parameters.min_semantic_score), 'xHint'));
       semanticSearch.queries.forEach(query =&gt; {
         semantic.appendChild(paragraph(l10n.get('ui.queries.embedded', query.embedding_model,
           query.collections.join(', '))));
@@ -357,7 +378,8 @@ define('xwiki-llm-rag-trace', ['xwiki-l10n!xwiki-llm-rag-trace-messages'], funct
     if (!keywordSearch) {
       keyword.appendChild(paragraph(l10n.get('ui.disabled')));
     } else {
-      keyword.appendChild(paragraph(l10n.get('ui.queries.keywordLimit', parameters.limit_keyword_search), 'xHint'));
+      keyword.appendChild(paragraph(l10n.get('ui.queries.keywordLimit', parameters.limit_keyword_search,
+        keywordSearch.candidates), 'xHint'));
       if (keywordSearch.query === '') {
         keyword.appendChild(paragraph(l10n.get('ui.queries.noTerms')));
       } else {
@@ -385,9 +407,13 @@ define('xwiki-llm-rag-trace', ['xwiki-l10n!xwiki-llm-rag-trace-messages'], funct
       return l10n.get('ui.summary.off');
     }
     const parts = [l10n.get('ui.summary.hits', search.results.length)];
-    const belowMinimum = search.results.filter(hit =&gt; hit.below_minimum_score).length;
+    const belowMinimum = search.results.filter(hit =&gt; hit.left_out === 'BELOW_MINIMUM_SCORE').length;
     if (belowMinimum &gt; 0) {
       parts.push(l10n.get('ui.summary.belowMinimum', belowMinimum));
+    }
+    const pageLimit = search.results.filter(hit =&gt; hit.left_out === 'PAGE_LIMIT').length;
+    if (pageLimit &gt; 0) {
+      parts.push(l10n.get('ui.summary.pageLimit', pageLimit));
     }
     if (search.hidden_results &gt; 0) {
       parts.push(l10n.get('ui.summary.hidden', search.hidden_results));
@@ -398,7 +424,7 @@ define('xwiki-llm-rag-trace', ['xwiki-l10n!xwiki-llm-rag-trace-messages'], funct
   /**
    * The results of the semantic or the keyword search ('kind'), which is null when it was not performed.
    */
-  function renderSearchResults(number, kind, search) {
+  function renderHits(number, kind, search) {
     const children = [];
     if (!search) {
       children.push(paragraph(l10n.get('ui.disabled')));
@@ -411,10 +437,10 @@ define('xwiki-llm-rag-trace', ['xwiki-l10n!xwiki-llm-rag-trace-messages'], funct
         l10n.get(semantic ? 'ui.column.similarity' : 'ui.column.bm25'),
         l10n.get('ui.column.page'), l10n.get('ui.column.chunk')], search.results.map((hit, index) =&gt; {
         const score = element('div', null, formatNumber(hit.context.similarity_score));
-        if (hit.below_minimum_score) {
-          score.appendChild(element('div', 'xHint', l10n.get('ui.belowMinimum')));
+        if (hit.left_out) {
+          score.appendChild(element('div', 'xHint', l10n.get(LEFT_OUT_REASONS[hit.left_out])));
         }
-        return row(hit.below_minimum_score ? 'llm-rag-trace-below-minimum' : null, cell(index + 1),
+        return row(hit.left_out ? 'llm-rag-trace-left-out' : null, cell(index + 1),
           cell(score, 'llm-rag-trace-score'), pageCell(hit.context), cell(chunkBlock(hit.context.content)));
       })));
     }
@@ -465,8 +491,73 @@ define('xwiki-llm-rag-trace', ['xwiki-l10n!xwiki-llm-rag-trace-messages'], funct
         cell(scoreBar(result, maximumScore), 'llm-rag-trace-score'), pageCell(result.context),
         cell(chunkBlock(result.context.content))))));
     }
-    return step(4, l10n.get('ui.step.merged'), l10n.get('ui.summary.merged', search.results.length), true,
-      ...children);
+    return step(4, l10n.get('ui.step.merged'),
+      l10n.get('ui.summary.merged', (search.pages || []).length, search.results.length), false, ...children);
+  }
+
+  function pageKey(page) {
+    return JSON.stringify([page.collection_id, page.document_id]);
+  }
+
+  /**
+   * The chunks of a passage, by their position in the page, and why the passage is not joined to the one before.
+   */
+  function passageDetails(passage) {
+    const details = element('div', 'xHint');
+    details.appendChild(element('div', 'llm-rag-trace-passage-chunks',
+      l10n.get('ui.chunks', passage.chunks.map(chunk =&gt; chunk.chunk_index).join(', '))));
+    if (passage.separation) {
+      details.appendChild(element('div', null, l10n.get('ui.separation.' + passage.separation)));
+    }
+    let use = l10n.get('ui.use.' + passage.use);
+    if (passage.use === 'CUT') {
+      use = l10n.get('ui.use.CUT', passage.sent_length, passage.context.content.length);
+    }
+    details.appendChild(element('div', 'llm-rag-trace-use')).appendChild(element('strong', null, use));
+    return details;
+  }
+
+  /**
+   * The search results in the context prompt: the pages with their passages, and what was left out.
+   */
+  function renderSearchResults(number, searchResults, search) {
+    const children = [paragraph(l10n.get('ui.searchResultsNote', searchResults.max_chunks_per_page), 'xHint')];
+    if (searchResults.max_length === null) {
+      children.push(paragraph(l10n.get('ui.noMaxLength', searchResults.length)));
+    } else {
+      children.push(paragraph(l10n.get('ui.maxLength', searchResults.max_length, searchResults.length)));
+      if (searchResults.length &gt; searchResults.max_length) {
+        children.push(paragraph(l10n.get('ui.overrun'), 'box warningmessage'));
+      }
+    }
+    const passages = searchResults.pages.flatMap(page =&gt; page.passages);
+    if (passages.length === 0) {
+      children.push(paragraph(l10n.get('ui.noResults')));
+    } else {
+      const pageResults = new Map((search.pages || []).map(page =&gt; [pageKey(page), page]));
+      const maximumScore = Math.max(...(search.pages || []).map(page =&gt; page.score), 0);
+      const rows = [];
+      searchResults.pages.forEach((page, pageIndex) =&gt; {
+        const pageResult = pageResults.get(pageKey(page));
+        page.passages.forEach((passage, passageIndex) =&gt; {
+          const passageCell = cell(chunkBlock(passage.context.content));
+          passageCell.appendChild(passageDetails(passage));
+          const cells = passageIndex === 0 ? [cell(pageIndex + 1),
+            cell(pageResult &amp;&amp; maximumScore &gt; 0 ? scoreBar(pageResult, maximumScore) : '', 'llm-rag-trace-score'),
+            pageCell(passage.context)] : [cell(''), cell(''), cell('')];
+          rows.push(row(passage.use === 'LEFT_OUT' ? 'llm-rag-trace-left-out' : null, ...cells, passageCell));
+        });
+        if (page.left_out_chunks.length &gt; 0) {
+          rows.push(row('llm-rag-trace-left-out', cell(''), cell(''), cell(''), cell(l10n.get('ui.leftOutChunks',
+            searchResults.max_chunks_per_page, page.left_out_chunks.map(chunk =&gt; chunk.chunk_index).join(', ')))));
+        }
+      });
+      children.push(table([l10n.get('ui.column.rank'), l10n.get('ui.pageScore'), l10n.get('ui.column.page'),
+        l10n.get('ui.column.passage')], rows));
+    }
+    const used = passages.filter(passage =&gt; passage.use !== 'LEFT_OUT').length;
+    return step(number, l10n.get('ui.step.searchResults'),
+      l10n.get('ui.summary.searchResults', used, passages.length, searchResults.length), true, ...children);
   }
 
   function renderMessages(number, messages) {
@@ -492,9 +583,10 @@ define('xwiki-llm-rag-trace', ['xwiki-l10n!xwiki-llm-rag-trace-messages'], funct
   function renderTrace(trace, chat) {
     const container = element('div', 'llm-rag-trace');
     const search = trace.search;
-    if (chat &amp;&amp; chat.context &amp;&amp; search) {
+    if (chat &amp;&amp; chat.context &amp;&amp; trace.search_results) {
+      // The answer lists the passages sent to the model.
       const received = chat.context.map(contextKey).join('\n');
-      const traced = search.results.map(result =&gt; contextKey(result.context)).join('\n');
+      const traced = trace.search_results.sent.map(contextKey).join('\n');
       if (received !== traced) {
         container.appendChild(paragraph(l10n.get('ui.mismatch'), 'box warningmessage'));
       }
@@ -506,11 +598,12 @@ define('xwiki-llm-rag-trace', ['xwiki-l10n!xwiki-llm-rag-trace-messages'], funct
         'box warningmessage'));
     } else if (searched) {
       container.appendChild(renderQueries(search));
-      container.appendChild(renderSearchResults(2, 'semantic', search.semantic_search));
-      container.appendChild(renderSearchResults(3, 'keyword', search.keyword_search));
+      container.appendChild(renderHits(2, 'semantic', search.semantic_search));
+      container.appendChild(renderHits(3, 'keyword', search.keyword_search));
       container.appendChild(renderMerged(search));
+      container.appendChild(renderSearchResults(5, trace.search_results, search));
     }
-    container.appendChild(renderMessages(searched ? 5 : 1, trace.messages));
+    container.appendChild(renderMessages(searched ? 6 : 1, trace.messages));
     return container;
   }
 
@@ -518,7 +611,8 @@ define('xwiki-llm-rag-trace', ['xwiki-l10n!xwiki-llm-rag-trace-messages'], funct
    * Trace the RAG filter of a model for a chat request.
    *
    * @param {object} request the model ('model'), the messages of the chat request ('messages') and optionally other
-   *     search parameters ('limit_semantic_results', 'limit_keyword_results', 'min_semantic_score')
+   *     search parameters ('limit_semantic_results', 'limit_keyword_results', 'min_semantic_score',
+   *     'max_search_results_length')
    * @return {Promise&lt;object&gt;} the trace; rejected with an error whose message can be displayed
    */
   async function fetchTrace(request) {
@@ -570,7 +664,7 @@ define('xwiki-llm-rag-trace', ['xwiki-l10n!xwiki-llm-rag-trace-messages'], funct
 
   /**
    * @param {object} request the chat completion request of an answer
-   * @param {Array} context the search results the chat received with the answer
+   * @param {Array} context the context the chat received with the answer: the passages sent to the model
    * @return {HTMLElement} a closed panel that traces the request when it is opened the first time
    */
   function createChatPanel(request, context) {
@@ -941,7 +1035,7 @@ define('xwiki-llm-rag-trace', ['xwiki-l10n!xwiki-llm-rag-trace-messages'], funct
     width: 11em;
   }
 
-  .llm-rag-trace-below-minimum {
+  .llm-rag-trace-left-out {
     color: @text-muted;
   }
 
