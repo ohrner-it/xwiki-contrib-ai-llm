@@ -128,7 +128,6 @@ llm.rag.trace.form.status.done=Search finished.
 llm.rag.trace.ui.summary.off=off
 llm.rag.trace.ui.networkError=The wiki could not be reached. Check the network connection and try again.
 llm.rag.trace.ui.unexpectedError=The trace could not be displayed. The browser console has the details.
-llm.rag.trace.ui.column.position=Position
 llm.rag.trace.error.INVALID_REQUEST=The request must name a model and contain the messages of a chat request.
 llm.rag.trace.error.FORBIDDEN_MODEL=Tracing the search of the model {0} requires edit right on its page.
 llm.rag.trace.error.NO_FILTER=The model {0} has no active context configuration: it has no collection, or an invalid configuration.

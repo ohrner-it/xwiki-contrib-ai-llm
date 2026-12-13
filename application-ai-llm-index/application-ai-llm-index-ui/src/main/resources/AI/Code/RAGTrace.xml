@@ -192,7 +192,6 @@
     'ui.short.semantic',
     'ui.short.keyword',
     'ui.column.rank',
-    'ui.column.position',
     'ui.column.similarity',
     'ui.column.bm25',
     'ui.column.rrf',
@@ -458,7 +457,7 @@ define('xwiki-llm-rag-trace', ['xwiki-l10n!xwiki-llm-rag-trace-messages'], funct
     } else {
       const semantic = kind === 'semantic';
       children.push(paragraph(l10n.get(semantic ? 'ui.similarityNote' : 'ui.bm25Note'), 'xHint'));
-      children.push(table([l10n.get('ui.column.position'),
+      children.push(table([l10n.get('ui.column.rank'),
         l10n.get(semantic ? 'ui.column.similarity' : 'ui.column.bm25'),
         l10n.get('ui.column.page'), l10n.get('ui.column.chunk')], search.results.map((hit, index) =&gt; {
         const score = element('div', null, formatNumber(hit.context.similarity_score));
