@@ -43,7 +43,6 @@ import com.xpn.xwiki.objects.BaseObject;
 import com.xpn.xwiki.objects.classes.DBListClass;
 
 import static org.hamcrest.MatcherAssert.assertThat;
-import static org.hamcrest.Matchers.containsString;
 import static org.hamcrest.Matchers.in;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
@@ -67,18 +66,19 @@ class RAGChatRequestFilterSheetPageTest extends PageTest
     private static final DocumentReference SHEET =
         new DocumentReference("xwiki", CODE_SPACE, "RAGChatRequestFilterSheet");
 
+    private static final DocumentReference DISPLAYER =
+        new DocumentReference("xwiki", CODE_SPACE, "TextWithDefaultDisplayer");
+
     private static final DocumentReference FILTER_CLASS =
         new DocumentReference("xwiki", CODE_SPACE, "RAGChatRequestFilterClass");
 
     private static final DocumentReference MODEL = new DocumentReference("xwiki", List.of("AI", "Models"), "Test");
 
-    private static final String CONTEXT_PROMPT = "contextPrompt";
+    private static final String FIELD = "AI.Code.RAGChatRequestFilterClass_0_";
 
     private static final String DEFAULT_CONTEXT_PROMPT = "Answer with:\n{{search_results}}";
 
     private static final String DEFAULT_CHUNK_TEMPLATE = "<document>{{content}}</document>";
-
-    private static final String FIELD = "AI.Code.RAGChatRequestFilterClass_0_";
 
     private static final List<String> PROPERTIES = List.of("collections", "maxResults", "minSemanticScore",
         "maxKeywordResults", "maxSearchResultsLength", "rewriteQuestions", "rewriteReasoningEffort", "contextPrompt",
@@ -100,6 +100,7 @@ class RAGChatRequestFilterSheetPageTest extends PageTest
         when(collectionManagerService.getDefaultChunkTemplate()).thenReturn(DEFAULT_CHUNK_TEMPLATE);
         this.componentManager.registerComponent(ScriptService.class, "collectionManager", collectionManagerService);
         loadPage(FILTER_CLASS);
+        loadPage(DISPLAYER);
         loadPage(SHEET);
     }
 
@@ -110,19 +111,10 @@ class RAGChatRequestFilterSheetPageTest extends PageTest
 
     private Document renderModel(boolean editing, boolean withFilter, boolean hasEdit) throws Exception
     {
-        return renderModel(editing, withFilter, hasEdit, null);
-    }
-
-    private Document renderModel(boolean editing, boolean withFilter, boolean hasEdit, String contextPrompt)
-        throws Exception
-    {
         XWikiDocument model = new XWikiDocument(MODEL);
         if (withFilter) {
             BaseObject filter = model.newXObject(FILTER_CLASS, this.context);
             filter.setIntValue("maxSearchResultsLength", 4000);
-            if (contextPrompt != null) {
-                filter.setLargeStringValue(CONTEXT_PROMPT, contextPrompt);
-            }
         }
         return render(model, editing, hasEdit);
     }
@@ -220,40 +212,6 @@ class RAGChatRequestFilterSheetPageTest extends PageTest
     }
 
     @Test
-    void emptyTextsHaveTheirDefaultAsPlaceholderWhenEditing() throws Exception
-    {
-        Document page = renderModel(true, true);
-
-        Element contextPrompt = page.getElementById(FIELD + CONTEXT_PROMPT);
-        assertEquals(DEFAULT_CONTEXT_PROMPT, contextPrompt.attr("placeholder"));
-        assertEquals("", contextPrompt.val());
-        assertEquals(DEFAULT_CHUNK_TEMPLATE, page.getElementById(FIELD + "chunkTemplate").attr("placeholder"));
-    }
-
-    @Test
-    void textWithAValueKeepsItsDefaultAsPlaceholderWhenEditing() throws Exception
-    {
-        Document page = renderModel(true, true, false, "Be <brief>.\nAnd {{search_results}}");
-
-        // The placeholder shows when the field is cleared.
-        Element contextPrompt = page.getElementById(FIELD + CONTEXT_PROMPT);
-        assertEquals(DEFAULT_CONTEXT_PROMPT, contextPrompt.attr("placeholder"));
-        assertEquals("Be <brief>.\nAnd {{search_results}}", contextPrompt.val());
-        assertEquals(FIELD + CONTEXT_PROMPT, contextPrompt.attr("name"));
-    }
-
-    @Test
-    void textCannotCloseItsFieldOrItsHTMLMacro() throws Exception
-    {
-        String value = "a {{/html}} b </textarea> c </dd> d";
-
-        Document page = renderModel(true, true, false, value);
-
-        assertEquals(value, page.getElementById(FIELD + CONTEXT_PROMPT).val());
-        assertEquals(2, page.select("button[data-default-for]").size());
-    }
-
-    @Test
     void fieldsAreNamedAfterTheNumberOfTheObject() throws Exception
     {
         XWikiDocument model = new XWikiDocument(MODEL);
@@ -269,49 +227,16 @@ class RAGChatRequestFilterSheetPageTest extends PageTest
         for (String field : fields) {
             assertNotNull(page.getElementById(field), field);
         }
-        assertEquals("AI.Code.RAGChatRequestFilterClass_1_" + CONTEXT_PROMPT,
-            page.getElementById("AI.Code.RAGChatRequestFilterClass_1_" + CONTEXT_PROMPT).attr("name"));
     }
 
     @Test
-    void defaultsCanBeCopiedIntoTheFieldsWhenEditing() throws Exception
-    {
-        Document page = renderModel(true, true);
-
-        List<Element> buttons = page.select("button[data-default-for]");
-        assertEquals(List.of(FIELD + CONTEXT_PROMPT, FIELD + "chunkTemplate"),
-            buttons.stream().map(button -> button.attr("data-default-for")).toList());
-        assertEquals(List.of(DEFAULT_CONTEXT_PROMPT, DEFAULT_CHUNK_TEMPLATE),
-            buttons.stream().map(button -> button.attr("data-default")).toList());
-        // Each button names its setting.
-        assertEquals(List.of("llm.rag.filter.contextPrompt.startFromDefault",
-            "llm.rag.filter.chunkTemplate.startFromDefault"), buttons.stream().map(Element::text).toList());
-        for (Element button : buttons) {
-            assertEquals("button", button.attr("type"));
-        }
-    }
-
-    @Test
-    void emptyTextsShowTheirDefaultInView() throws Exception
+    void textsWithADefaultAreDisplayedByTheirProperties() throws Exception
     {
         Document page = renderModel(false, true);
 
-        List<Element> defaults = page.select("dd .llm-rag-default");
+        // The display of the properties shows the defaults of the empty texts (see TextWithDefaultDisplayerPageTest).
         assertEquals(List.of(DEFAULT_CONTEXT_PROMPT, DEFAULT_CHUNK_TEMPLATE),
-            defaults.stream().map(value -> value.selectFirst("pre").wholeText()).toList());
-        for (Element value : defaults) {
-            assertEquals("llm.rag.filter.defaultValue", value.selectFirst(".xHint").text());
-        }
-        assertEquals(0, page.select("button[data-default-for]").size());
-    }
-
-    @Test
-    void textWithAValueShowsNoDefaultInView() throws Exception
-    {
-        Document page = renderModel(false, true, false, "Be brief.");
-
-        assertEquals(1, page.select("dd .llm-rag-default").size());
-        assertThat(page.text(), containsString("Be brief."));
+            page.select("dd .llm-default-value pre").stream().map(Element::wholeText).toList());
     }
 
     @Test

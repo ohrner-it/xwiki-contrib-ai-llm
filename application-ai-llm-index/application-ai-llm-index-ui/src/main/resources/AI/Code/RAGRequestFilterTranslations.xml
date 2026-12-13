@@ -38,7 +38,7 @@
   <hidden>true</hidden>
   <content>llm.rag.filterTitle=Context
 llm.rag.filterDescription=Answer the user's request using context from the configured collections.
-llm.rag.filter.defaultValue=Default:
+llm.textWithDefault.defaultValue=Default:
 llm.rag.filter.contextPrompt.startFromDefault=Start from the default context prompt
 llm.rag.filter.chunkTemplate.startFromDefault=Start from the default chunk template
 AI.Code.RAGChatRequestFilterClass_maxResults=Similarity search: number of pages

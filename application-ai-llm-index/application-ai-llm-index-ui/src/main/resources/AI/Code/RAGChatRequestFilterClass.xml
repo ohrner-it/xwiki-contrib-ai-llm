@@ -48,7 +48,11 @@
     <validationScript/>
     <chunkTemplate>
       <contenttype>PureText</contenttype>
-      <customDisplay/>
+      <customDisplay>{{include reference="AI.Code.TextWithDefaultDisplayer"/}}
+
+{{velocity}}
+#_llmTextWithDefaultDisplayer($services.collectionManager.defaultChunkTemplate 'llm.rag.filter.chunkTemplate.startFromDefault')
+{{/velocity}}</customDisplay>
       <disabled>0</disabled>
       <editor>PureText</editor>
       <hint>AI.Code.RAGChatRequestFilterClass_chunkTemplate_hint</hint>
@@ -100,7 +104,11 @@ and stringprop.id.name='id'</sql>
     </collections>
     <contextPrompt>
       <contenttype>PureText</contenttype>
-      <customDisplay/>
+      <customDisplay>{{include reference="AI.Code.TextWithDefaultDisplayer"/}}
+
+{{velocity}}
+#_llmTextWithDefaultDisplayer($services.collectionManager.defaultContextPrompt 'llm.rag.filter.contextPrompt.startFromDefault')
+{{/velocity}}</customDisplay>
       <disabled>0</disabled>
       <editor>PureText</editor>
       <hint>AI.Code.RAGChatRequestFilterClass_contextPrompt_hint</hint>
