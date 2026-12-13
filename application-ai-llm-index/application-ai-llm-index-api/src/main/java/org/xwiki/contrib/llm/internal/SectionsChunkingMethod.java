@@ -20,14 +20,11 @@
 package org.xwiki.contrib.llm.internal;
 
 import java.util.List;
-import java.util.Locale;
 
 import javax.inject.Inject;
 import javax.inject.Named;
 import javax.inject.Singleton;
 
-import org.apache.commons.lang3.LocaleUtils;
-import org.apache.commons.lang3.StringUtils;
 import org.xwiki.component.annotation.Component;
 import org.xwiki.contrib.llm.ChunkText;
 import org.xwiki.contrib.llm.ChunkingMethod;
@@ -62,21 +59,8 @@ public class SectionsChunkingMethod implements ChunkingMethod
     public List<ChunkText> chunk(Collection collection, Document document)
     {
         SectionPacker packer = new SectionPacker(this.renderer, document.getBreadcrumb(),
-            collection.getChunkingMaxSize(), collection.getChunkingOverlapOffset(), getLocale(document));
+            collection.getChunkingMaxSize(), collection.getChunkingOverlapOffset(),
+            TextSplitter.getLocale(document.getLanguage()));
         return packer.pack(DocumentSections.of(document.getIndexableXDOM(), this.renderer));
-    }
-
-    /**
-     * @return the language of the document, used to find the ends of sentences; the rules of the root locale, which
-     *     work for most languages, when the language is unknown
-     */
-    private static Locale getLocale(Document document)
-    {
-        String language = document.getLanguage();
-        try {
-            return StringUtils.isBlank(language) ? Locale.ROOT : LocaleUtils.toLocale(language);
-        } catch (IllegalArgumentException e) {
-            return Locale.ROOT;
-        }
     }
 }

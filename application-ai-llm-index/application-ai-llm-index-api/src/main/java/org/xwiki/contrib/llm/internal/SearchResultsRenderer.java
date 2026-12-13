@@ -19,6 +19,7 @@
  */
 package org.xwiki.contrib.llm.internal;
 
+import java.text.BreakIterator;
 import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.HashMap;
@@ -39,16 +40,25 @@ import org.xwiki.contrib.llm.rest.RAGTrace.Use;
  * Renders the passages found by a search as the search results of the context prompt, each passage with the chunk
  * template, within the maximum length of the search results.
  * <p>
- * The passages are chosen by rank: the pages in their order, the passages of a page by their best chunk. As many
- * passages are taken as fit into the maximum length, in this order, so the passages of lower-ranked pages are left out
- * first. When the best passage alone is too long, its start is taken. The chosen passages are rendered page by page,
- * the passages of a page in the order of the page.
+ * The passages are chosen in the order of their rank: the pages in their order, the passages of a page by their best
+ * chunk. Each passage that fits into the maximum length is chosen whole. A passage that does not fit is cut to the
+ * room left for it when that is at least {@link #MIN_CUT_LENGTH} characters, at the end of a paragraph, line, sentence
+ * or word where possible, and left out otherwise; later passages can still be chosen. When no passage fits, the best
+ * one is cut to fit. The chosen passages are rendered page by page, the passages of a page in the order of the page.
  *
  * @version $Id$
  * @since 1.0.2
  */
 final class SearchResultsRenderer
 {
+    /**
+     * The smallest number of characters left within the maximum length for which a passage that does not fit is cut
+     * rather than left out. 500 characters are about 120 to 170 tokens of a European language, a paragraph of three to
+     * five sentences: the shortest start of a passage that is still useful on its own. Less than that would be a
+     * sentence or two torn out of their context; the room is better left to a later, shorter passage.
+     */
+    static final int MIN_CUT_LENGTH = 500;
+
     private static final String NO_RESULTS = "No similar content found.";
 
     private static final String URL_PLACEHOLDER = "{{url}}";
@@ -58,6 +68,13 @@ final class SearchResultsRenderer
     private static final String CONTENT_PLACEHOLDER = "{{content}}";
 
     private static final String NL = "\n";
+
+    /**
+     * Stands for the content of a passage when measuring the room left for it. Like the content of a cut passage, which
+     * has no whitespace at its end, it does not end with a line break, so {@link #renderResult(int, String, String)}
+     * adds the same line break after it.
+     */
+    private static final String ROOM_PLACEHOLDER = "x";
 
     /**
      * The search results.
@@ -99,7 +116,7 @@ final class SearchResultsRenderer
      */
     Rendering render(List<PagePassages> pages)
     {
-        // The content of each chosen passage, cut for the cut one.
+        // The content of each chosen passage, cut for the cut ones.
         Map<JoinedPassage, String> chosen = choose(pages);
 
         List<Page> tracedPages = new ArrayList<>();
@@ -120,30 +137,51 @@ final class SearchResultsRenderer
         }
         String text = sent.isEmpty() ? NO_RESULTS : renderResults(sent);
         return new Rendering(text, new SearchResults(this.maxLength, text.length(),
-            ContextPassages.MAX_CHUNKS_PER_PAGE, tracedPages, sent));
+            ContextPassages.MAX_CHUNKS_PER_PAGE, MIN_CUT_LENGTH, tracedPages, sent));
     }
 
     /**
-     * @return the passages in the search results, in the order of the pages, with their content
+     * @return the passages in the search results, with their content, cut for the cut ones
      */
     private Map<JoinedPassage, String> choose(List<PagePassages> pages)
     {
         Map<JoinedPassage, String> chosen = new HashMap<>();
-        boolean fits = true;
-        for (JoinedPassage passage : getRankOrder(pages)) {
-            if (fits) {
-                chosen.put(passage, passage.context().content());
-                fits = this.maxLength == null
-                    || renderResults(getChosenContexts(pages, chosen)).length() <= this.maxLength;
-                if (!fits) {
+        List<JoinedPassage> rankOrder = getRankOrder(pages);
+        for (JoinedPassage passage : rankOrder) {
+            chosen.put(passage, passage.context().content());
+            if (this.maxLength != null && !fits(pages, chosen)) {
+                int room = getRoom(pages, chosen, passage);
+                if (room >= MIN_CUT_LENGTH) {
+                    chosen.put(passage, cut(passage.context(), room));
+                } else {
                     chosen.remove(passage);
-                    if (chosen.isEmpty()) {
-                        chosen.put(passage, cut(passage.context()));
-                    }
                 }
             }
         }
+        if (chosen.isEmpty() && !rankOrder.isEmpty()) {
+            JoinedPassage best = rankOrder.get(0);
+            int room = getRoom(pages, chosen, best);
+            // When the chunk template alone is longer than the maximum, the search results are longer as well.
+            chosen.put(best, cut(best.context(), room > 0 ? room : this.maxLength));
+        }
         return chosen;
+    }
+
+    private boolean fits(List<PagePassages> pages, Map<JoinedPassage, String> chosen)
+    {
+        return renderResults(getChosenContexts(pages, chosen)).length() <= this.maxLength;
+    }
+
+    /**
+     * @return the number of characters of the content of the given passage that fit into the maximum length together
+     *     with the other chosen passages
+     */
+    private int getRoom(List<PagePassages> pages, Map<JoinedPassage, String> chosen, JoinedPassage passage)
+    {
+        Map<JoinedPassage, String> withPassage = new HashMap<>(chosen);
+        withPassage.put(passage, ROOM_PLACEHOLDER);
+        int length = renderResults(getChosenContexts(pages, withPassage)).length() - ROOM_PLACEHOLDER.length();
+        return this.maxLength - length;
     }
 
     private static List<JoinedPassage> getRankOrder(List<PagePassages> pages)
@@ -162,20 +200,25 @@ final class SearchResultsRenderer
     }
 
     /**
-     * @param passage the best passage, which does not fit alone
-     * @return the start of the content that fits with the chunk template, or the start as long as the maximum when the
-     *     template alone does not fit; never a part of a character outside the basic multilingual plane
+     * @param passage a passage to shorten
+     * @param length the number of characters of its content that fit
+     * @return the start of the content that fits, ending at the end of a paragraph, line, sentence or word where that
+     *     keeps more than half of the characters that fit, without whitespace at its end; never a part of a character
+     *     outside the basic multilingual plane
      */
-    private String cut(Context passage)
+    private static String cut(Context passage, int length)
     {
         String content = passage.content();
-        int templateLength = renderResult(1, passage.url(), "").length();
-        int length = this.maxLength - templateLength;
-        int cutLength = Math.min(length > 0 ? length : this.maxLength, content.length());
-        if (cutLength > 0 && Character.isHighSurrogate(content.charAt(cutLength - 1))) {
-            cutLength--;
+        if (length >= content.length()) {
+            return content;
         }
-        return content.substring(0, cutLength);
+        BreakIterator sentences = BreakIterator.getSentenceInstance(TextSplitter.getLocale(passage.language()));
+        sentences.setText(content);
+        int end = TextSplitter.findEnd(content, 0, length, length / 2, sentences);
+        if (end > 0 && Character.isHighSurrogate(content.charAt(end - 1))) {
+            end--;
+        }
+        return StringUtils.stripEnd(content.substring(0, end), null);
     }
 
     private String renderResults(List<Context> passages)
