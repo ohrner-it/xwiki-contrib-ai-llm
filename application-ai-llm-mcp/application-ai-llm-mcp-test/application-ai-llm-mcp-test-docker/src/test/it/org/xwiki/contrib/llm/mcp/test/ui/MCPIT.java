@@ -31,6 +31,7 @@ import org.xwiki.test.ui.TestUtils;
 import org.xwiki.tree.test.po.TreeNodeElement;
 
 import static org.hamcrest.MatcherAssert.assertThat;
+import static org.hamcrest.Matchers.containsString;
 import static org.hamcrest.Matchers.everyItem;
 import static org.hamcrest.Matchers.hasItem;
 import static org.hamcrest.Matchers.hasItems;
@@ -102,10 +103,13 @@ class MCPIT
         }
 
         // The main wiki reaches across the farm by default, so the picker shows the wiki as the parent of its spaces.
-        List<String> topLevelNodes = MCPAdministrationSectionPage.gotoPage().getSpacePicker().getNode(WIKI_NODE)
+        MCPAdministrationSectionPage administration = MCPAdministrationSectionPage.gotoPage();
+        List<String> topLevelNodes = administration.getSpacePicker().getNode(WIKI_NODE)
             .open().waitForIt().getChildren().stream().map(TreeNodeElement::getId).toList();
 
         assertThat(topLevelNodes, hasItems(expectedNodes.toArray(String[]::new)));
         assertThat(topLevelNodes, everyItem(not(startsWith("pagination:"))));
+        // Hidden pages follow the user's preference, which the hint names in the user's language.
+        assertThat(administration.getSpacePickerHiddenPagesHint(), containsString("\"Display hidden pages\""));
     }
 }

@@ -93,6 +93,15 @@ public class MCPAdministrationSectionPage extends AdministrationSectionPage
         return new TreeElement(getDriver().findElement(By.id("mcp-space-picker-tree"))).waitForIt();
     }
 
+    /**
+     * @return the hint above the tree of the space picker, telling how hidden pages are shown; call
+     *     {@link #getSpacePicker()} first, which opens the section holding it
+     */
+    public String getSpacePickerHiddenPagesHint()
+    {
+        return getDriver().findElement(By.className("mcp-hidden-pages-hint")).getText();
+    }
+
     private WebElement getToolCheckbox(String toolId)
     {
         return getDriver().findElement(By.cssSelector("#mcp-server-config input.mcp-tool[value='" + toolId + "']"));
