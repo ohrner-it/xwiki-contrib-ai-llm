@@ -120,10 +120,16 @@ public record RAGTrace(Rewriting rewriting, QuestionsSearchTrace search, SearchR
         /** The passage is in the search results. */
         USED,
 
-        /** The start of the passage is in the search results: the passage alone is longer than their maximum. */
+        /**
+         * The start of the passage is in the search results: the passage does not fit into their maximum length, and
+         * at least {@link SearchResults#minCutLength()} characters are left for it, or no passage fits.
+         */
         CUT,
 
-        /** The passage is left out, as the search results would be longer than their maximum with it. */
+        /**
+         * The passage is left out: the search results would be longer than their maximum with it, and fewer than
+         * {@link SearchResults#minCutLength()} characters are left for it, or another passage fits.
+         */
         LEFT_OUT
     }
 
@@ -135,13 +141,15 @@ public record RAGTrace(Rewriting rewriting, QuestionsSearchTrace search, SearchR
      * @param length the length of the search results in characters, the chunk template included; longer than the
      *     maximum only when the chunk template alone is longer
      * @param maxChunksPerPage the largest number of chunks a page contributes: its best ones
+     * @param minCutLength the smallest number of characters left within the maximum length for which a passage that
+     *     does not fit is cut instead of left out
      * @param pages the pages found, best first
-     * @param sent the passages sent to the model, in the order of the search results, a cut one with its start only;
+     * @param sent the passages sent to the model, in the order of the search results, cut ones with their start only;
      *     this is the context the answer of a chat request lists
      */
     @JsonNaming(PropertyNamingStrategies.SnakeCaseStrategy.class)
-    public record SearchResults(Integer maxLength, int length, int maxChunksPerPage, List<Page> pages,
-        List<Context> sent)
+    public record SearchResults(Integer maxLength, int length, int maxChunksPerPage, int minCutLength,
+        List<Page> pages, List<Context> sent)
     {
     }
 

@@ -31,6 +31,8 @@ import java.util.Base64;
 import java.util.List;
 import java.util.Map;
 import java.util.regex.Pattern;
+import java.util.stream.Collectors;
+import java.util.stream.IntStream;
 
 import org.junit.jupiter.api.AfterAll;
 import org.junit.jupiter.api.BeforeAll;
@@ -328,12 +330,13 @@ class RAGIT
             previous = searchResults.indexOf(manualStep);
         }
 
-        // With a maximum length, the best page is cut and the other one is left out.
+        // With a maximum length, too little room is left to cut the joined passage of the manual: it is left out, and
+        // the shorter page after it is still used.
         chat.selectModel("Short model").send(DUTIES_QUESTION);
         searchResults = lastUserMessage();
         assertThat(searchResults.length(),
             lessThanOrEqualTo(400 + DOCUMENTS_WRAPPING.length() + DUTIES_QUESTION.length()));
-        assertThat(searchResults, allOf(containsString(MANUAL_STEPS.get(0)), not(containsString(FACT))));
+        assertThat(searchResults, allOf(containsString(FACT), not(containsString(MANUAL_STEPS.get(0)))));
 
         // The trace of the search shows the pages and what became of their passages.
         setup.login(ADMIN, PASSWORD);
@@ -347,15 +350,30 @@ class RAGIT
         assertEquals(List.of("Manual", "Keeper"), List.of(pageName(pages.get(0)), pageName(pages.get(1))));
         JsonNode manual = pages.get(0).path("passages");
         assertEquals(1, manual.size(), pages.toString());
-        assertThat(manual.get(0).path("chunks").size(), greaterThan(1));
-        assertEquals("CUT", manual.get(0).path("use").asText());
-        assertEquals("LEFT_OUT", pages.get(1).path("passages").get(0).path("use").asText());
+        int manualChunks = manual.get(0).path("chunks").size();
+        assertThat(manualChunks, greaterThan(1));
+        assertEquals("LEFT_OUT", manual.get(0).path("use").asText());
+        assertEquals("USED", pages.get(1).path("passages").get(0).path("use").asText());
 
+        // The trace display counts the chunks of a page from 1, in the passages as in the hits.
         setup.gotoPage(shortModel);
-        List<String> uses = new RAGTraceFormElement().search(DUTIES_QUESTION).getPassageUses();
+        RAGTraceFormElement traceForm = new RAGTraceFormElement().search(DUTIES_QUESTION);
+        List<String> uses = traceForm.getPassageUses();
         assertEquals(2, uses.size(), uses.toString());
-        assertThat(uses.get(0), startsWith("Cut after"));
-        assertThat(uses.get(1), startsWith("Left out"));
+        assertThat(uses.get(0), startsWith("Left out"));
+        assertEquals("Used", uses.get(1));
+        assertThat(traceForm.getSearchResultsSummary(), containsString("left out for the maximum length: 1"));
+        String manualChunkNumbers =
+            IntStream.rangeClosed(1, manualChunks).mapToObj(String::valueOf).collect(Collectors.joining(", "));
+        assertEquals(List.of("Chunks of the page: " + manualChunkNumbers, "Chunks of the page: 1"),
+            traceForm.getPassageChunks());
+        List<String> hitChunks = new ArrayList<>();
+        // The model does not rewrite the question: the trace has one search, for the last message.
+        JsonNode hits = trace.path("search").path("searches").get(0).path("semantic_search").path("results");
+        assertFalse(hits.isEmpty(), trace.toString());
+        hits.forEach(
+            hit -> hitChunks.add("Chunk " + (hit.path("context").path("chunk_index").asInt() + 1) + " of the page"));
+        assertEquals(hitChunks, traceForm.getSimilarityHitChunks());
     }
 
     @Test

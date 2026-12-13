@@ -38,6 +38,9 @@ public class RAGTraceFormElement extends BaseElement
 
     private static final By TRACE = By.cssSelector(".llm-rag-trace-output .llm-rag-trace");
 
+    private static final By SIMILARITY_SEARCH =
+        By.cssSelector(".llm-rag-trace-output details.llm-rag-trace-semantic");
+
     /**
      * Searches a question as the chat would, and waits until the trace is shown.
      *
@@ -115,6 +118,31 @@ public class RAGTraceFormElement extends BaseElement
     {
         return getDriver()
             .findElementsWithoutWaiting(By.cssSelector(".llm-rag-trace-output .llm-rag-trace-passage-chunks"))
+            .stream().map(WebElement::getText).toList();
+    }
+
+    /**
+     * @return the summary of the step "Search results", as the trace words it
+     */
+    public String getSearchResultsSummary()
+    {
+        return getDriver().findElementWithoutWaiting(By.cssSelector(
+            ".llm-rag-trace-output .llm-rag-trace-search-results .llm-rag-trace-step-summary")).getText();
+    }
+
+    /**
+     * Opens the step of the similarity search, unless it is open, and reads the position of each hit in its page.
+     *
+     * @return the position in its page of each hit of the similarity search, in the order shown, as the trace words
+     *     it
+     */
+    public List<String> getSimilarityHitChunks()
+    {
+        WebElement similaritySearch = getDriver().findElementWithoutWaiting(SIMILARITY_SEARCH);
+        if (similaritySearch.getAttribute("open") == null) {
+            getDriver().findElementWithoutWaiting(similaritySearch, By.tagName("summary")).click();
+        }
+        return getDriver().findElementsWithoutWaiting(similaritySearch, By.className("llm-rag-trace-chunk-number"))
             .stream().map(WebElement::getText).toList();
     }
 }

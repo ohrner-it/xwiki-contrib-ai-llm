@@ -476,7 +476,7 @@ class RAGChatRequestFilterTest
 
         RAGTrace trace = limited.trace(request(new ChatMessage(USER, QUESTION)));
 
-        assertEquals(new SearchResults(120, 118, 5, List.of(
+        assertEquals(new SearchResults(120, 118, 5, 500, List.of(
             new Page("handbook", "doc", "url-doc", List.of(new Passage(first, List.of(first), null, Use.USED, 20)),
                 List.of()),
             new Page("handbook", "other", "url-other", List.of(new Passage(other, List.of(other), null, Use.LEFT_OUT,

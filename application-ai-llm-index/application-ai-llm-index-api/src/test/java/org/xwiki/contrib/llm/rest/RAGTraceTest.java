@@ -72,7 +72,7 @@ class RAGTraceTest
         Context passage = new Context("handbook", "doc", "en", "https://wiki/page", "content", 0.75, null, 2, 0, null);
         Page page = new Page("handbook", "doc", "https://wiki/page",
             List.of(new Passage(passage, List.of(chunk), Separation.NOT_CONTINUED, Use.CUT, 3)), List.of(chunk));
-        SearchResults searchResults = new SearchResults(100, 40, 5, List.of(page), List.of(passage));
+        SearchResults searchResults = new SearchResults(100, 40, 5, 500, List.of(page), List.of(passage));
 
         QuestionsSearchTrace questions = new QuestionsSearchTrace(List.of(search),
             List.of(new MergedPage("handbook", "doc", "https://wiki/page", 0.5, Arrays.asList(0.5, null), null)),
@@ -114,8 +114,9 @@ class RAGTraceTest
             "semantic_contribution":0.5,"keyword_rank":null,"keyword_contribution":null}],"pages":null}""",
             json.get("search").get("searches").get(0).toString());
         assertEquals("""
-            {"max_length":100,"length":40,"max_chunks_per_page":5,"pages":[{"collection_id":"handbook","document_id":"doc",\
-            "url":"https://wiki/page","passages":[{"context":{"collection_id":"handbook","document_id":"doc",\
+            {"max_length":100,"length":40,"max_chunks_per_page":5,"min_cut_length":500,"pages":[\
+            {"collection_id":"handbook","document_id":"doc","url":"https://wiki/page","passages":[{"context":\
+            {"collection_id":"handbook","document_id":"doc",\
             "language":"en","url":"https://wiki/page","content":"content","similarity_score":0.75,"chunk_index":2,\
             "prefix_length":0},"chunks":[{"collection_id":"handbook","document_id":"doc","language":"en",\
             "url":"https://wiki/page","content":"content","similarity_score":0.75}],"separation":"NOT_CONTINUED",\
