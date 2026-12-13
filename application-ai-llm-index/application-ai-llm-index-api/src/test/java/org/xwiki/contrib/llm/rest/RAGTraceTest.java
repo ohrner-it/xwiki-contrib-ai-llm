@@ -135,9 +135,10 @@ class RAGTraceTest
         RAGTraceRequest request = this.objectMapper.readValue("""
             {"model":"AI.Models.Assistant","messages":[{"role":"user","content":"question"}],
             "limit_semantic_results":5,"limit_keyword_results":0,"min_semantic_score":0.6,
-            "max_search_results_length":2000,"rewrite_questions":true}""", RAGTraceRequest.class);
+            "max_search_results_length":2000,"rewrite_questions":true,"rewriting_instruction":"Write questions."}""",
+            RAGTraceRequest.class);
 
         assertEquals(new RAGTraceRequest("AI.Models.Assistant", List.of(new ChatMessage("user", "question")), 5, 0,
-            0.6, 2000, true), request);
+            0.6, 2000, true, "Write questions."), request);
     }
 }

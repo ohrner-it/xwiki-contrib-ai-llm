@@ -209,6 +209,28 @@ and stringprop.id.name='id'</sql>
       <validationRegExp/>
       <classType>com.xpn.xwiki.objects.classes.StringClass</classType>
     </rewriteReasoningEffort>
+    <rewritingInstruction>
+      <contenttype>PureText</contenttype>
+      <customDisplay>{{include reference="AI.Code.TextWithDefaultDisplayer"/}}
+
+{{velocity}}
+#_llmTextWithDefaultDisplayer($services.collectionManager.defaultRewritingInstruction 'llm.rag.filter.rewritingInstruction.startFromDefault')
+{{/velocity}}</customDisplay>
+      <disabled>0</disabled>
+      <editor>PureText</editor>
+      <hint>AI.Code.RAGChatRequestFilterClass_rewritingInstruction_hint</hint>
+      <name>rewritingInstruction</name>
+      <number>11</number>
+      <picker>0</picker>
+      <prettyName>Rewriting instruction</prettyName>
+      <restricted>0</restricted>
+      <rows>10</rows>
+      <size>40</size>
+      <unmodifiable>0</unmodifiable>
+      <validationMessage/>
+      <validationRegExp/>
+      <classType>com.xpn.xwiki.objects.classes.TextAreaClass</classType>
+    </rewritingInstruction>
   </class>
   <object>
     <name>AI.Code.RAGChatRequestFilterClass</name>

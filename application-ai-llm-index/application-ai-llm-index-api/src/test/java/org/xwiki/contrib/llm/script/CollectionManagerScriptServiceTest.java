@@ -153,5 +153,7 @@ class CollectionManagerScriptServiceTest
             startsWith("You are an AI assistant.\n{{search_results}}\n"));
         assertThat(this.scriptService.getDefaultChunkTemplate(),
             startsWith("<document index=\"{{index}}\">\n<source>{{url}}</source>\n"));
+        assertThat(this.scriptService.getDefaultRewritingInstruction(),
+            startsWith("You help an assistant that answers questions about the content of a wiki."));
     }
 }

@@ -91,8 +91,8 @@ public class RAGChatRequestFilter extends AbstractChatRequestFilter
      * @param chunkTemplate the template of a search result; blank for the default template
      * @param maxSearchResultsLength the maximum length of the search results in characters, or
      *     {@code null} or 0 or less for no maximum
-     * @param rewriting whether the model rewrites the last message into search questions before the search, and with
-     *     which reasoning effort
+     * @param rewriting whether the model rewrites the last message into search questions before the search, with
+     *     which reasoning effort and instruction
      * @param wiki the wiki where the filter is defined
      * @param componentManager the component manager to get components from
      */
@@ -115,18 +115,21 @@ public class RAGChatRequestFilter extends AbstractChatRequestFilter
         this.wikiReference = wiki;
         this.collectionManager = componentManager.getInstance(CollectionManager.class);
         this.contextProvider = componentManager.getInstance(XWikiContext.TYPE_PROVIDER);
-        this.contextSearch = new ContextSearch(contextPrompt, chunkTemplate, rewriting.reasoningEffort())
-            .with(this.maxSearchResultsLength, rewriting.enabled(), null);
+        this.contextSearch =
+            new ContextSearch(contextPrompt, chunkTemplate, rewriting.reasoningEffort(), rewriting.instruction())
+                .with(this.maxSearchResultsLength, rewriting.enabled(), null);
     }
 
     /**
      * A filter like the given one, with other search parameters, another maximum length of the search results and
-     * another setting of the rewriting, passing requests on to the same filter or model.
+     * other settings of the rewriting, passing requests on to the same filter or model.
      *
+     * @param contextSearch the context search of the given filter, or one derived from it
      * @param unavailableModel why there is no model to rewrite questions, or {@code null}
      */
-    private RAGChatRequestFilter(RAGChatRequestFilter filter, HybridSearchParameters searchParameters,
-        Integer maxSearchResultsLength, boolean rewriteQuestions, String unavailableModel)
+    private RAGChatRequestFilter(RAGChatRequestFilter filter, ContextSearch contextSearch,
+        HybridSearchParameters searchParameters, Integer maxSearchResultsLength, boolean rewriteQuestions,
+        String unavailableModel)
     {
         this.collections = filter.collections;
         this.searchParameters = getSearchParameters(searchParameters);
@@ -136,8 +139,7 @@ public class RAGChatRequestFilter extends AbstractChatRequestFilter
         this.wikiReference = filter.wikiReference;
         this.collectionManager = filter.collectionManager;
         this.contextProvider = filter.contextProvider;
-        this.contextSearch =
-            filter.contextSearch.with(this.maxSearchResultsLength, rewriteQuestions, unavailableModel);
+        this.contextSearch = contextSearch.with(this.maxSearchResultsLength, rewriteQuestions, unavailableModel);
         setNext(filter.getNext());
     }
 
@@ -179,14 +181,23 @@ public class RAGChatRequestFilter extends AbstractChatRequestFilter
     }
 
     /**
+     * @return the rewriting instruction of a filter whose rewriting instruction is blank
+     * @since 1.0.2
+     */
+    public static String getDefaultRewritingInstruction()
+    {
+        return QuestionRewriter.INSTRUCTION;
+    }
+
+    /**
      * @param searchParameters the parameters of the search in the collections, with the same defaults as in the
      *     constructor
      * @return a filter like this one, but with the given search parameters
      */
     public RAGChatRequestFilter withSearchParameters(HybridSearchParameters searchParameters)
     {
-        return new RAGChatRequestFilter(this, searchParameters, this.maxSearchResultsLength, this.rewriteQuestions,
-            this.unavailableModel);
+        return new RAGChatRequestFilter(this, this.contextSearch, searchParameters, this.maxSearchResultsLength,
+            this.rewriteQuestions, this.unavailableModel);
     }
 
     /**
@@ -196,8 +207,8 @@ public class RAGChatRequestFilter extends AbstractChatRequestFilter
      */
     public RAGChatRequestFilter withMaxSearchResultsLength(Integer maxSearchResultsLength)
     {
-        return new RAGChatRequestFilter(this, this.searchParameters, maxSearchResultsLength, this.rewriteQuestions,
-            this.unavailableModel);
+        return new RAGChatRequestFilter(this, this.contextSearch, this.searchParameters, maxSearchResultsLength,
+            this.rewriteQuestions, this.unavailableModel);
     }
 
     /**
@@ -207,8 +218,19 @@ public class RAGChatRequestFilter extends AbstractChatRequestFilter
      */
     public RAGChatRequestFilter withQuestionRewriting(boolean rewriteQuestions)
     {
-        return new RAGChatRequestFilter(this, this.searchParameters, this.maxSearchResultsLength, rewriteQuestions,
-            this.unavailableModel);
+        return new RAGChatRequestFilter(this, this.contextSearch, this.searchParameters, this.maxSearchResultsLength,
+            rewriteQuestions, this.unavailableModel);
+    }
+
+    /**
+     * @param instruction the rewriting instruction; blank for the default one
+     * @return a filter like this one, but with the given rewriting instruction
+     * @since 1.0.2
+     */
+    public RAGChatRequestFilter withRewritingInstruction(String instruction)
+    {
+        return new RAGChatRequestFilter(this, this.contextSearch.withRewritingInstruction(instruction),
+            this.searchParameters, this.maxSearchResultsLength, this.rewriteQuestions, this.unavailableModel);
     }
 
     /**
@@ -221,7 +243,7 @@ public class RAGChatRequestFilter extends AbstractChatRequestFilter
      */
     public RAGChatRequestFilter withUnavailableModel(String reason)
     {
-        return new RAGChatRequestFilter(this, this.searchParameters, this.maxSearchResultsLength,
+        return new RAGChatRequestFilter(this, this.contextSearch, this.searchParameters, this.maxSearchResultsLength,
             this.rewriteQuestions, reason);
     }
 

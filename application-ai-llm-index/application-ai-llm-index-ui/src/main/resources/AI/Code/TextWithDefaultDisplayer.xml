@@ -42,30 +42,17 @@
 ## property (a sheet, in-place editing, the object editor):
 ##   {{include reference="AI.Code.TextWithDefaultDisplayer"/}}
 ##   {{velocity}}#_llmTextWithDefaultDisplayer($default 'translation.key.of.the.button'){{/velocity}}
-## View: a blank value shows the default, marked as default. Edit: a text area with the default as placeholder, and a
-## button, labelled with the given translation, that copies the default into the blank field (JavaScript of this
-## page). The texts are escaped in HTML macros of their own, so that they are never parsed as wiki syntax.
+## View: a blank value shows the default, marked as default. Edit: the field of #_llmTextWithDefaultField. The texts are
+## escaped in HTML macros of their own, so that they are never parsed as wiki syntax.
 #macro (_llmTextWithDefaultDisplayer $default $buttonKey)
   #set ($macro.value = "$!value")
   #set ($macro.blank = $stringtool.isBlank($macro.value))
   #if ($type == 'edit')
-    #set ($discard = $xwiki.jsx.use('AI.Code.TextWithDefaultDisplayer'))
     #set ($macro.id = "${prefix}${name}")
-    #set ($macro.disabled = '')
-    #if (!$macro.blank)
-      #set ($macro.disabled = ' disabled')
-    #end
+    #set ($macro.textarea = {'id': $macro.id, 'name': $macro.id, 'value': $macro.value})
+    #set ($discard = $macro.textarea.putAll({'cols': $field.getValue('size'), 'rows': $field.getValue('rows')}))
     {{html clean="false"}}
-    &lt;textarea id="$escapetool.xml($macro.id)" name="$escapetool.xml($macro.id)" data-syntax="plain/1.0"
-      cols="$!escapetool.xml($field.getValue('size'))" rows="$!escapetool.xml($field.getValue('rows'))"
-      placeholder="$escapetool.xml($default)"&gt;
-$escapetool.xml($macro.value)&lt;/textarea&gt;
-    &lt;p&gt;
-      &lt;button type="button" class="btn btn-default btn-sm" data-default-for="$escapetool.xml($macro.id)"
-        data-default="$escapetool.xml($default)"$macro.disabled&gt;
-        $escapetool.xml($services.localization.render($buttonKey))
-      &lt;/button&gt;
-    &lt;/p&gt;
+    #_llmTextWithDefaultField($macro.textarea $default $buttonKey)
     {{/html}}
   #elseif ($type == 'hidden')
     {{html clean="false"}}
@@ -83,6 +70,34 @@ $escapetool.xml($macro.value)&lt;/textarea&gt;
     $doc.displayView($field, $prefix, $object)
     {{/html}}
   #end
+#end
+## A text area with the default as placeholder, and a button, labelled with the given translation, that copies the
+## default into the field while it is blank (JavaScript of this page). Also for fields that are not properties, such as
+## a field of a form. HTML, to be called inside an HTML macro. $textarea: the text area, a map with its id, name and
+## value, and optionally the attributes class, cols and rows.
+#macro (_llmTextWithDefaultField $textarea $default $buttonKey)
+  #set ($discard = $xwiki.jsx.use('AI.Code.TextWithDefaultDisplayer'))
+  #set ($macro.value = "$!textarea.value")
+  #set ($macro.attributes = '')
+  #foreach ($attribute in ['class', 'cols', 'rows'])
+    #set ($macro.attributeValue = "$!textarea.get($attribute)")
+    #if ($macro.attributeValue != '')
+      #set ($macro.attributes = "$macro.attributes $attribute='$escapetool.xml($macro.attributeValue)'")
+    #end
+  #end
+  #set ($macro.disabled = '')
+  #if (!$stringtool.isBlank($macro.value))
+    #set ($macro.disabled = ' disabled')
+  #end
+  &lt;textarea id="$escapetool.xml($textarea.id)" name="$escapetool.xml($textarea.name)"$macro.attributes
+    data-syntax="plain/1.0" placeholder="$escapetool.xml($default)"&gt;
+$escapetool.xml($macro.value)&lt;/textarea&gt;
+  &lt;p&gt;
+    &lt;button type="button" class="btn btn-default btn-sm" data-default-for="$escapetool.xml($textarea.id)"
+      data-default="$escapetool.xml($default)"$macro.disabled&gt;
+      $escapetool.xml($services.localization.render($buttonKey))
+    &lt;/button&gt;
+  &lt;/p&gt;
 #end
 {{/velocity}}</content>
   <object>

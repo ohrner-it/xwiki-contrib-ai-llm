@@ -84,6 +84,8 @@ class QuestionRewriterTest
 
     private static final String NO_SEARCH = "{\"search\": false, \"questions\": []}";
 
+    private static final String CONFIGURED_INSTRUCTION = "Write the search questions for the latest message.";
+
     private static final SearchQuestion EXPECTED = new SearchQuestion("How to configure LDAP in XWiki 17.4?",
         List.of("XWiki 17.4", "LDAP"), List.of("Active Directory"));
 
@@ -95,7 +97,7 @@ class QuestionRewriterTest
     private final AtomicLong nanoTime = new AtomicLong();
 
     private final QuestionRewriter rewriter =
-        new QuestionRewriter(null, this.nanoTime::get);
+        new QuestionRewriter(null, null, this.nanoTime::get);
 
     private static ChatCompletionRequest request(ChatMessage... messages)
     {
@@ -152,6 +154,62 @@ class QuestionRewriterTest
 
         assertEquals(List.of(new ChatMessage(SYSTEM, QuestionRewriter.INSTRUCTION), first, answer, last),
             this.sent.get(0).messages());
+    }
+
+    @Test
+    void configuredInstructionIsTheSystemMessage()
+    {
+        QuestionRewriter configured = new QuestionRewriter(null, CONFIGURED_INSTRUCTION, this.nanoTime::get);
+
+        Rewriting rewriting = configured.rewrite(question(), answering(ONE_QUESTION));
+
+        List<ChatMessage> expected =
+            List.of(new ChatMessage(SYSTEM, CONFIGURED_INSTRUCTION), new ChatMessage(USER, QUESTION));
+        assertEquals(expected, this.sent.get(0).messages());
+        assertEquals(expected, rewriting.messages());
+    }
+
+    @Test
+    void blankInstructionIsTheDefaultOne()
+    {
+        new QuestionRewriter(null, " \n", this.nanoTime::get).rewrite(question(), answering(ONE_QUESTION));
+
+        assertEquals(QUESTION_REQUEST, this.sent.get(0).messages());
+    }
+
+    @Test
+    void withInstructionReplacesTheInstructionOnly()
+    {
+        QuestionRewriter withEffort = new QuestionRewriter("none", CONFIGURED_INSTRUCTION, this.nanoTime::get);
+
+        withEffort.withInstruction("Another instruction.").rewrite(question(), answering(ONE_QUESTION));
+        withEffort.withInstruction("").rewrite(question(), answering(ONE_QUESTION));
+        withEffort.rewrite(question(), answering(ONE_QUESTION));
+
+        assertEquals(List.of("Another instruction.", QuestionRewriter.INSTRUCTION, CONFIGURED_INSTRUCTION),
+            this.sent.stream().map(request -> request.messages().get(0).getContent()).toList());
+        assertEquals(List.of("none", "none", "none"),
+            this.sent.stream().map(ChatCompletionRequest::reasoningEffort).toList());
+    }
+
+    @Test
+    void rewriterWithAnotherInstructionSharesTheLoggingOfFailures()
+    {
+        this.rewriter.rewrite(question(), answering("not JSON"));
+        this.rewriter.withInstruction(CONFIGURED_INSTRUCTION).rewrite(question(), answering("not JSON either"));
+
+        assertEquals(Level.WARN, this.logCapture.getLogEvent(0).getLevel());
+        assertEquals(Level.DEBUG, this.logCapture.getLogEvent(1).getLevel());
+        assertLogged(2);
+    }
+
+    @Test
+    void configuredInstructionKeepsTheFormatOfTheAnswer()
+    {
+        new QuestionRewriter(null, CONFIGURED_INSTRUCTION, this.nanoTime::get).rewrite(question(),
+            answering(ONE_QUESTION));
+
+        assertEquals(QuestionRewriter.RESPONSE_FORMAT, this.sent.get(0).responseFormat());
     }
 
     @Test
@@ -237,7 +295,7 @@ class QuestionRewriterTest
     @Test
     void reasoningEffortOfTheRewritingIsFixed()
     {
-        QuestionRewriter withEffort = new QuestionRewriter("none", this.nanoTime::get);
+        QuestionRewriter withEffort = new QuestionRewriter("none", null, this.nanoTime::get);
 
         Rewriting rewriting = withEffort.rewrite(question().but().reasoningEffort("high").build(),
             answering(ONE_QUESTION));

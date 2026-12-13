@@ -27,31 +27,20 @@ import org.apache.commons.lang3.StringUtils;
  * @param enabled whether the model rewrites the last message into search questions before the search
  * @param reasoningEffort the reasoning effort of the rewriting request, which replaces the one configured for the
  *     model, e.g. {@code none} for no thinking where the AI server supports it; {@code null} for the one of the model
+ * @param instruction the rewriting instruction; blank or {@code null} for the default one,
+ *     {@link QuestionRewriter#INSTRUCTION}
  * @version $Id$
  * @since 1.0.2
  */
-public record QuestionRewriting(boolean enabled, String reasoningEffort)
+public record QuestionRewriting(boolean enabled, String reasoningEffort, String instruction)
 {
-    /**
-     * No rewriting.
-     */
-    public static final QuestionRewriting OFF = new QuestionRewriting(false, null);
-
     /**
      * @param enabled whether the model rewrites the last message into search questions before the search
      * @param reasoningEffort the reasoning effort of the rewriting request; blank for the one of the model
+     * @param instruction the rewriting instruction; blank or {@code null} for the default one
      */
     public QuestionRewriting
     {
         reasoningEffort = StringUtils.trimToNull(reasoningEffort);
-    }
-
-    /**
-     * @param enable whether the model rewrites the last message into search questions
-     * @return these settings, with the rewriting on or off
-     */
-    public QuestionRewriting withEnabled(boolean enable)
-    {
-        return new QuestionRewriting(enable, this.reasoningEffort);
     }
 }

@@ -41,13 +41,17 @@ import org.xwiki.test.page.XWikiSyntax21ComponentList;
 import com.xpn.xwiki.doc.XWikiDocument;
 import com.xpn.xwiki.objects.BaseObject;
 import com.xpn.xwiki.objects.classes.DBListClass;
+import com.xpn.xwiki.plugin.skinx.SkinExtensionPluginApi;
 
 import static org.hamcrest.MatcherAssert.assertThat;
 import static org.hamcrest.Matchers.in;
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
 /**
@@ -80,9 +84,15 @@ class RAGChatRequestFilterSheetPageTest extends PageTest
 
     private static final String DEFAULT_CHUNK_TEMPLATE = "<document>{{content}}</document>";
 
+    private static final String DEFAULT_REWRITING_INSTRUCTION = "Write the search questions.";
+
+    private static final String INSTRUCTION_FIELD = "form.llm-rag-trace-form textarea[name=rewritingInstruction]";
+
+    private static final String INSTRUCTION_BUTTON = "form.llm-rag-trace-form button[data-default-for]";
+
     private static final List<String> PROPERTIES = List.of("collections", "maxResults", "minSemanticScore",
-        "maxKeywordResults", "maxSearchResultsLength", "rewriteQuestions", "rewriteReasoningEffort", "contextPrompt",
-        "chunkTemplate");
+        "maxKeywordResults", "maxSearchResultsLength", "rewriteQuestions", "rewriteReasoningEffort",
+        "rewritingInstruction", "contextPrompt", "chunkTemplate");
 
     // The collections are chosen from a list of the collections of the wiki.
     @MockComponent
@@ -98,6 +108,7 @@ class RAGChatRequestFilterSheetPageTest extends PageTest
         CollectionManagerScriptService collectionManagerService = mock();
         when(collectionManagerService.getDefaultContextPrompt()).thenReturn(DEFAULT_CONTEXT_PROMPT);
         when(collectionManagerService.getDefaultChunkTemplate()).thenReturn(DEFAULT_CHUNK_TEMPLATE);
+        when(collectionManagerService.getDefaultRewritingInstruction()).thenReturn(DEFAULT_REWRITING_INSTRUCTION);
         this.componentManager.registerComponent(ScriptService.class, "collectionManager", collectionManagerService);
         loadPage(FILTER_CLASS);
         loadPage(DISPLAYER);
@@ -185,6 +196,53 @@ class RAGChatRequestFilterSheetPageTest extends PageTest
     }
 
     @Test
+    void instructionOfTheRewritingIsAnExplainedTextArea() throws Exception
+    {
+        Document page = renderModel(true, true);
+
+        Element label = page.selectFirst("label[for=AI.Code.RAGChatRequestFilterClass_0_rewritingInstruction]");
+        assertEquals("AI.Code.RAGChatRequestFilterClass_rewritingInstruction_hint",
+            label.parent().selectFirst(".xHint").text());
+        assertEquals("textarea", page.getElementById(FIELD + "rewritingInstruction").tagName());
+    }
+
+    @Test
+    void searchTestOffersTheSavedInstructionOfTheRewriting() throws Exception
+    {
+        XWikiDocument model = new XWikiDocument(MODEL);
+        model.newXObject(FILTER_CLASS, this.context)
+            .setLargeStringValue("rewritingInstruction", "Saved <instruction>.");
+
+        Document page = render(model, false, true);
+
+        Element field = page.selectFirst(INSTRUCTION_FIELD);
+        assertNotNull(field, "The search test has no field for the rewriting instruction");
+        assertEquals("Saved <instruction>.", field.val());
+        assertEquals(DEFAULT_REWRITING_INSTRUCTION, field.attr("placeholder"));
+        assertEquals("llm.rag.trace.form.rewritingInstruction",
+            page.selectFirst("label[for=" + field.id() + "]").text());
+        // The default can only replace a blank field.
+        assertTrue(page.selectFirst(INSTRUCTION_BUTTON).hasAttr("disabled"));
+    }
+
+    @Test
+    void searchTestWithTheDefaultInstructionOfTheRewritingOffersToStartFromIt() throws Exception
+    {
+        Document page = renderModel(false, true, true);
+
+        Element field = page.selectFirst(INSTRUCTION_FIELD);
+        assertEquals("", field.val());
+        assertEquals(DEFAULT_REWRITING_INSTRUCTION, field.attr("placeholder"));
+        Element button = page.selectFirst(INSTRUCTION_BUTTON);
+        assertEquals(field.id(), button.attr("data-default-for"));
+        assertEquals(DEFAULT_REWRITING_INSTRUCTION, button.attr("data-default"));
+        assertEquals("llm.rag.filter.rewritingInstruction.startFromDefault", button.text());
+        assertFalse(button.hasAttr("disabled"));
+        SkinExtensionPluginApi jsx = (SkinExtensionPluginApi) this.xwiki.getPluginApi("jsx", this.context);
+        verify(jsx).use("AI.Code.TextWithDefaultDisplayer");
+    }
+
+    @Test
     void searchTestHasARewritingSwitchSetLikeTheSetting() throws Exception
     {
         for (boolean rewrite : List.of(true, false)) {
@@ -235,7 +293,7 @@ class RAGChatRequestFilterSheetPageTest extends PageTest
         Document page = renderModel(false, true);
 
         // The display of the properties shows the defaults of the empty texts (see TextWithDefaultDisplayerPageTest).
-        assertEquals(List.of(DEFAULT_CONTEXT_PROMPT, DEFAULT_CHUNK_TEMPLATE),
+        assertEquals(List.of(DEFAULT_REWRITING_INSTRUCTION, DEFAULT_CONTEXT_PROMPT, DEFAULT_CHUNK_TEMPLATE),
             page.select("dd .llm-default-value pre").stream().map(Element::wholeText).toList());
     }
 

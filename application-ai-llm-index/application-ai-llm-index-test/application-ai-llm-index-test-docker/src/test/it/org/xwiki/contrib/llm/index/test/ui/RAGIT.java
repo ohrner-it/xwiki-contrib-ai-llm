@@ -96,6 +96,8 @@ class RAGIT
 
     private static final String FOLLOW_UP = "And what is her name?";
 
+    private static final String SAVED_INSTRUCTION = "Write the search questions for the lighthouse wiki.";
+
     /** The answer of the rewriting that the message needs no search. */
     private static final String NO_SEARCH = "{\"search\": false, \"questions\": []}";
 
@@ -408,9 +410,10 @@ class RAGIT
         SpaceReference testSpace = testReference.getLastSpaceReference();
         DocumentReference strictModel = new DocumentReference("RewritingStrictModel", testSpace);
         // The strict model rewrites with a reasoning effort of its own, the lenient one with the one of the model.
-        addRewritingModel(setup, strictModel, "Rewriting strict model", "0.95", "none");
+        // The lenient one has an instruction of its own.
+        addRewritingModel(setup, strictModel, "Rewriting strict model", "0.95", "none", "");
         addRewritingModel(setup, new DocumentReference("RewritingLenientModel", testSpace), "Rewriting lenient model",
-            "0.5", "");
+            "0.5", "", SAVED_INSTRUCTION);
         try {
             setup.login("RAGUser", PASSWORD);
             setup.gotoPage(testReference);
@@ -462,10 +465,13 @@ class RAGIT
             chat.send(FOLLOW_UP);
             assertThat(lastUserMessage(), allOf(startsWith(DOCUMENTS), containsString(FACT), endsWith(FOLLOW_UP)));
 
-            // When the answer of the model is not valid, the last message is searched as it is.
+            // When the answer of the model is not valid, here with an instruction of the model's settings, the last
+            // message is searched as it is.
             aiServer.setStructuredAnswer("This is not JSON.");
             int beforeLenient = aiServer.getChatRequests().size();
             chat.selectModel("Rewriting lenient model").send(KEEPER_QUESTION);
+            assertEquals(SAVED_INSTRUCTION,
+                messages(aiServer.getChatRequests().get(beforeLenient)).get(0).path("content").asText());
             assertThat(lastUserMessage(), allOf(containsString(FACT), endsWith(KEEPER_QUESTION)));
             // Without a reasoning effort of its own, the rewriting has the one of the model: none here.
             assertFalse(aiServer.getChatRequests().get(beforeLenient).has("reasoning_effort"));
@@ -494,6 +500,14 @@ class RAGIT
             assertEquals(List.of(), new RAGTraceFormElement().setRewriteQuestions(false).search(FOLLOW_UP)
                 .getRewrittenQuestions());
             assertEquals(beforeSearch, aiServer.getChatRequests().size());
+
+            // The search test can try another instruction of the rewriting.
+            aiServer.setStructuredAnswer(questions(FACT));
+            setup.gotoPage(strictModel);
+            new RAGTraceFormElement().setRewriteQuestions(true).setRewritingInstruction("Tried instruction.")
+                .search(FOLLOW_UP);
+            assertEquals("Tried instruction.",
+                messages(aiServer.getChatRequests().get(beforeSearch)).get(0).path("content").asText());
         } finally {
             aiServer.setStructuredAnswer(null);
         }
@@ -531,12 +545,12 @@ class RAGIT
     }
 
     private static void addRewritingModel(TestUtils setup, DocumentReference page, String title,
-        String minimumScore, String reasoningEffort)
+        String minimumScore, String reasoningEffort, String instruction)
     {
         AIFixtures.addChatModel(setup, page, title, SERVER, "stub-chat", ALL_USERS);
         setup.addObject(page, "AI.Code.RAGChatRequestFilterClass", "collections", COLLECTION, "maxResults", "3",
             "maxKeywordResults", "0", "minSemanticScore", minimumScore, "rewriteQuestions", "1",
-            "rewriteReasoningEffort", reasoningEffort);
+            "rewriteReasoningEffort", reasoningEffort, "rewritingInstruction", instruction);
     }
 
     /**

@@ -100,11 +100,13 @@ final class ContextSearch
      * @param chunkTemplate the template of a search result; blank for the default template
      * @param rewritingReasoningEffort the reasoning effort of the rewriting of questions, or {@code null} for the one
      *     of the model
+     * @param rewritingInstruction the rewriting instruction; blank or {@code null} for the default one
      */
-    ContextSearch(String contextPrompt, String chunkTemplate, String rewritingReasoningEffort)
+    ContextSearch(String contextPrompt, String chunkTemplate, String rewritingReasoningEffort,
+        String rewritingInstruction)
     {
-        this(new RAGPromptMessages(contextPrompt), chunkTemplate, null, new QuestionRewriter(rewritingReasoningEffort),
-            false, null);
+        this(new RAGPromptMessages(contextPrompt), chunkTemplate, null,
+            new QuestionRewriter(rewritingReasoningEffort, rewritingInstruction), false, null);
     }
 
     private ContextSearch(RAGPromptMessages promptMessages, String chunkTemplate, Integer maxSearchResultsLength,
@@ -129,6 +131,17 @@ final class ContextSearch
     {
         return new ContextSearch(this.promptMessages, this.chunkTemplate, maxLength, this.rewriter, rewrite,
             unavailable);
+    }
+
+    /**
+     * @param instruction the rewriting instruction; blank or {@code null} for the default one
+     * @return a context search like this one, with the given rewriting instruction; it shares the logging of failures
+     *     of the rewriting with this one (see {@link QuestionRewriter})
+     */
+    ContextSearch withRewritingInstruction(String instruction)
+    {
+        return new ContextSearch(this.promptMessages, this.chunkTemplate, this.maxSearchResultsLength,
+            this.rewriter.withInstruction(instruction), this.rewriteQuestions, this.unavailableModel);
     }
 
     /**

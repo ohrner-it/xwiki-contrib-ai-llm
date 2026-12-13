@@ -36,7 +36,9 @@
   <minorEdit>false</minorEdit>
   <syntaxId>xwiki/2.1</syntaxId>
   <hidden>true</hidden>
-  <content>{{velocity}}
+  <content>{{include reference="AI.Code.TextWithDefaultDisplayer"/}}
+
+{{velocity}}
 #set ($object = $doc.getObject('AI.Code.RAGChatRequestFilterClass'))
 #if ("$!object" == "")
   {{info}}This sheet needs to be applied on a document with a AI.Code.RAGChatRequestFilterClass object.{{/info}}
@@ -140,6 +142,19 @@
     &lt;dd&gt;$doc.display('rewriteReasoningEffort')&lt;/dd&gt;
     &lt;dt #if (!$editing &amp;&amp; $hasEdit)
         class="editableProperty"
+        data-property="$escapetool.xml($services.model.serialize($object.getPropertyReference('rewritingInstruction')))"
+        data-object-policy="updateOrCreate"
+        data-property-type="object"#end&gt;
+      &lt;label#if ($editing) for="${fieldPrefix}rewritingInstruction"#end&gt;
+        $escapetool.xml($doc.displayPrettyName('rewritingInstruction', false, false))
+      &lt;/label&gt;
+      &lt;span class="xHint"&gt;
+        $escapetool.xml($services.localization.render('AI.Code.RAGChatRequestFilterClass_rewritingInstruction_hint'))
+      &lt;/span&gt;
+    &lt;/dt&gt;
+    &lt;dd&gt;$doc.display('rewritingInstruction')&lt;/dd&gt;
+    &lt;dt #if (!$editing &amp;&amp; $hasEdit)
+        class="editableProperty"
         data-property="$escapetool.xml($services.model.serialize($object.getPropertyReference('contextPrompt')))"
         data-object-policy="updateOrCreate"
         data-property-type="object"#end&gt;
@@ -172,7 +187,7 @@
   &lt;/dl&gt;
   {{/html}}
 
-  ## Testing the search of the filter, without saving other search parameters. In its own HTML macro, without wiki
+  ## Testing the search of the filter with other settings, without saving them. In its own HTML macro, without wiki
   ## syntax, so that translations are never parsed as wiki syntax.
   #if (!$editing &amp;&amp; $hasEdit)
     #set ($discard = $xwiki.jsx.use('AI.Code.RAGChatRequestFilterSheet'))
@@ -195,6 +210,16 @@
             $escapetool.xml($services.localization.render('llm.rag.trace.form.rewriteQuestions'))
           &lt;/label&gt;
         &lt;/div&gt;
+        &lt;label for="llm-rag-trace-rewriting-instruction"&gt;
+          $escapetool.xml($services.localization.render('llm.rag.trace.form.rewritingInstruction'))
+        &lt;/label&gt;
+        ## The instruction starts as the setting, so that a search without change searches as the chat does. The
+        ## field is empty when the setting uses the default instruction.
+        #set ($rewritingInstruction = {'id': 'llm-rag-trace-rewriting-instruction', 'name': 'rewritingInstruction'})
+        #set ($discard = $rewritingInstruction.put('value', "$!object.getValue('rewritingInstruction')"))
+        #set ($discard = $rewritingInstruction.putAll({'class': 'form-control', 'rows': 6}))
+        #set ($defaultInstruction = $services.collectionManager.defaultRewritingInstruction)
+        #_llmTextWithDefaultField($rewritingInstruction $defaultInstruction 'llm.rag.filter.rewritingInstruction.startFromDefault')
         &lt;div class="llm-rag-trace-parameters"&gt;
           &lt;fieldset class="llm-rag-trace-parameter-row llm-rag-trace-semantic"&gt;
             &lt;legend class="llm-rag-trace-parameter-search"&gt;
@@ -374,7 +399,9 @@ require(['xwiki-llm-rag-trace', 'xwiki-l10n!xwiki-llm-rag-trace-form-messages'],
       limit_keyword_results: optionalNumber(form, 'limitKeywordResults'),
       min_semantic_score: optionalNumber(form, 'minSemanticScore'),
       max_search_results_length: optionalNumber(form, 'maxSearchResultsLength'),
-      rewrite_questions: form.elements.rewriteQuestions.checked
+      rewrite_questions: form.elements.rewriteQuestions.checked,
+      // Always sent: the field holds the instruction to use, empty for the default one.
+      rewriting_instruction: form.elements.rewritingInstruction.value
     }).then(() =&gt; {
       status.textContent = l10n.get('done');
     }, () =&gt; {

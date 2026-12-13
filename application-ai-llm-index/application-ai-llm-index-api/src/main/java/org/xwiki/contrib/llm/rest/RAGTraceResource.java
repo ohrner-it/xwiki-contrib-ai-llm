@@ -53,7 +53,7 @@ public interface RAGTraceResource
      * in the chat.
      *
      * @param wikiName the wiki in which the model is configured
-     * @param request the model, the messages of the chat request and, optionally, other search parameters
+     * @param request the model, the messages of the chat request and, optionally, other settings of the filter
      * @return a {@link RAGTrace} with status 200; otherwise an object with a {@code message}: with status 400 for an
      *     invalid request, 403 without edit right on the model or on one of its collections, 404 when the model has
      *     no active RAG filter, 500 when the search fails

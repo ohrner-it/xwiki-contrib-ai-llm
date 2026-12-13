@@ -71,6 +71,21 @@ public class RAGTraceFormElement extends BaseElement
     }
 
     /**
+     * Replaces the rewriting instruction for the next search.
+     *
+     * @param instruction the instruction; empty for the default one
+     * @return this form
+     */
+    public RAGTraceFormElement setRewritingInstruction(String instruction)
+    {
+        waitUntilPageIsReady();
+        WebElement field = getDriver().findElement(FORM).findElement(By.name("rewritingInstruction"));
+        field.clear();
+        field.sendKeys(instruction);
+        return this;
+    }
+
+    /**
      * @return the questions the model wrote for the search, as the trace lists them in its step of the rewriting,
      *     which is closed; none without rewriting
      */

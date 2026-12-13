@@ -255,6 +255,16 @@ public class CollectionManagerScriptService implements ScriptService
         return RAGChatRequestFilter.getDefaultChunkTemplate();
     }
 
+    /**
+     * @return the rewriting instruction of the context search of a model whose rewriting instruction is empty
+     * @since 1.0.2
+     */
+    @Unstable
+    public String getDefaultRewritingInstruction()
+    {
+        return RAGChatRequestFilter.getDefaultRewritingInstruction();
+    }
+
     private List<String> getRoleHints(Type role)
     {
         return this.componentManagerProvider.get().getComponentDescriptorList(role)
