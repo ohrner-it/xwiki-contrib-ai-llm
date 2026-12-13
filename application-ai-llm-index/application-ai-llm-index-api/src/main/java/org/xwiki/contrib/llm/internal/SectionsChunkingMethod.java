@@ -33,9 +33,10 @@ import org.xwiki.contrib.llm.Document;
 
 /**
  * Splits a document along its structure and gives each chunk the context it comes from: sections are kept together
- * as far as they fit, large sections are split between blocks and large blocks at row, item, line, sentence or word
- * boundaries, and each chunk starts with a breadcrumb made of the document's breadcrumb
- * ({@link Document#getBreadcrumb()}) and the headings above the chunk. See {@link SectionPacker} for the rules.
+ * as far as they fit, the start of a subsection that does not fit into the chunk of its parent fills that chunk, large
+ * sections are split between blocks and large blocks at row, item, line, sentence or word boundaries, and each chunk
+ * starts with a breadcrumb made of the document's breadcrumb ({@link Document#getBreadcrumb()}) and the headings above
+ * the chunk. See {@link SectionPacker} for the rules.
  * <p>
  * The positions of a chunk are offsets in the text of the document as defined by {@link DocumentSections}.
  *
