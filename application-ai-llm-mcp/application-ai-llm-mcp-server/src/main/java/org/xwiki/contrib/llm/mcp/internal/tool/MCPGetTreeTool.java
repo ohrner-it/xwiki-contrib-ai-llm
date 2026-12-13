@@ -617,15 +617,16 @@ public class MCPGetTreeTool implements MCPTool
      * (rejecting a contradicting wiki prefix), enforces {@link Right#VIEW} and applies the space filter. A
      * literal resolution that is itself a {@code WebHome} is the root as-is. Otherwise a bare name (no dot)
      * prefers the top-level space of that name (see {@link #preferTopLevelSpace}), so {@code root="Sales"}
-     * explores the Sales space even when a {@code Main.Sales} page exists, and a dotted root follows its space
-     * home only when the literal names no existing document (see {@link #followSpaceHome}); the header then
-     * displays the resolved reference.
+     * explores the Sales space even when a {@code Main.Sales} page exists, or when that page is refused (see
+     * {@link #spaceHomeOfRefusedRoot}), and a dotted root follows its space home only when the literal names no
+     * existing document (see {@link #followSpaceHome}); the header then displays the resolved reference.
      *
      * @param root the raw root argument, or {@code null}/blank for a survey
      * @param targetWiki the resolved target wiki id
      * @return the resolved root scope
      * @throws MCPAccessDeniedException when the root reference fails the rights check or the space filter, or
-     *     when its explicit wiki prefix contradicts the call's target wiki
+     *     when its explicit wiki prefix contradicts the call's target wiki, and no top-level space of a bare name
+     *     replaces it
      */
     private RootScope resolveRoot(String root, String targetWiki) throws MCPAccessDeniedException
     {
@@ -634,7 +635,12 @@ public class MCPGetTreeTool implements MCPTool
             return new RootScope(targetWiki, null, true, sanitizeReference(targetWiki), false, sameWiki, null);
         }
         WikiReference wikiContext = new WikiReference(targetWiki);
-        DocumentReference literal = this.documentAccess.resolveAndAuthorize(root, Right.VIEW, wikiContext);
+        DocumentReference literal;
+        try {
+            literal = this.documentAccess.resolveAndAuthorize(root, Right.VIEW, wikiContext);
+        } catch (MCPAccessDeniedException e) {
+            return spaceHomeOfRefusedRoot(root, wikiContext, targetWiki, sameWiki, e);
+        }
         if (WEBHOME.equals(literal.getName())) {
             return pageScope(targetWiki, literal, sameWiki, null);
         }
@@ -642,6 +648,33 @@ public class MCPGetTreeTool implements MCPTool
             return pageScope(targetWiki, followSpaceHome(root, literal, wikiContext), sameWiki, null);
         }
         return preferTopLevelSpace(root, literal, wikiContext, targetWiki, sameWiki);
+    }
+
+    /**
+     * Resolves a root whose literal resolution was refused. A bare name (no dot) also names the top-level space
+     * of that name, which takes precedence over the literal page whenever it exists (see
+     * {@link #preferTopLevelSpace}): that space is the root when the caller may view it and it exists. Otherwise
+     * the refusal of the literal stands, as it does for a dotted root. The space home is authorized before its
+     * existence is probed and the refused literal is never probed, so the answer reveals nothing about a page the
+     * caller may not view.
+     *
+     * @param root the raw root argument
+     * @param wikiContext the wiki the call operates on
+     * @param targetWiki the resolved target wiki id
+     * @param sameWiki whether the target wiki is the endpoint's own (context) wiki
+     * @param refusal the refusal of the literal resolution
+     * @return the scope of the top-level space
+     * @throws MCPAccessDeniedException {@code refusal}, when no viewable, existing top-level space replaces the
+     *     refused literal
+     */
+    private RootScope spaceHomeOfRefusedRoot(String root, WikiReference wikiContext, String targetWiki,
+        boolean sameWiki, MCPAccessDeniedException refusal) throws MCPAccessDeniedException
+    {
+        DocumentReference spaceHome = root.contains(PERIOD) ? null : authorizedSpaceHome(root, wikiContext);
+        if (spaceHome == null || !documentExists(spaceHome)) {
+            throw refusal;
+        }
+        return pageScope(targetWiki, spaceHome, sameWiki, null);
     }
 
     /**
@@ -678,7 +711,7 @@ public class MCPGetTreeTool implements MCPTool
     private RootScope preferTopLevelSpace(String root, DocumentReference literal, WikiReference wikiContext,
         String targetWiki, boolean sameWiki)
     {
-        DocumentReference spaceHome = authorizedSpaceHome(root, literal, wikiContext);
+        DocumentReference spaceHome = authorizedSpaceHome(root, wikiContext);
         if (spaceHome == null) {
             return pageScope(targetWiki, literal, sameWiki, null);
         }
@@ -706,7 +739,7 @@ public class MCPGetTreeTool implements MCPTool
         if (documentExists(literal)) {
             return literal;
         }
-        DocumentReference spaceHome = authorizedSpaceHome(root, literal, wikiContext);
+        DocumentReference spaceHome = authorizedSpaceHome(root, wikiContext);
         return spaceHome != null ? spaceHome : literal;
     }
 
@@ -714,25 +747,23 @@ public class MCPGetTreeTool implements MCPTool
      * Resolves and authorizes the space-home candidate of a root: the raw input with {@code .WebHome} appended,
      * through the same door as the literal (appending to the raw string, so a bare {@code "Sandbox"} yields the
      * top-level {@code Sandbox.WebHome} rather than a home under the resolver's default space). The candidate
-     * counts only when it is a {@code WebHome} different from the literal reference.
+     * counts only when it is a {@code WebHome}: a root ending in an escape character resolves it to a page of
+     * another name.
      *
      * @param root the raw root argument
-     * @param literal the literal, already-authorized resolution of {@code root}
      * @param wikiContext the wiki the call operates on
      * @return the authorized space-home candidate, or {@code null} when it is denied or unhelpful
      */
-    private DocumentReference authorizedSpaceHome(String root, DocumentReference literal,
-        WikiReference wikiContext)
+    private DocumentReference authorizedSpaceHome(String root, WikiReference wikiContext)
     {
         try {
             DocumentReference candidate =
                 this.documentAccess.resolveAndAuthorize(root + PERIOD + WEBHOME, Right.VIEW, wikiContext);
-            if (WEBHOME.equals(candidate.getName()) && !candidate.equals(literal)) {
+            if (WEBHOME.equals(candidate.getName())) {
                 return candidate;
             }
         } catch (MCPAccessDeniedException e) {
-            this.logger.debug("Space-home candidate for get_tree root [{}] was denied; keeping the literal "
-                + "resolution", root, e);
+            this.logger.debug("Space-home candidate for get_tree root [{}] was denied", root, e);
         }
         return null;
     }

@@ -578,17 +578,60 @@ class MCPGetTreeToolTest extends AbstractMCPToolTest
     }
 
     @Test
-    void deniedBareRootProbesNoExistenceBeforeAuthorization() throws Exception
+    void bareNameWithBothCandidatesRefusedIsDeniedWithoutProbingExistence() throws Exception
     {
-        when(this.documentAccess.resolveAndAuthorize(eq("Sales"), eq(Right.VIEW), any(WikiReference.class)))
+        when(this.documentAccess.resolveAndAuthorize(SALES, Right.VIEW, new WikiReference(WIKI)))
             .thenThrow(new MCPAccessDeniedException("Access denied to Sales."));
+        when(this.documentAccess.resolveAndAuthorize(SALES_HOME_FULLNAME, Right.VIEW, new WikiReference(WIKI)))
+            .thenThrow(new MCPAccessDeniedException("Access denied to Sales.WebHome."));
 
-        McpSchema.CallToolResult result = call(Map.of("root", "Sales"));
+        McpSchema.CallToolResult result = call(Map.of("root", SALES));
 
+        // The refusal names the reference the agent passed, and neither candidate's existence is ever probed.
         assertTrue(result.isError(), "expected an error result");
         assertEquals("Access denied to Sales.", textOf(result));
-        // The literal is authorized before anything else: neither candidate's existence is ever probed.
         verify(this.documentAccessBridge, never()).exists(any(DocumentReference.class));
+    }
+
+    @Test
+    void bareNameWithARefusedMainPageResolvesToTheSpace() throws Exception
+    {
+        DocumentReference mainPage = pageRef("Main", SALES);
+        DocumentReference salesHome = webHomeRef(SALES);
+        when(this.documentAccess.resolveAndAuthorize(SALES, Right.VIEW, new WikiReference(WIKI)))
+            .thenThrow(new MCPAccessDeniedException(
+                "\"Sales\" is outside the content this MCP endpoint is configured to expose."));
+        stubRoot(SALES_HOME_FULLNAME, salesHome);
+        this.terminals.put(SALES, rows(new Object[] {CONTACT_FULLNAME, SALES, CONTACT_TITLE}));
+
+        String output = callTree(Map.of("root", SALES));
+
+        // The refused page in Main does not hide the space the caller may view, and nothing about that page is
+        // revealed: its existence is never probed and no note names it.
+        assertTrue(output.contains("root=Sales.WebHome (page)"), output);
+        assertTrue(output.contains("Contact  [Sales.Contact]  \"Contact Card\""), output);
+        assertFalse(output.contains("Main.Sales"), output);
+        assertFalse(output.contains("outside the content"), output);
+        verify(this.documentAccessBridge, never()).exists(mainPage);
+    }
+
+    @Test
+    void bareNameWithARefusedMainPageAndNoSuchSpaceIsDenied() throws Exception
+    {
+        DocumentReference mainPage = pageRef("Main", SALES);
+        DocumentReference salesHome = webHomeRef(SALES);
+        when(this.documentAccess.resolveAndAuthorize(SALES, Right.VIEW, new WikiReference(WIKI)))
+            .thenThrow(new MCPAccessDeniedException("You do not have permission to view \"Sales\"."));
+        stubRoot(SALES_HOME_FULLNAME, salesHome);
+        when(this.documentAccessBridge.exists(salesHome)).thenReturn(false);
+
+        McpSchema.CallToolResult result = call(Map.of("root", SALES));
+
+        // Without a space of that name the agent meant the refused page, so its refusal stands; that page's
+        // existence is never probed.
+        assertTrue(result.isError(), "expected an error result");
+        assertEquals("You do not have permission to view \"Sales\".", textOf(result));
+        verify(this.documentAccessBridge, never()).exists(mainPage);
     }
 
     @Test
