@@ -41,6 +41,7 @@ import org.xwiki.contrib.llm.test.AIFixtures;
 import org.xwiki.contrib.llm.test.OpenAIStubServer;
 import org.xwiki.contrib.llm.test.po.ChatWidgetElement;
 import org.xwiki.contrib.llm.test.po.RAGTraceFormElement;
+import org.xwiki.contrib.llm.test.po.TextWithDefaultPropertyPane;
 import org.xwiki.model.reference.DocumentReference;
 import org.xwiki.model.reference.SpaceReference;
 import org.xwiki.test.docker.junit5.TestConfiguration;
@@ -61,6 +62,8 @@ import static org.hamcrest.Matchers.lessThanOrEqualTo;
 import static org.hamcrest.Matchers.not;
 import static org.hamcrest.Matchers.startsWith;
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 /**
@@ -388,6 +391,37 @@ class RAGIT
             assertEquals(questions.get(i - 1), current.get(previous.size()).path("content").asText());
         }
         assertEquals(SYSTEM, stable.get(0).get(0).path("role").asText());
+    }
+
+    @Test
+    @Order(5)
+    void contextPromptEditedInPlaceShowsItsDefault(TestUtils setup, TestReference testReference)
+    {
+        setup.login(ADMIN, PASSWORD);
+        DocumentReference model = new DocumentReference("SettingsModel", testReference.getLastSpaceReference());
+        AIFixtures.addChatModel(setup, model, "Settings model", SERVER, "stub-chat", ALL_USERS);
+        setup.addObject(model, "AI.Code.RAGChatRequestFilterClass", "collections", COLLECTION, "contextPrompt",
+            "Be brief.");
+        setup.gotoPage(model);
+        TextWithDefaultPropertyPane contextPrompt =
+            new TextWithDefaultPropertyPane("AI.Code.RAGChatRequestFilterClass[0].contextPrompt");
+        assertNull(contextPrompt.getShownDefault());
+
+        // Editing the property in view mode and clearing it shows the default at once, without reloading the page.
+        contextPrompt.clickEdit();
+        contextPrompt.setValue("").clickSave();
+        String defaultPrompt = contextPrompt.getShownDefault();
+        assertThat(defaultPrompt, containsString("{{search_results}}"));
+
+        // Editing it again offers the default.
+        contextPrompt.clickEdit();
+        assertEquals("", contextPrompt.getValue());
+        assertEquals(defaultPrompt, contextPrompt.getPlaceholder());
+        assertTrue(contextPrompt.canStartFromTheDefault());
+        contextPrompt.startFromTheDefault();
+        assertEquals(defaultPrompt, contextPrompt.getValue());
+        assertFalse(contextPrompt.canStartFromTheDefault());
+        contextPrompt.clickCancel();
     }
 
     private static void addPagesModel(TestUtils setup, DocumentReference page, String title, String maxLength)

@@ -20,25 +20,73 @@
  * 02110-1301 USA, or see the FSF site: http://www.fsf.org.
 -->
 
-<xwikidoc version="1.5" reference="AI.Code.RAGChatRequestFilterDefaults" locale="">
+<xwikidoc version="1.5" reference="AI.Code.TextWithDefaultDisplayer" locale="">
   <web>AI.Code</web>
-  <name>RAGChatRequestFilterDefaults</name>
+  <name>TextWithDefaultDisplayer</name>
   <language/>
   <defaultLanguage/>
   <translation>0</translation>
   <creator>xwiki:XWiki.Admin</creator>
-  <parent>AI.Code.RAGChatRequestFilterSheet</parent>
+  <parent>AI.Code.WebHome</parent>
   <author>xwiki:XWiki.Admin</author>
   <contentAuthor>xwiki:XWiki.Admin</contentAuthor>
   <version>1.1</version>
-  <title>RAGChatRequestFilterDefaults</title>
+  <title>Text With Default Displayer</title>
   <comment/>
   <minorEdit>false</minorEdit>
   <syntaxId>xwiki/2.1</syntaxId>
   <hidden>true</hidden>
-  <content/>
+  <content>{{velocity output="false"}}
+## Displays a text property that has a default when it is blank (empty or only whitespace), such as the context prompt
+## of the context search. Used as the custom display of the property, so that XWiki uses it wherever it displays the
+## property (a sheet, in-place editing, the object editor):
+##   {{include reference="AI.Code.TextWithDefaultDisplayer"/}}
+##   {{velocity}}#_llmTextWithDefaultDisplayer($default 'translation.key.of.the.button'){{/velocity}}
+## View: a blank value shows the default, marked as default. Edit: a text area with the default as placeholder, and a
+## button, labelled with the given translation, that copies the default into the blank field (JavaScript of this
+## page). The texts are escaped in HTML macros of their own, so that they are never parsed as wiki syntax.
+#macro (_llmTextWithDefaultDisplayer $default $buttonKey)
+  #set ($macro.value = "$!value")
+  #set ($macro.blank = $stringtool.isBlank($macro.value))
+  #if ($type == 'edit')
+    #set ($discard = $xwiki.jsx.use('AI.Code.TextWithDefaultDisplayer'))
+    #set ($macro.id = "${prefix}${name}")
+    #set ($macro.disabled = '')
+    #if (!$macro.blank)
+      #set ($macro.disabled = ' disabled')
+    #end
+    {{html clean="false"}}
+    &lt;textarea id="$escapetool.xml($macro.id)" name="$escapetool.xml($macro.id)" data-syntax="plain/1.0"
+      cols="$!escapetool.xml($field.getValue('size'))" rows="$!escapetool.xml($field.getValue('rows'))"
+      placeholder="$escapetool.xml($default)"&gt;
+$escapetool.xml($macro.value)&lt;/textarea&gt;
+    &lt;p&gt;
+      &lt;button type="button" class="btn btn-default btn-sm" data-default-for="$escapetool.xml($macro.id)"
+        data-default="$escapetool.xml($default)"$macro.disabled&gt;
+        $escapetool.xml($services.localization.render($buttonKey))
+      &lt;/button&gt;
+    &lt;/p&gt;
+    {{/html}}
+  #elseif ($type == 'hidden')
+    {{html clean="false"}}
+    $doc.displayHidden($field, $prefix, $object)
+    {{/html}}
+  #elseif ($macro.blank)
+    {{html clean="false"}}
+    &lt;div class="llm-default-value"&gt;
+      &lt;span class="xHint"&gt;$escapetool.xml($services.localization.render('llm.textWithDefault.defaultValue'))&lt;/span&gt;
+      &lt;pre&gt;$escapetool.xml($default)&lt;/pre&gt;
+    &lt;/div&gt;
+    {{/html}}
+  #else
+    {{html clean="false"}}
+    $doc.displayView($field, $prefix, $object)
+    {{/html}}
+  #end
+#end
+{{/velocity}}</content>
   <object>
-    <name>AI.Code.RAGChatRequestFilterDefaults</name>
+    <name>AI.Code.TextWithDefaultDisplayer</name>
     <number>0</number>
     <className>XWiki.JavaScriptExtension</className>
     <guid>db077f74-8c55-4a56-adde-9fa86b7792f3</guid>
@@ -126,42 +174,46 @@
     </property>
     <property>
       <code>/**
- * Lets the button "Start from the default" of a text setting of the context search copy the default into the field,
- * as long as the field is empty; the button is disabled otherwise.
+ * Lets the button "Start from the default" of a text property copy the default into the field while the field is blank;
+ * the button is disabled otherwise. The listeners are on the document, so that they serve the fields displayed after
+ * the page has loaded as well, e.g. when a property is edited in place.
  */
-define('xwiki-llm-rag-filter-defaults', [], function() {
+define('xwiki-llm-text-with-default', [], () =&gt; {
   'use strict';
 
-  function init(container) {
-    container.querySelectorAll('button[data-default-for]').forEach(button =&gt; {
-      const field = document.getElementById(button.dataset.defaultFor);
-      if (!field) {
-        return;
-      }
-      const update = () =&gt; {
-        button.disabled = field.value !== '';
-      };
-      field.addEventListener('input', update);
-      button.addEventListener('click', () =&gt; {
-        if (field.value === '') {
-          field.value = button.dataset.default;
-          update();
-          field.focus();
-        }
-      });
-      update();
-    });
+  const isBlank = field =&gt; field.value.trim() === '';
+
+  function updateButton(event) {
+    const field = event.target;
+    if (!field.id) {
+      return;
+    }
+    const button = document.querySelector(`button[data-default-for="${CSS.escape(field.id)}"]`);
+    if (button) {
+      button.disabled = !isBlank(field);
+    }
   }
 
-  return { init };
+  function startFromDefault(event) {
+    const button = event.target.closest('button[data-default-for]');
+    const field = button &amp;&amp; document.getElementById(button.dataset.defaultFor);
+    if (field &amp;&amp; isBlank(field)) {
+      field.value = button.dataset.default;
+      button.disabled = true;
+      field.focus();
+    }
+  }
+
+  return { updateButton, startFromDefault };
 });
 
-require(['jquery', 'xwiki-llm-rag-filter-defaults'], ($, defaults) =&gt; {
-  $(() =&gt; defaults.init(document));
+require(['xwiki-llm-text-with-default'], textWithDefault =&gt; {
+  document.addEventListener('input', textWithDefault.updateButton);
+  document.addEventListener('click', textWithDefault.startFromDefault);
 });</code>
     </property>
     <property>
-      <name>Defaults of the context search settings</name>
+      <name>Start from the default of a text property</name>
     </property>
     <property>
       <parse>0</parse>
