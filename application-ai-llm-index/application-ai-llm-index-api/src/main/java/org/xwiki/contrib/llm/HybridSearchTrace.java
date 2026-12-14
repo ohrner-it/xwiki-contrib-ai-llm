@@ -112,9 +112,12 @@ public record HybridSearchTrace(SearchQuestion question, HybridSearchParameters 
      *
      * @param context the chunk with the score of the search that found it
      * @param leftOut why the result does not count for the hybrid search, or {@code null} when it counts
+     * @param rank the rank of the result in its search, which the reciprocal rank fusion uses: its position among the
+     *     distinct contents of the results of the search that count, starting at 1; results with equal content share
+     *     the rank of the first of them; {@code null} exactly when {@code leftOut} is set
      */
     @JsonNaming(PropertyNamingStrategies.SnakeCaseStrategy.class)
-    public record Hit(Context context, LeftOut leftOut)
+    public record Hit(Context context, LeftOut leftOut, Integer rank)
     {
     }
 
@@ -124,12 +127,11 @@ public record HybridSearchTrace(SearchQuestion question, HybridSearchParameters 
      * @param context the chunk, with the score of the search that found it, the semantic search when both counted it
      * @param score the score of the chunk in the reciprocal rank fusion, which orders the results: the sum of the
      *     contributions of its ranks
-     * @param semanticRank the rank of the chunk among the distinct contents of the results of the semantic search,
-     *     starting at 1, or {@code null} when the semantic search did not find it or only below the minimum semantic
-     *     score
+     * @param semanticRank the rank of the chunk in the semantic search ({@link Hit#rank()}), or {@code null} when no
+     *     result of the semantic search with its content counts
      * @param semanticContribution {@code 1 / (60 + semanticRank)}, or {@code null} without semantic rank
-     * @param keywordRank the rank of the chunk among the distinct contents of the results of the keyword search,
-     *     starting at 1, or {@code null} when the keyword search did not find it
+     * @param keywordRank the rank of the chunk in the keyword search ({@link Hit#rank()}), or {@code null} when no
+     *     result of the keyword search with its content counts
      * @param keywordContribution {@code 1 / (60 + keywordRank)}, or {@code null} without keyword rank
      */
     @JsonNaming(PropertyNamingStrategies.SnakeCaseStrategy.class)
@@ -146,10 +148,11 @@ public record HybridSearchTrace(SearchQuestion question, HybridSearchParameters 
      * @param documentId the identifier of the page in the collection
      * @param url the URL of the page
      * @param score the score of the page in the reciprocal rank fusion, which orders the pages
-     * @param semanticRank the rank of the page among the pages of the semantic search, starting at 1, or {@code null}
-     *     when the semantic search did not find it
+     * @param semanticRank the rank of the page among the pages of the results of the semantic search that count,
+     *     starting at 1, or {@code null} when none of them is on the page
      * @param semanticContribution {@code 1 / (60 + semanticRank)}, or {@code null} without semantic rank
-     * @param keywordRank the rank of the page among the pages of the keyword search, or {@code null}
+     * @param keywordRank the rank of the page among the pages of the results of the keyword search that count,
+     *     starting at 1, or {@code null} when none of them is on the page
      * @param keywordContribution {@code 1 / (60 + keywordRank)}, or {@code null} without keyword rank
      */
     @JsonNaming(PropertyNamingStrategies.SnakeCaseStrategy.class)

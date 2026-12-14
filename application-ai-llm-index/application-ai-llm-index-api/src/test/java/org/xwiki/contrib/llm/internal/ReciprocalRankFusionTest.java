@@ -25,6 +25,7 @@ import java.util.List;
 import org.junit.jupiter.api.Test;
 import org.xwiki.contrib.llm.HybridSearchParameters;
 import org.xwiki.contrib.llm.HybridSearchTrace;
+import org.xwiki.contrib.llm.HybridSearchTrace.Hit;
 import org.xwiki.contrib.llm.HybridSearchTrace.LeftOut;
 import org.xwiki.contrib.llm.HybridSearchTrace.PageResult;
 import org.xwiki.contrib.llm.HybridSearchTrace.Result;
@@ -57,7 +58,86 @@ class ReciprocalRankFusionTest
 
     private static List<Context> fuseContexts(List<Context> semanticResults, List<Context> keywordResults)
     {
-        return ReciprocalRankFusion.fuse(semanticResults, keywordResults).stream().map(Result::context).toList();
+        return fuse(semanticResults, keywordResults).stream().map(Result::context).toList();
+    }
+
+    /**
+     * @return the fusion of the given results of the two searches, which all count
+     */
+    private static List<Result> fuse(List<Context> semanticResults, List<Context> keywordResults)
+    {
+        return ReciprocalRankFusion.fuse(ranked(semanticResults), ranked(keywordResults));
+    }
+
+    /**
+     * @return the given results of a search, which all count, ranked for the fusion
+     */
+    private static List<Hit> ranked(List<Context> results)
+    {
+        return ReciprocalRankFusion.rank(results.stream().map(result -> new Hit(result, null, null)).toList());
+    }
+
+    private static List<Integer> ranks(List<Hit> hits)
+    {
+        return ReciprocalRankFusion.rank(hits).stream().map(Hit::rank).toList();
+    }
+
+    @Test
+    void hitsAreRankedByTheirPosition()
+    {
+        List<Hit> hits = List.of(new Hit(result("a", 0.9), null, null), new Hit(result("b", 0.8), null, null),
+            new Hit(result("c", 0.7), null, null));
+
+        assertEquals(List.of(1, 2, 3), ranks(hits));
+    }
+
+    @Test
+    void hitsThatDoNotCountHaveNoRankAndDoNotTakeOne()
+    {
+        List<Hit> hits = List.of(new Hit(page("a", "a1"), null, null), new Hit(page("b", "b1"), LeftOut.PAGE_LIMIT,
+            null), new Hit(page("a", "a2"), null, null), new Hit(page("c", "c1"), LeftOut.BELOW_MINIMUM_SCORE, null));
+
+        assertEquals(Arrays.asList(1, null, 2, null), ranks(hits));
+    }
+
+    @Test
+    void hitsWithTheContentOfAHitBeforeThemShareItsRank()
+    {
+        List<Hit> hits = List.of(new Hit(result("a", 0.9), null, null), new Hit(result("b", 0.8), null, null),
+            new Hit(result("a", 0.7), null, null), new Hit(result("c", 0.6), null, null));
+
+        assertEquals(List.of(1, 2, 1, 3), ranks(hits));
+    }
+
+    @Test
+    void rankingKeepsTheHits()
+    {
+        Context leftOut = page("b", "b1");
+        Context counting = page("a", "a1");
+
+        assertEquals(List.of(new Hit(counting, null, 1), new Hit(leftOut, LeftOut.PAGE_LIMIT, null)),
+            ReciprocalRankFusion.rank(List.of(new Hit(counting, null, null), new Hit(leftOut, LeftOut.PAGE_LIMIT,
+                null))));
+    }
+
+    @Test
+    void resultIsTheFirstInstanceThatCounts()
+    {
+        Context leftOut = page("b", "same");
+        Context counting = page("a", "same");
+
+        assertSame(counting, ReciprocalRankFusion.fuse(List.of(), ReciprocalRankFusion.rank(List.of(
+            new Hit(leftOut, LeftOut.PAGE_LIMIT, null), new Hit(counting, null, null)))).get(0).context());
+    }
+
+    @Test
+    void hitsThatDoNotCountDoNotRankTheirPage()
+    {
+        List<Hit> semantic = ReciprocalRankFusion.rank(List.of(new Hit(page("a", "a1"), LeftOut.BELOW_MINIMUM_SCORE,
+            null), new Hit(page("b", "b1"), null, null)));
+
+        assertEquals(List.of(new PageResult("collection", "b", "url-b", RANK_1, 1, RANK_1, null, null)),
+            ReciprocalRankFusion.fusePages(semantic, List.of()));
     }
 
     private static Context result(String content, double score)
@@ -171,7 +251,7 @@ class ReciprocalRankFusionTest
 
         assertEquals(List.of(new Result(semanticB, RANK_2 + RANK_1, 2, RANK_2, 1, RANK_1),
             new Result(semanticA, RANK_1, 1, RANK_1, null, null), new Result(keywordC, RANK_2, null, null, 2, RANK_2)),
-            ReciprocalRankFusion.fuse(List.of(semanticA, semanticB), List.of(keywordB, keywordC)));
+            fuse(List.of(semanticA, semanticB), List.of(keywordB, keywordC)));
     }
 
     @Test
@@ -183,7 +263,7 @@ class ReciprocalRankFusionTest
 
         assertEquals(List.of(new Result(first, RANK_1, null, null, 1, RANK_1),
             new Result(second, RANK_2, null, null, 2, RANK_2)),
-            ReciprocalRankFusion.fuse(List.of(), List.of(first, repeated, second)));
+            fuse(List.of(), List.of(first, repeated, second)));
     }
 
     @Test
@@ -197,7 +277,8 @@ class ReciprocalRankFusionTest
 
         // Page a has the best chunks of the semantic search, page b is first in the keyword search and second in the
         // semantic search. Counted by chunks, b would have rank 4 in the semantic search; among pages it is second.
-        List<PageResult> pages = ReciprocalRankFusion.fusePages(List.of(a1, a2, a3, b1), List.of(b2, a3));
+        List<PageResult> pages =
+            ReciprocalRankFusion.fusePages(ranked(List.of(a1, a2, a3, b1)), ranked(List.of(b2, a3)));
 
         assertEquals(List.of(new PageResult("collection", "a", "url-a", RANK_1 + RANK_2, 1, RANK_1, 2, RANK_2),
             new PageResult("collection", "b", "url-b", RANK_2 + RANK_1, 2, RANK_2, 1, RANK_1)), pages);
@@ -206,7 +287,7 @@ class ReciprocalRankFusionTest
     @Test
     void pageFoundByOneSearchOnlyHasOneRank()
     {
-        List<PageResult> pages = ReciprocalRankFusion.fusePages(List.of(page("a", "a1")), List.of());
+        List<PageResult> pages = ReciprocalRankFusion.fusePages(ranked(List.of(page("a", "a1"))), List.of());
 
         assertEquals(List.of(new PageResult("collection", "a", "url-a", RANK_1, 1, RANK_1, null, null)), pages);
     }

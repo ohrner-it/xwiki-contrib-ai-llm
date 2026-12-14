@@ -28,6 +28,7 @@ import java.net.http.HttpResponse;
 import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
 import java.util.Base64;
+import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.regex.Pattern;
@@ -340,7 +341,7 @@ class RAGIT
 
         // The trace of the search shows the pages and what became of their passages.
         setup.login(ADMIN, PASSWORD);
-        JsonNode trace = traceSearch(setup, testReference.getWikiReference().getName(), shortModel);
+        JsonNode trace = traceSearch(setup, testReference.getWikiReference().getName(), shortModel, Map.of());
         // The system message of the request follows the instructions in one system message.
         JsonNode traced = trace.path("messages");
         assertEquals(2, traced.size(), traced.toString());
@@ -374,6 +375,21 @@ class RAGIT
         hits.forEach(
             hit -> hitChunks.add("Chunk " + (hit.path("context").path("chunk_index").asInt() + 1) + " of the page"));
         assertEquals(hitChunks, traceForm.getSimilarityHitChunks());
+
+        // Only the hits a search uses have a rank: with a limit of one page, the hit of the page with the fact is left
+        // out and has no rank, while the chunks of the manual, all more similar, are ranked from 1.
+        JsonNode onePage = traceSearch(setup, testReference.getWikiReference().getName(), shortModel,
+            Map.of("limit_semantic_results", 1));
+        List<String> expectedRanks = new ArrayList<>(
+            IntStream.rangeClosed(1, manualChunks).mapToObj(String::valueOf).toList());
+        expectedRanks.add("");
+        List<String> ranks = new ArrayList<>();
+        onePage.path("search").path("searches").get(0).path("semantic_search").path("results")
+            .forEach(hit -> ranks.add(hit.path("rank").asText("")));
+        assertEquals(expectedRanks, ranks, onePage.path("search").toString());
+        setup.gotoPage(shortModel);
+        traceForm = new RAGTraceFormElement().setSimilarityLimit(1).search(DUTIES_QUESTION);
+        assertEquals(expectedRanks, traceForm.getSimilarityHitRanks());
     }
 
     @Test
@@ -498,7 +514,7 @@ class RAGIT
             // The trace shows the failure and the answer of the model.
             setup.login(ADMIN, PASSWORD);
             JsonNode trace = traceSearch(setup, testReference.getWikiReference().getName(), strictModel,
-                List.of(Map.of("role", USER, "content", FOLLOW_UP)));
+                List.of(Map.of("role", USER, "content", FOLLOW_UP)), Map.of());
             assertEquals("INVALID_JSON", trace.path("rewriting").path("failure").asText(), trace.toString());
             assertEquals("This is not JSON.", trace.path("rewriting").path("answer").asText());
             assertEquals(FOLLOW_UP, trace.path("search").path("searches").get(0).path("question").path("text")
@@ -606,25 +622,31 @@ class RAGIT
     }
 
     /**
+     * @param parameters the search parameters that replace those of the model, by their name in the request
      * @return the trace of the search of the model for {@link #DUTIES_QUESTION} after a system message, by the REST
      *     resource of the trace
      */
-    private static JsonNode traceSearch(TestUtils setup, String wiki, DocumentReference model) throws IOException
+    private static JsonNode traceSearch(TestUtils setup, String wiki, DocumentReference model,
+        Map<String, Object> parameters) throws IOException
     {
         return traceSearch(setup, wiki, model, List.of(Map.of("role", SYSTEM, "content", "Be brief."),
-            Map.of("role", USER, "content", DUTIES_QUESTION)));
+            Map.of("role", USER, "content", DUTIES_QUESTION)), parameters);
     }
 
     /**
+     * @param messages the messages of the request, the last one being searched
+     * @param parameters the search parameters that replace those of the model, by their name in the request
      * @return the trace of the search of the model for the given messages, by the REST resource of the trace
      */
     private static JsonNode traceSearch(TestUtils setup, String wiki, DocumentReference model,
-        List<Map<String, String>> messages) throws IOException
+        List<Map<String, String>> messages, Map<String, Object> parameters) throws IOException
     {
         HttpClient client = HttpClient.newHttpClient();
         ObjectMapper objectMapper = new ObjectMapper();
-        String body = objectMapper.writeValueAsString(Map.of("model", setup.serializeLocalReference(model),
-            "messages", messages));
+        Map<String, Object> traceRequest = new HashMap<>(parameters);
+        traceRequest.put("model", setup.serializeLocalReference(model));
+        traceRequest.put("messages", messages);
+        String body = objectMapper.writeValueAsString(traceRequest);
         HttpRequest request = HttpRequest.newBuilder(URI.create(setup.rest().getBaseURL() + "/wikis/" + wiki
                 + "/aiLLM/v1/rag-trace"))
             .header("Accept", "application/json").header("Content-Type", "application/json")
