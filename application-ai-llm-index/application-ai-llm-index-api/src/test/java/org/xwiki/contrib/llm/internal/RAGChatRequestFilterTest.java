@@ -584,6 +584,23 @@ class RAGChatRequestFilterTest
     }
 
     @Test
+    void rewritingReadsAnEarlierAnswerWithoutTheSourcesTheFilterPutBeforeIt() throws Exception
+    {
+        found(QUESTION, CHUNK);
+        connect(this.filter);
+        String answer = this.filter.process(request(new ChatMessage(USER, QUESTION))).choices().get(0).message()
+            .getContent();
+        RAGChatRequestFilter rewriting = createFilter(true);
+        Model model = connect(rewriting, TWO_QUESTIONS);
+        found(REWRITTEN, CHUNK);
+
+        rewriting.process(request(new ChatMessage(USER, QUESTION), new ChatMessage(ASSISTANT, answer),
+            new ChatMessage(USER, "And on macOS?")));
+
+        assertEquals(new ChatMessage(ASSISTANT, ANSWER), model.requests.get(0).messages().get(2));
+    }
+
+    @Test
     void rewrittenQuestionsAreSearchedTogether() throws Exception
     {
         RAGChatRequestFilter rewriting = createFilter(true);

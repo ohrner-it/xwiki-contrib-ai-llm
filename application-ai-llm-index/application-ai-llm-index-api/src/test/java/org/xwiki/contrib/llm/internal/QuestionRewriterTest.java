@@ -53,6 +53,7 @@ import ch.qos.logback.classic.Level;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNull;
+import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 /**
@@ -239,14 +240,168 @@ class QuestionRewriterTest
         ChatMessage last = new ChatMessage(USER, QUESTION);
 
         rewrite(request(first, firstAnswer, second, secondAnswer, last), ONE_QUESTION);
-        rewrite(request(first, new ChatMessage(ASSISTANT, "v".repeat(4001)), last), ONE_QUESTION);
 
-        // 150 + 3700 + 100 characters are more than 4000: the first pair is left out, not cut.
+        // 3700 + 150, and the 200 of the first question with its answer, are more than 4000: the first question is
+        // left out with its answer, not cut.
         assertEquals(List.of(new ChatMessage(SYSTEM, QuestionRewriter.INSTRUCTION), second, secondAnswer, last),
             this.sent.get(0).messages());
-        // A message longer than the limit leaves out itself and everything before it.
-        assertEquals(List.of(new ChatMessage(SYSTEM, QuestionRewriter.INSTRUCTION), last),
-            this.sent.get(1).messages());
+    }
+
+    @Test
+    void newestAnswerIsCutToItsStartWithinTheRoomTheEarlierMessagesLeave()
+    {
+        ChatMessage first = new ChatMessage(USER, "Question 1");
+        ChatMessage answer = new ChatMessage(ASSISTANT, "a".repeat(2999) + "\n\n" + "b".repeat(2999));
+        ChatMessage last = new ChatMessage(USER, QUESTION);
+
+        rewrite(request(first, answer, last), ONE_QUESTION);
+
+        // 4000 characters less the 10 of the question leave 3990 for the answer, the marker included: it is cut at
+        // the end of its first paragraph, the last one within them.
+        assertEquals(List.of(new ChatMessage(SYSTEM, QuestionRewriter.INSTRUCTION), first,
+            new ChatMessage(ASSISTANT, "a".repeat(2999) + "\n[...]"), last), this.sent.get(0).messages());
+    }
+
+    @Test
+    void newestAnswerWithoutBoundaryIsCutWhereTheEarlierMessagesReachTheCharacterLimit()
+    {
+        ChatMessage first = new ChatMessage(USER, "Question 1");
+        ChatMessage answer = new ChatMessage(ASSISTANT, "x".repeat(5000));
+        ChatMessage last = new ChatMessage(USER, QUESTION);
+
+        rewrite(request(first, answer, last), ONE_QUESTION);
+
+        // 4000 characters less the 10 of the question and the 6 of the marker.
+        assertEquals(List.of(new ChatMessage(SYSTEM, QuestionRewriter.INSTRUCTION), first,
+            new ChatMessage(ASSISTANT, "x".repeat(3984) + "\n[...]"), last), this.sent.get(0).messages());
+    }
+
+    @Test
+    void ofSeveralAnswersToAQuestionOnlyTheNewestGetsTheRoomLeft()
+    {
+        ChatMessage first = new ChatMessage(USER, "Question 1");
+        ChatMessage firstAnswer = new ChatMessage(ASSISTANT, "x".repeat(3000));
+        ChatMessage secondAnswer = new ChatMessage(ASSISTANT, "y".repeat(3000));
+        ChatMessage last = new ChatMessage(USER, QUESTION);
+
+        rewrite(request(first, firstAnswer, secondAnswer, last), ONE_QUESTION);
+
+        // The first answer is cut to 1000 characters with the marker; the newest gets the 1000 of an earlier answer
+        // and the 1990 that the question and the cut answers leave of 4000.
+        assertEquals(List.of(new ChatMessage(SYSTEM, QuestionRewriter.INSTRUCTION), first,
+            new ChatMessage(ASSISTANT, "x".repeat(994) + "\n[...]"),
+            new ChatMessage(ASSISTANT, "y".repeat(2984) + "\n[...]"), last), this.sent.get(0).messages());
+    }
+
+    @Test
+    void olderAnswersAreCutToTheirStartSoThatThreeQuestionsFit()
+    {
+        String text = "s".repeat(599) + "\n\n" + "t".repeat(2000);
+        List<ChatMessage> conversation = new ArrayList<>();
+        for (int i = 1; i <= 3; i++) {
+            conversation.add(new ChatMessage(USER, "Question " + i));
+            conversation.add(new ChatMessage(ASSISTANT, text));
+        }
+        conversation.add(new ChatMessage(USER, QUESTION));
+
+        rewrite(request(conversation.toArray(ChatMessage[]::new)), ONE_QUESTION);
+
+        // Each of the two older answers is cut after its first paragraph, within 1000 characters with the marker;
+        // the 2601 characters of the newest answer fit into the room the three questions and the cut answers leave.
+        ChatMessage cut = new ChatMessage(ASSISTANT, "s".repeat(599) + "\n[...]");
+        assertEquals(List.of(new ChatMessage(SYSTEM, QuestionRewriter.INSTRUCTION), conversation.get(0), cut,
+            conversation.get(2), cut, conversation.get(4), conversation.get(5), conversation.get(6)),
+            this.sent.get(0).messages());
+    }
+
+    @Test
+    void oldestQuestionsAreLeftOutWhenTheCutAnswersDoNotFit()
+    {
+        ChatMessage first = new ChatMessage(USER, "q".repeat(1990));
+        ChatMessage firstAnswer = new ChatMessage(ASSISTANT, "Answer 1");
+        ChatMessage second = new ChatMessage(USER, "r".repeat(1990));
+        ChatMessage secondAnswer = new ChatMessage(ASSISTANT, "x".repeat(3000));
+        ChatMessage third = new ChatMessage(USER, "Question 3");
+        ChatMessage thirdAnswer = new ChatMessage(ASSISTANT, "Answer 3");
+        ChatMessage last = new ChatMessage(USER, QUESTION);
+
+        rewrite(request(first, firstAnswer, second, secondAnswer, third, thirdAnswer, last), ONE_QUESTION);
+
+        // 18 characters for the third question and its answer, 1990 + 1000 for the second one with its answer cut
+        // where it reaches 994 characters, as it has no boundary to cut at: the first one, 1998 more, does not fit.
+        assertEquals(List.of(new ChatMessage(SYSTEM, QuestionRewriter.INSTRUCTION), second,
+            new ChatMessage(ASSISTANT, "x".repeat(994) + "\n[...]"), third, thirdAnswer, last),
+            this.sent.get(0).messages());
+    }
+
+    @Test
+    void messagesBeforeTheFirstQuestionAreNotSent()
+    {
+        ChatMessage first = new ChatMessage(USER, "Question 1");
+        ChatMessage answer = new ChatMessage(ASSISTANT, "Answer 1");
+        ChatMessage last = new ChatMessage(USER, QUESTION);
+
+        rewrite(request(new ChatMessage(ASSISTANT, "Hello, how can I help?"), first, answer, last), ONE_QUESTION);
+
+        assertEquals(List.of(new ChatMessage(SYSTEM, QuestionRewriter.INSTRUCTION), first, answer, last),
+            this.sent.get(0).messages());
+    }
+
+    static Stream<Arguments> answersWithSources()
+    {
+        return Stream.of(
+            Arguments.of("Sources: https://wiki/a \nhttps://wiki/b \n\n\nThe answer.", "The answer."),
+            Arguments.of("Sources: https://wiki/a \n\n\nSources: https://wiki/a \n\n\nThe answer.", "The answer."),
+            // As written on Windows, where the line break after a URL is the one of the platform.
+            Arguments.of("Sources: https://wiki/a \r\n\n\nThe answer.", "The answer."),
+            Arguments.of("Sources: https://wiki/a \r\n\r\n\r\nThe answer.", "The answer."),
+            Arguments.of("Sources: https://wiki/a \n\n\n", ""));
+    }
+
+    @ParameterizedTest
+    @MethodSource("answersWithSources")
+    void sourcesBeforeAnEarlierAnswerAreNotSent(String answer, String sent)
+    {
+        rewrite(request(new ChatMessage(USER, "Question 1"), new ChatMessage(ASSISTANT, answer),
+            new ChatMessage(USER, QUESTION)), ONE_QUESTION);
+
+        assertEquals(new ChatMessage(ASSISTANT, sent), this.sent.get(0).messages().get(2));
+    }
+
+    static Stream<ChatMessage> answersWithoutSourcesToRemove()
+    {
+        return Stream.of(
+            // No empty line after the sources.
+            new ChatMessage(ASSISTANT, "Sources: https://wiki/a"),
+            // A URL with a space, which the sources cannot delimit.
+            new ChatMessage(ASSISTANT, "Sources: https://wiki/my page \n\n\nThe answer."),
+            // Not at the start.
+            new ChatMessage(ASSISTANT, "The answer.\n\nSources: https://wiki/a \n\n\n"),
+            // No text, as an answer with tool calls.
+            new ChatMessage(ASSISTANT, null));
+    }
+
+    @ParameterizedTest
+    @MethodSource("answersWithoutSourcesToRemove")
+    void answerWithoutSourcesToRemoveIsSentAsItIs(ChatMessage answer)
+    {
+        rewrite(request(new ChatMessage(USER, "Question 1"), answer, new ChatMessage(USER, QUESTION)), ONE_QUESTION);
+
+        assertSame(answer, this.sent.get(0).messages().get(2));
+    }
+
+    @Test
+    void newestEarlierQuestionBeyondTheCharacterLimitLeavesOutAllEarlierMessages()
+    {
+        ChatMessage first = new ChatMessage(USER, "Question 1");
+        ChatMessage firstAnswer = new ChatMessage(ASSISTANT, "Answer 1");
+        ChatMessage tooLong = new ChatMessage(USER, "x".repeat(4000));
+        ChatMessage longAnswer = new ChatMessage(ASSISTANT, "Answer 2");
+        ChatMessage last = new ChatMessage(USER, QUESTION);
+
+        rewrite(request(first, firstAnswer, tooLong, longAnswer, last), ONE_QUESTION);
+
+        assertEquals(List.of(new ChatMessage(SYSTEM, QuestionRewriter.INSTRUCTION), last), this.sent.get(0).messages());
     }
 
     @Test

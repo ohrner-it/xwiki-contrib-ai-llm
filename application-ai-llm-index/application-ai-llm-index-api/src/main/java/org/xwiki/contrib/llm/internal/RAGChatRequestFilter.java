@@ -62,9 +62,14 @@ import com.xpn.xwiki.XWikiContext;
  */
 public class RAGChatRequestFilter extends AbstractChatRequestFilter
 {
+    /**
+     * The start of the sources text the filter puts before an answer, see
+     * {@link #sourcesText(ChatCompletionRequest, Preparation)}.
+     */
+    static final String SOURCES_PREFIX = "Sources: ";
+
     private static final String NL = "\n";
     private static final String NL2 = "\n\n";
-    private static final String SOURCES_STRING2 = "Sources: ";
 
     private static final Logger LOGGER = LoggerFactory.getLogger(RAGChatRequestFilter.class);
 
@@ -355,14 +360,17 @@ public class RAGChatRequestFilter extends AbstractChatRequestFilter
     }
 
     /**
-     * @return the text that starts the answer: "Sources: " followed by the URLs of the search results sent to the
-     *     model; empty when no search result was sent, or when the client asked the answer to have a format, which
-     *     the text would break
+     * The text has a format of its own, which {@link LastMessages} reads to remove it from earlier answers: the
+     * {@link #SOURCES_PREFIX}, then for each search result sent to the model its URL, a space and a line break, then
+     * two line breaks.
+     *
+     * @return the text that starts the answer; empty when no search result was sent, or when the client asked the
+     *     answer to have a format, which the text would break
      */
     private static String sourcesText(ChatCompletionRequest request, Preparation preparation)
     {
         String sources = preparation.sources();
-        return request.responseFormat() != null || sources.isEmpty() ? "" : SOURCES_STRING2 + sources + NL2;
+        return request.responseFormat() != null || sources.isEmpty() ? "" : SOURCES_PREFIX + sources + NL2;
     }
 
     private String formatMessages(List<ChatMessage> messages)

@@ -19,7 +19,6 @@
  */
 package org.xwiki.contrib.llm.internal;
 
-import java.text.BreakIterator;
 import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.HashMap;
@@ -254,12 +253,7 @@ final class SearchResultsRenderer
         if (length >= content.length()) {
             return content;
         }
-        BreakIterator sentences = BreakIterator.getSentenceInstance(TextSplitter.getLocale(passage.language()));
-        sentences.setText(content);
-        int end = TextSplitter.findEnd(content, 0, length, length / 2, sentences);
-        if (end > 0 && Character.isHighSurrogate(content.charAt(end - 1))) {
-            end--;
-        }
+        int end = TextSplitter.findCut(content, length, TextSplitter.getLocale(passage.language()));
         // The content is protected already: a cut within an escape would leave a stray "&", "&l" or "&lt".
         int escape = end > 0 ? content.lastIndexOf(ESCAPED_TAG_START, end - 1) : -1;
         if (escape >= 0 && escape + ESCAPED_TAG_START.length() > end) {

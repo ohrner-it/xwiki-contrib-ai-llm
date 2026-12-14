@@ -57,13 +57,11 @@ import com.fasterxml.jackson.databind.json.JsonMapper;
  * {@value #MAX_QUESTIONS}, each with the exact terms it needs and alternatives of these terms.
  * <p>
  * The request is short and of its own: the rewriting instruction as system message, {@link #INSTRUCTION} unless another
- * one is configured or given for a trace, then the last messages of the conversation, without the system messages of
- * the client, and the last message. Before the last message, at most {@value #MAX_EARLIER_QUESTIONS} questions with
- * their answers and {@value #MAX_EARLIER_CHARACTERS} characters are sent, the oldest whole messages left out first,
- * starting with a question: follow-up questions almost always refer to the last messages, and what was said earlier
- * is then searched again, which is the safe direction. Its reasoning effort is the one of the settings of the
- * rewriting, which replaces the one of the model, so that a reasoning model can answer it without thinking; without
- * one, the request has the one of the client, as an answer request has.
+ * one is configured or given for a trace, then the last messages of the conversation without the system messages of
+ * the client: the last message after a few earlier questions with their answers, long answers cut, see
+ * {@link LastMessages}. Its reasoning effort is the one of the settings of the rewriting, which replaces the one of the
+ * model, so that a reasoning model can answer it without thinking; without one, the request has the one of the
+ * client, as an answer request has.
  * <p>
  * The answer is asked for as JSON following a schema ({@link #RESPONSE_FORMAT}): the boolean {@code search} first,
  * as a model that decides first misses fewer searches, then the questions. As an AI server may ignore the schema, the
@@ -100,16 +98,6 @@ final class QuestionRewriter
      * The longest term or alternative searched, in characters: a longer one is no term, and is left out.
      */
     static final int MAX_TERM_LENGTH = 200;
-
-    /**
-     * The largest number of questions of the user sent with their answers before the last message.
-     */
-    static final int MAX_EARLIER_QUESTIONS = 3;
-
-    /**
-     * The largest number of characters of the messages sent before the last message.
-     */
-    static final int MAX_EARLIER_CHARACTERS = 4000;
 
     /**
      * The default rewriting instruction, as system message before the conversation: rules in plain language and
@@ -203,8 +191,6 @@ final class QuestionRewriter
     private static final String USER = "user";
 
     private static final String SYSTEM = "system";
-
-    private static final String DEVELOPER = "developer";
 
     private static final String QUESTIONS = "questions";
 
@@ -335,7 +321,7 @@ final class QuestionRewriter
     {
         List<ChatMessage> messages = new ArrayList<>();
         messages.add(new ChatMessage(SYSTEM, this.instruction));
-        messages.addAll(getLastMessages(request.messages()));
+        messages.addAll(LastMessages.of(request.messages()));
         ChatCompletionRequest.Builder builder = ChatCompletionRequest.builder()
             .model(request.model())
             .messages(messages)
@@ -346,38 +332,6 @@ final class QuestionRewriter
             builder.reasoningEffort(request.reasoningEffort());
         }
         return builder.build();
-    }
-
-    /**
-     * @return the last message of the conversation, after the messages before it within the limits of the earlier
-     *     questions and characters, starting with a question; without the system messages of the client
-     */
-    private static List<ChatMessage> getLastMessages(List<ChatMessage> messages)
-    {
-        List<ChatMessage> conversation = messages.stream()
-            .filter(message -> !SYSTEM.equals(message.getRole()) && !DEVELOPER.equals(message.getRole())).toList();
-        List<ChatMessage> selected = new ArrayList<>();
-        selected.add(conversation.get(conversation.size() - 1));
-        int questions = 0;
-        int characters = 0;
-        // From the newest to the oldest: the first message that does not fit leaves out all older ones.
-        for (int i = conversation.size() - 2; i >= 0 && questions < MAX_EARLIER_QUESTIONS; i--) {
-            ChatMessage message = conversation.get(i);
-            characters += StringUtils.length(message.getContent());
-            if (characters > MAX_EARLIER_CHARACTERS) {
-                break;
-            }
-            if (USER.equals(message.getRole())) {
-                questions++;
-            }
-            selected.add(0, message);
-        }
-        // Starting with a question: chat templates that require the messages after the system message to start with
-        // the user and to alternate would refuse an answer whose question was left out.
-        while (selected.size() > 1 && !USER.equals(selected.get(0).getRole())) {
-            selected.remove(0);
-        }
-        return List.copyOf(selected);
     }
 
     private static String getContent(ChatCompletionResult result)

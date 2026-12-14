@@ -178,6 +178,25 @@ final class TextSplitter
     }
 
     /**
+     * Finds where to cut a text to its start: at the boundary {@link #findEnd(String, int, int, int, BreakIterator)}
+     * prefers, keeping more than half of {@code length}.
+     *
+     * @param text the text to cut, longer than {@code length}
+     * @param length the largest length of the start
+     * @param locale the language of the text, for finding the ends of sentences
+     * @return the length of the start: at the end of a paragraph, line, sentence or word where that keeps more than
+     *     half of {@code length}, otherwise {@code length}; never within a character outside the basic multilingual
+     *     plane
+     */
+    static int findCut(String text, int length, Locale locale)
+    {
+        BreakIterator sentences = BreakIterator.getSentenceInstance(locale);
+        sentences.setText(text);
+        int end = findEnd(text, 0, length, length / 2, sentences);
+        return end > 0 && Character.isHighSurrogate(text.charAt(end - 1)) ? end - 1 : end;
+    }
+
+    /**
      * Finds where the overlap before a cut starts: at the first line start within the last {@code length} characters
      * before the cut (not counting whitespace before the cut), otherwise at the first sentence start, otherwise after
      * the first space; never within a word.

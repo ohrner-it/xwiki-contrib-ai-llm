@@ -67,7 +67,8 @@ public record RAGTrace(Rewriting rewriting, QuestionsSearchTrace search, SearchR
      * @param answer the answer of the model, or {@code null} when there is none
      * @param durationMillis the time the call to the model and the reading of its answer took, in milliseconds
      * @param messages the messages sent to the model: the rewriting instruction as system message, then the
-     *     last messages of the conversation; {@code null} when no model could be asked
+     *     last messages of the conversation, the earlier answers without the sources before them and, when they are
+     *     long, cut to their start; {@code null} when no model could be asked
      * @param reasoningEffort the reasoning effort of the rewriting request, which replaces the one of the model, or
      *     {@code null} for the one of the model
      * @param firstLook the first answer, when the model decided in it that the message needs no search: the
