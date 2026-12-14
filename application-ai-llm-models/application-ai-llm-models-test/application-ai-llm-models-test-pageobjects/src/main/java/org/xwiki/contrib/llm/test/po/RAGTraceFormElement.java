@@ -74,6 +74,14 @@ public class RAGTraceFormElement extends BaseElement
     }
 
     /**
+     * @return {@code true} if the rewriting instruction can be changed, which it can while the rewriting is on
+     */
+    public boolean isRewritingInstructionEnabled()
+    {
+        return getDriver().findElement(FORM).findElement(By.name("rewritingInstruction")).isEnabled();
+    }
+
+    /**
      * Replaces the rewriting instruction for the next search.
      *
      * @param instruction the instruction; empty for the default one

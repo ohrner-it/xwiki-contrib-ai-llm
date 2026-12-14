@@ -25,6 +25,8 @@ import org.jsoup.nodes.Document;
 import org.jsoup.nodes.Element;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
 import org.xwiki.contrib.llm.script.CollectionManagerScriptService;
 import org.xwiki.model.reference.DocumentReference;
 import org.xwiki.query.Query;
@@ -48,6 +50,7 @@ import static org.hamcrest.Matchers.in;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
+import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.Mockito.mock;
@@ -254,8 +257,26 @@ class RAGChatRequestFilterSheetPageTest extends PageTest
 
             assertNotNull(field, "The search test has no switch for the rewriting of the question");
             assertEquals(rewrite, field.hasAttr("checked"));
+            // Also after reloading the page, as the state of the rewriting instruction depends on it.
+            assertEquals("off", field.attr("autocomplete"));
             assertEquals("llm.rag.trace.form.rewriteQuestions", field.parent().text());
         }
+    }
+
+    @ParameterizedTest
+    @ValueSource(booleans = { true, false })
+    void searchTestDisablesTheRewritingInstructionWhileTheRewritingIsOff(boolean rewrite) throws Exception
+    {
+        XWikiDocument model = new XWikiDocument(MODEL);
+        model.newXObject(FILTER_CLASS, this.context).setIntValue("rewriteQuestions", rewrite ? 1 : 0);
+
+        Document page = render(model, false, true);
+
+        // A disabled group disables the field and its button.
+        Element group = page.selectFirst(INSTRUCTION_FIELD).closest("fieldset");
+        assertNotNull(group, "The rewriting instruction of the search test is not in a group");
+        assertSame(group, page.selectFirst(INSTRUCTION_BUTTON).closest("fieldset"));
+        assertEquals(!rewrite, group.hasAttr("disabled"));
     }
 
     @Test

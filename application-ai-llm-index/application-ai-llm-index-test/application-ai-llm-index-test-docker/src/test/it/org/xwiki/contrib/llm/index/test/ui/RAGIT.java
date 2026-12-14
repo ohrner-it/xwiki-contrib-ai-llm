@@ -515,9 +515,12 @@ class RAGIT
                 .getRewrittenQuestions());
             int beforeSearch = aiServer.getChatRequests().size();
             setup.gotoPage(strictModel);
-            assertEquals(List.of(), new RAGTraceFormElement().setRewriteQuestions(false).search(FOLLOW_UP)
-                .getRewrittenQuestions());
+            RAGTraceFormElement withoutRewriting = new RAGTraceFormElement().setRewriteQuestions(false);
+            // The rewriting instruction can be changed only while the rewriting is on.
+            assertFalse(withoutRewriting.isRewritingInstructionEnabled());
+            assertEquals(List.of(), withoutRewriting.search(FOLLOW_UP).getRewrittenQuestions());
             assertEquals(beforeSearch, aiServer.getChatRequests().size());
+            assertTrue(withoutRewriting.setRewriteQuestions(true).isRewritingInstructionEnabled());
 
             // The search test can try another instruction of the rewriting.
             aiServer.setStructuredAnswer(questions(FACT));

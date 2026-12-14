@@ -202,24 +202,30 @@
           $escapetool.xml($services.localization.render('llm.rag.trace.form.question'))
         &lt;/label&gt;
         &lt;textarea id="llm-rag-trace-question" class="form-control" name="question" rows="2"&gt;&lt;/textarea&gt;
-        ## The switch starts as the setting, so that a search without change searches as the chat does.
+        ## The switch starts as the setting, so that a search without change searches as the chat does, also after
+        ## reloading the page, where a browser would otherwise restore the switch without the state of the group that
+        ## depends on it.
         #set ($rewriteQuestions = "$!object.getValue('rewriteQuestions')" == '1')
         &lt;div class="checkbox"&gt;
           &lt;label&gt;
-            &lt;input type="checkbox" name="rewriteQuestions"#if ($rewriteQuestions) checked#{end}/&gt;
+            &lt;input type="checkbox" name="rewriteQuestions" autocomplete="off"#if ($rewriteQuestions) checked#{end}/&gt;
             $escapetool.xml($services.localization.render('llm.rag.trace.form.rewriteQuestions'))
           &lt;/label&gt;
         &lt;/div&gt;
-        &lt;label for="llm-rag-trace-rewriting-instruction"&gt;
-          $escapetool.xml($services.localization.render('llm.rag.trace.form.rewritingInstruction'))
-        &lt;/label&gt;
-        ## The instruction starts as the setting, so that a search without change searches as the chat does. The
-        ## field is empty when the setting uses the default instruction.
-        #set ($rewritingInstruction = {'id': 'llm-rag-trace-rewriting-instruction', 'name': 'rewritingInstruction'})
-        #set ($discard = $rewritingInstruction.put('value', "$!object.getValue('rewritingInstruction')"))
-        #set ($discard = $rewritingInstruction.putAll({'class': 'form-control', 'rows': 6}))
-        #set ($defaultInstruction = $services.collectionManager.defaultRewritingInstruction)
-        #_llmTextWithDefaultField($rewritingInstruction $defaultInstruction 'llm.rag.filter.rewritingInstruction.startFromDefault')
+        ## The instruction is used only to rewrite the question: the script of this page disables its group while the
+        ## rewriting is off, which disables the field and its button.
+        &lt;fieldset class="llm-rag-trace-rewriting"#if (!$rewriteQuestions) disabled#{end}&gt;
+          &lt;label for="llm-rag-trace-rewriting-instruction"&gt;
+            $escapetool.xml($services.localization.render('llm.rag.trace.form.rewritingInstruction'))
+          &lt;/label&gt;
+          ## The instruction starts as the setting, so that a search without change searches as the chat does. The
+          ## field is empty when the setting uses the default instruction.
+          #set ($rewritingInstruction = {'id': 'llm-rag-trace-rewriting-instruction', 'name': 'rewritingInstruction'})
+          #set ($discard = $rewritingInstruction.put('value', "$!object.getValue('rewritingInstruction')"))
+          #set ($discard = $rewritingInstruction.putAll({'class': 'form-control', 'rows': 6}))
+          #set ($defaultInstruction = $services.collectionManager.defaultRewritingInstruction)
+          #_llmTextWithDefaultField($rewritingInstruction $defaultInstruction 'llm.rag.filter.rewritingInstruction.startFromDefault')
+        &lt;/fieldset&gt;
         &lt;div class="llm-rag-trace-parameters"&gt;
           &lt;fieldset class="llm-rag-trace-parameter-row llm-rag-trace-semantic"&gt;
             &lt;legend class="llm-rag-trace-parameter-search"&gt;
@@ -373,6 +379,15 @@ require(['xwiki-llm-rag-trace', 'xwiki-l10n!xwiki-llm-rag-trace-form-messages'],
     const value = form.elements[name].value.trim();
     return value === '' ? null : Number(value);
   }
+
+  // The rewriting instruction is used only to rewrite the question.
+  document.addEventListener('change', event =&gt; {
+    const form = event.target.closest('form.llm-rag-trace-form');
+    if (!form || event.target !== form.elements.rewriteQuestions) {
+      return;
+    }
+    form.querySelector('.llm-rag-trace-rewriting').disabled = !event.target.checked;
+  });
 
   document.addEventListener('submit', event =&gt; {
     const form = event.target.closest('form.llm-rag-trace-form');
