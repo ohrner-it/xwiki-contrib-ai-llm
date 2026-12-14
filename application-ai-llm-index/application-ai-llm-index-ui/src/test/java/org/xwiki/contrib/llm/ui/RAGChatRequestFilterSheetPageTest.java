@@ -53,6 +53,7 @@ import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.Mockito.doReturn;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
@@ -97,6 +98,8 @@ class RAGChatRequestFilterSheetPageTest extends PageTest
         "maxKeywordResults", "maxSearchResultsLength", "rewriteQuestions", "rewriteReasoningEffort",
         "rewritingInstruction", "contextPrompt", "chunkTemplate");
 
+    private final SkinExtensionPluginApi jsx = mock();
+
     // The collections are chosen from a list of the collections of the wiki.
     @MockComponent
     private QueryBuilder<DBListClass> dbListQueryBuilder;
@@ -105,6 +108,9 @@ class RAGChatRequestFilterSheetPageTest extends PageTest
     void setUp() throws Exception
     {
         setOutputSyntax(Syntax.HTML_5_0);
+        // The page test framework gives the script and the style sheet extensions the same mock, and the sheet also
+        // loads style sheets.
+        doReturn(this.jsx).when(this.xwiki).getPluginApi("jsx", this.context);
         Query collectionsQuery = mock();
         when(this.dbListQueryBuilder.build(any())).thenReturn(collectionsQuery);
         when(collectionsQuery.execute()).thenReturn(List.of());
@@ -241,8 +247,7 @@ class RAGChatRequestFilterSheetPageTest extends PageTest
         assertEquals(DEFAULT_REWRITING_INSTRUCTION, button.attr("data-default"));
         assertEquals("llm.rag.filter.rewritingInstruction.startFromDefault", button.text());
         assertFalse(button.hasAttr("disabled"));
-        SkinExtensionPluginApi jsx = (SkinExtensionPluginApi) this.xwiki.getPluginApi("jsx", this.context);
-        verify(jsx).use("AI.Code.TextWithDefaultDisplayer");
+        verify(this.jsx).use("AI.Code.TextWithDefaultDisplayer");
     }
 
     @Test

@@ -59,6 +59,20 @@ public class TextWithDefaultPropertyPane extends EditablePropertyPane<String>
     }
 
     /**
+     * Waits until the default shown in view mode has the style that wraps its long lines between words, which is
+     * loaded along with the default.
+     *
+     * @return this property pane
+     */
+    public TextWithDefaultPropertyPane waitUntilShownDefaultIsWrapped()
+    {
+        WebElement shownDefault = getDriver().findElementWithoutWaiting(this.viewer, SHOWN_DEFAULT);
+        getDriver().waitUntilCondition(driver -> "pre-wrap".equals(shownDefault.getCssValue("white-space"))
+            && "normal".equals(shownDefault.getCssValue("word-break")));
+        return this;
+    }
+
+    /**
      * @return the text shown in the field while the property is being edited and the field is empty
      */
     public String getPlaceholder()
