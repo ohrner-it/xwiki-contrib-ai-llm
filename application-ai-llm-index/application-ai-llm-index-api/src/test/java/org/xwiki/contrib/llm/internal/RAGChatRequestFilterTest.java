@@ -497,6 +497,44 @@ class RAGChatRequestFilterTest
     }
 
     @Test
+    void answerHasNoSourcesWhenTheSearchFindsNothing() throws Exception
+    {
+        found(QUESTION);
+        connect(this.filter);
+
+        ChatCompletionResult result = this.filter.process(request(new ChatMessage(USER, QUESTION)));
+
+        assertEquals(ANSWER, result.choices().get(0).message().getContent());
+    }
+
+    @Test
+    void answerHasNoSourcesWhenNothingIsSearched() throws Exception
+    {
+        RAGChatRequestFilter rewriting = createFilter(true);
+        connect(rewriting, NO_SEARCH);
+
+        ChatCompletionResult result = rewriting.process(request(new ChatMessage(USER, "Thanks!")));
+
+        assertEquals(ANSWER, result.choices().get(0).message().getContent());
+    }
+
+    @Test
+    void streamingWithoutSourcesStartsWithAChunkWithoutTextThatHasTheContextAndTheMemory() throws Exception
+    {
+        found(QUESTION);
+        connect(this.filter);
+        List<ChatCompletionChunk> chunks = new ArrayList<>();
+
+        this.filter.processStreaming(request(new ChatMessage(USER, QUESTION)), chunks::add);
+
+        ChatMessage first = chunks.get(0).choices().get(0).delta();
+        assertEquals("", first.getContent());
+        assertEquals(List.of(), first.getContext());
+        assertTrue(first.getMemory().contains(NOTHING_FOUND + QUESTION), first.getMemory());
+        assertEquals(ANSWER, chunks.get(1).choices().get(0).delta().getContent());
+    }
+
+    @Test
     void noSourcesPrefixWhenTheClientAsksForAFormat() throws Exception
     {
         found(QUESTION, CHUNK);

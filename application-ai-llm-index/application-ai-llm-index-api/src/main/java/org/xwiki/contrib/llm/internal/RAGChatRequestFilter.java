@@ -308,17 +308,14 @@ public class RAGChatRequestFilter extends AbstractChatRequestFilter
 
         // First, modify the request with additional context as needed
         ChatCompletionRequest modifiedRequest = request.but().messages(preparation.messages()).build();
-        String sources = preparation.sources();
 
         long timestamp = System.currentTimeMillis() / 1000;
 
         // Set the id to a random UUID
         String id = UUID.randomUUID().toString();
 
-        // Create and send a custom ChatCompletionChunk with the sources; its text would be part of an answer the
-        // client asked to have a format.
-        String sourcesText = request.responseFormat() == null ? SOURCES_STRING2 + sources + NL2 : "";
-        ChatMessage chatMessage = new ChatMessage("assistant", sourcesText, preparation.sent());
+        // The first chunk carries the context and the memory, also when it has no text.
+        ChatMessage chatMessage = new ChatMessage("assistant", sourcesText(request, preparation), preparation.sent());
 
         ChatCompletionChunkChoice choice = new ChatCompletionChunkChoice(0, chatMessage, null);
         ChatCompletionChunk sourcesResponse = new ChatCompletionChunk(id, timestamp, request.model(), List.of(choice));
@@ -349,13 +346,23 @@ public class RAGChatRequestFilter extends AbstractChatRequestFilter
             message.setContext(preparation.sent());
             // Add full memory to the message
             message.setMemory(llmCurrentMemoryState);
-            // Add the sources to the content, unless the client asked the answer to have a format, which they would
-            // break.
-            if (request.responseFormat() == null) {
-                message.setContent(SOURCES_STRING2 + preparation.sources() + NL2 + message.getContent());
+            String sourcesText = sourcesText(request, preparation);
+            if (!sourcesText.isEmpty()) {
+                message.setContent(sourcesText + message.getContent());
             }
         }
         return response;
+    }
+
+    /**
+     * @return the text that starts the answer: "Sources: " followed by the URLs of the search results sent to the
+     *     model; empty when no search result was sent, or when the client asked the answer to have a format, which
+     *     the text would break
+     */
+    private static String sourcesText(ChatCompletionRequest request, Preparation preparation)
+    {
+        String sources = preparation.sources();
+        return request.responseFormat() != null || sources.isEmpty() ? "" : SOURCES_STRING2 + sources + NL2;
     }
 
     private String formatMessages(List<ChatMessage> messages)
