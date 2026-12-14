@@ -18,10 +18,17 @@
  * 02110-1301 USA, or see the FSF site: http://www.fsf.org.
  */
 /**
- * Fits the conversation of a chat into the context size of a model: estimates the length of the messages in tokens
- * and selects the latest messages that fit, as window.XWikiLLMConversation and, where RequireJS is loaded, as the AMD
- * module xwiki-llm-conversation. The script has no side effect besides defining them, so a page may load it more
- * than once.
+ * Builds the messages of a chat conversation and fits them into the context size of a model: questions with the
+ * message the server sent to the model for them, answers without the sources the server put in front of them, and the
+ * sources of an answer to show beside it; estimates the length of the messages in tokens and selects the latest
+ * messages that fit, keeping track of which models keep the search results in the conversation. Defined as
+ * window.XWikiLLMConversation and, where RequireJS is loaded, as the AMD module xwiki-llm-conversation. The script has
+ * no side effect besides defining them, so a page may load it more than once.
+ *
+ * The messages of a conversation are those of a chat completion request, {role, content}, the content being the
+ * question as typed or the answer of the model. A question keeps the message the server sent to the model for it in its
+ * property sent_user_message (see ChatMessage#getSentUserMessage in the models API), an answer may have display
+ * properties (see answerMessage).
  */
 (function () {
   'use strict';
@@ -77,6 +84,78 @@
   }
 
   /**
+   * @param {string} typed the question as the user typed it
+   * @param {?string} sent the question as the server sent it to the model, if it returned it
+   * @return {{role: string, content: string, sent_user_message: ?string}} the question to store in the conversation:
+   *   the question as typed, with the message the server sent when it differs
+   */
+  function userMessage(typed, sent) {
+    if (typeof sent === 'string' && sent !== typed) {
+      return { role: 'user', content: typed, sent_user_message: sent };
+    }
+    return { role: 'user', content: typed };
+  }
+
+  /**
+   * @param {string} content the content of the answer: in a streamed answer, the content of all its chunks
+   * @param {?string} sourcesText the text the server put in front of the answer (sources_text of the answer, of the
+   *   first chunk of a streamed answer), if any
+   * @param {?{sources: Array<string>, model: string, responseTime: number}} display the display properties of the
+   *   answer: what the chat shows with it apart from its content, to show it again when the conversation is loaded,
+   *   that is, the sources of the answer (see answerSources), the name of the model and the response time in seconds;
+   *   never sent to the server (see toRequestMessages)
+   * @return {{role: string, content: string, display: (Object|undefined)}} the answer to store in the conversation,
+   *   without that text, so that the model does not get the sources again, and with its display properties in the
+   *   property display, if given
+   */
+  function answerMessage(content, sourcesText, display) {
+    const withSources = typeof sourcesText === 'string' && sourcesText !== '' && content.startsWith(sourcesText);
+    const answer = { role: 'assistant', content: withSources ? content.substring(sourcesText.length) : content };
+    return display ? { ...answer, display } : answer;
+  }
+
+  /**
+   * @param {?Array<{url: ?string}>} context the search results the server sent to the model with the question
+   *   (context of the answer, of the first chunk of a streamed answer), if any
+   * @return {Array<string>} the sources of the answer to show: the URL of each page of the search results, once, in
+   *   their order, as the server lists them in front of the answer; only http and https URLs, which a link can open
+   *   without running anything
+   */
+  function answerSources(context) {
+    const urls = (context ?? []).map(result => result.url).filter(url => /^https?:\/\//i.test(url ?? ''));
+    return [...new Set(urls)];
+  }
+
+  /**
+   * Keeps track of which models keep the search results in the conversation, that is, get the questions as the server
+   * sent them (sent_user_message) in place of the questions as typed: a model does when it returned the question as
+   * sent with its latest answer. A model that has not answered yet is taken for one that does, so that the length of
+   * a request is never estimated too low.
+   *
+   * @return {{learn: function(string, ?string), keeps: function(string): boolean}} learn(model, sentUserMessage)
+   *   records an answer of a model, with the sent_user_message it returned, if any; keeps(model) tells whether the
+   *   model keeps the search results
+   */
+  function searchResultsKeeping() {
+    const keepingByModel = new Map();
+    return {
+      learn: (model, sentUserMessage) => keepingByModel.set(model, typeof sentUserMessage === 'string'),
+      keeps: model => keepingByModel.get(model) ?? true
+    };
+  }
+
+  /**
+   * @param {Array<{role: string, content: string, sent_user_message: ?string}>} messages messages of the conversation
+   * @return {Array<{role: string, content: string, sent_user_message: ?string}>} the messages for a chat completion
+   *   request: their role, their content and the message the server sent for a question, as the chat completion API
+   *   refuses other properties, such as the display properties of an answer (see answerMessage)
+   */
+  function toRequestMessages(messages) {
+    return messages.map(({ role, content, sent_user_message: sent }) =>
+      (typeof sent === 'string' ? { role, content, sent_user_message: sent } : { role, content }));
+  }
+
+  /**
    * @return {number} the index of the first user message after the given index, or the end index when there is none
    *   before it
    */
@@ -92,24 +171,33 @@
    * Selects the latest messages of a conversation that fit into a budget of tokens. When the conversation no longer
    * fits, the oldest questions with their answers are left out until the rest takes at most 60 % of the budget. The
    * result depends only on the conversation and the budget: the selection is replayed from the first question on,
-   * as it was made for each earlier question, so nothing has to be stored between questions.
+   * as it was made for each earlier question, so nothing has to be stored between questions. For a model that keeps
+   * the search results, a question stored with the message the server sent for it counts as typed for its own
+   * request and as the server sent it for the following ones, so that a request starts with the previous one until
+   * the oldest messages are next left out; for another model, the server sends the questions as typed.
    *
-   * @param {Array<{role: string, content: string}>} messages the user and assistant messages of the conversation,
-   *   ending with the current question, without the system message
+   * @param {Array<{role: string, content: string, sent_user_message: ?string}>} messages the user and assistant
+   *   messages of the conversation, ending with the current question, without the system message
    * @param {?number} budget the number of tokens the conversation may take (see conversationBudget), or null to
    *   select all messages
+   * @param {boolean} keepsSearchResults whether the model keeps the search results in the conversation, so that the
+   *   server sends it the questions as it sent them before (see searchResultsKeeping)
    * @return {{messages: Array, omitted: number}} the selected messages, which start with a question and always
    *   include the current question, and the number of messages left out before them
    */
-  function fitConversation(messages, budget) {
+  function fitConversation(messages, budget, keepsSearchResults) {
     if (budget === null || budget === undefined) {
       return { messages: messages.slice(), omitted: 0 };
     }
-    const tokens = messages.map(message => estimateTokens(message.content));
+    // As the server sends the messages with the following questions.
+    const tokens = messages.map(message =>
+      estimateTokens((keepsSearchResults ? message.sent_user_message : null) ?? message.content));
     let start = 0;
     let length = 0;
     messages.forEach((message, index) => {
-      length += tokens[index];
+      // The question as typed, before the server added its documents.
+      const typedTokens = estimateTokens(message.content);
+      length += typedTokens;
       // A request of this question would be too long: leave out whole questions with their answers.
       if (message.role === 'user' && length > budget) {
         while (length > budget * TRIMMED_SHARE && start < index) {
@@ -118,11 +206,15 @@
           start = next;
         }
       }
+      length += tokens[index] - typedTokens;
     });
     return { messages: messages.slice(start), omitted: start };
   }
 
-  const conversation = { estimateTokens, conversationBudget, fitConversation };
+  const conversation = {
+    estimateTokens, conversationBudget, fitConversation, userMessage, answerMessage, answerSources,
+    searchResultsKeeping, toRequestMessages
+  };
   window.XWikiLLMConversation = conversation;
   // A named module, so that loading the script with a script element on a page with RequireJS works as well.
   if (typeof define === 'function' && define.amd) {

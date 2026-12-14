@@ -81,8 +81,6 @@ class OpenAIChatModelTest
 
     private static final String LOW = "low";
 
-    private static final String HIGH = "high";
-
     private static final ObjectReference OBJECT_REFERENCE = new ObjectReference("AI.Models.Code.ModelsClass[0]",
         new DocumentReference("xwiki", List.of("AI", "Models"), "GPT5"));
 
@@ -139,26 +137,6 @@ class OpenAIChatModelTest
     }
 
     @Test
-    void configuredReasoningEffortReplacesTheRequestValue() throws Exception
-    {
-        when(this.httpResponse.body()).thenReturn(COMPLETION_RESPONSE);
-
-        createModel(LOW).process(request(HIGH));
-
-        assertEquals(LOW, sentRequest().path(REASONING_EFFORT).asText());
-    }
-
-    @Test
-    void requestReasoningEffortIsForwardedWithoutConfiguredValue() throws Exception
-    {
-        when(this.httpResponse.body()).thenReturn(COMPLETION_RESPONSE);
-
-        createModel(null).process(request(HIGH));
-
-        assertEquals(HIGH, sentRequest().path(REASONING_EFFORT).asText());
-    }
-
-    @Test
     void reasoningEffortIsOmittedWhenNeitherConfiguredNorRequested() throws Exception
     {
         when(this.httpResponse.body()).thenReturn(COMPLETION_RESPONSE);
@@ -180,26 +158,6 @@ class OpenAIChatModelTest
         createModel(LOW).processStreaming(request(null), chunks::add);
 
         assertEquals(1, chunks.size());
-        assertEquals(LOW, sentRequest().path(REASONING_EFFORT).asText());
-    }
-
-    @Test
-    void fixedReasoningEffortOfTheRequestReplacesTheConfiguredOne() throws Exception
-    {
-        when(this.httpResponse.body()).thenReturn(COMPLETION_RESPONSE);
-
-        createModel(LOW).process(request("none").but().fixedReasoningEffort(true).build());
-
-        assertEquals("none", sentRequest().path(REASONING_EFFORT).asText());
-    }
-
-    @Test
-    void fixedRequestWithoutReasoningEffortGetsTheConfiguredOne() throws Exception
-    {
-        when(this.httpResponse.body()).thenReturn(COMPLETION_RESPONSE);
-
-        createModel(LOW).process(request(null).but().fixedReasoningEffort(true).build());
-
         assertEquals(LOW, sentRequest().path(REASONING_EFFORT).asText());
     }
 

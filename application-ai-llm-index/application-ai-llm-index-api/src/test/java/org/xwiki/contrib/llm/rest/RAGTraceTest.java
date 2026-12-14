@@ -72,7 +72,9 @@ class RAGTraceTest
 
         Context passage = new Context("handbook", "doc", "en", "https://wiki/page", "content", 0.75, null, 2, 0, null);
         Page page = new Page("handbook", "doc", "https://wiki/page",
-            List.of(new Passage(passage, List.of(chunk), Separation.NOT_CONTINUED, Use.CUT, 3)), List.of(chunk));
+            List.of(new Passage(passage, List.of(chunk), Separation.NOT_CONTINUED, Use.CUT, 3)), List.of(chunk),
+            new Passage(new Context("handbook", "doc", null, "https://wiki/page", "notice", 0.75, null), List.of(chunk),
+                null, Use.USED, 6));
         SearchResults searchResults = new SearchResults(100, 40, 5, 500, List.of(page), List.of(passage));
 
         QuestionsSearchTrace questions = new QuestionsSearchTrace(List.of(search),
@@ -124,7 +126,11 @@ class RAGTraceTest
             "prefix_length":0},"chunks":[{"collection_id":"handbook","document_id":"doc","language":"en",\
             "url":"https://wiki/page","content":"content","similarity_score":0.75}],"separation":"NOT_CONTINUED",\
             "use":"CUT","sent_length":3}],"left_out_chunks":[{"collection_id":"handbook","document_id":"doc",\
-            "language":"en","url":"https://wiki/page","content":"content","similarity_score":0.75}]}],\
+            "language":"en","url":"https://wiki/page","content":"content","similarity_score":0.75}],\
+            "in_conversation":{"context":{"collection_id":"handbook","document_id":"doc","url":"https://wiki/page",\
+            "content":"notice","similarity_score":0.75},"chunks":[{"collection_id":"handbook","document_id":"doc",\
+            "language":"en","url":"https://wiki/page","content":"content","similarity_score":0.75}],\
+            "separation":null,"use":"USED","sent_length":6}}],\
             "sent":[{"collection_id":"handbook","document_id":"doc","language":"en","url":"https://wiki/page",\
             "content":"content","similarity_score":0.75,"chunk_index":2,"prefix_length":0}]}""",
             json.get("search_results").toString());

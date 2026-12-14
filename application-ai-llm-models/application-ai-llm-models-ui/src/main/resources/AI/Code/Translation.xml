@@ -115,6 +115,8 @@ llm.chat.client.config.label.hint=Origin of the embedded chat client ex: http://
 # {0} is the number of messages left out.
 llm.chatWidget.earlierMessagesLeftOut=This conversation has become too long for the model, which no longer receives \
     its earliest messages ({0} in total). Start a new conversation if the model needs them.
+llm.chatWidget.conversationNotKept=This conversation has become too long for the browser to keep it: it is lost when \
+    you leave the page. Start a new conversation to keep the next one.
 
 # Class fields
 AI.Code.ChatWidgetConfigClass_isEnabled=Enable chat widget

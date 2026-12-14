@@ -42,7 +42,6 @@ import org.xwiki.contrib.llm.openai.ChatCompletionChunk;
 import org.xwiki.contrib.llm.openai.ChatCompletionChunkChoice;
 import org.xwiki.contrib.llm.openai.ChatCompletionRequest;
 import org.xwiki.contrib.llm.openai.ChatCompletionResult;
-import org.xwiki.contrib.llm.openai.StreamOptions;
 
 import com.fasterxml.jackson.core.JacksonException;
 import com.fasterxml.jackson.databind.DeserializationFeature;
@@ -172,27 +171,12 @@ public class OpenAIChatModel extends AbstractModel implements ChatRequestFilter
     }
 
     /**
-     * Adapt the request of the client to the model configuration. The configured reasoning effort replaces the one of
-     * the request so that administrators can limit the cost of reasoning models; without one, the request's value is
-     * sent. A fixed reasoning effort of a request, which only a filter can set, is sent as it is.
+     * @return the request of the client, adapted to the configuration of the model, see {@link ChatRequestAdapter}
      */
     private ChatCompletionRequest adaptRequest(ChatCompletionRequest request, boolean stream, boolean supportsUsage)
     {
-        ChatCompletionRequest.Builder builder = request.but()
-            .model(this.modelConfiguration.getModel())
-            .stream(stream);
-        boolean fixed = request.fixedReasoningEffort() && request.reasoningEffort() != null;
-        if (this.modelConfiguration.getReasoningEffort() != null && !fixed) {
-            builder.reasoningEffort(this.modelConfiguration.getReasoningEffort());
-        }
-        if (stream && supportsUsage) {
-            // Default usage information to true as it just makes a lot of sense to have it.
-            builder.streamOptions(new StreamOptions(true));
-        } else {
-            // Remove streaming options as they should only be set when stream is set to true.
-            builder.streamOptions(null);
-        }
-        return builder.build();
+        return new ChatRequestAdapter(this.modelConfiguration.getModel(), this.modelConfiguration.getReasoningEffort())
+            .adapt(request, stream, supportsUsage);
     }
 
     @Override

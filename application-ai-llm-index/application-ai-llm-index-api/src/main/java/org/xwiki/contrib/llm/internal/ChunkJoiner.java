@@ -62,12 +62,30 @@ final class ChunkJoiner
      */
     static String join(String passage, Context next)
     {
-        return passage + next.continuation().separator()
-            + next.content().substring(next.prefixLength() + next.continuation().overlapLength());
+        return passage + next.continuation().separator() + getNewText(next);
     }
 
-    private static String getPrefix(Context chunk)
+    /**
+     * The text a chunk adds to a passage. Every passage that contains the chunk contains this text: a joined chunk
+     * adds it after the separator, a chunk that starts a passage contains it.
+     *
+     * @param chunk a chunk
+     * @return when the chunk continues the chunk before it, its content without its prefix and its overlap; otherwise,
+     *     or when its prefix is unknown, its content, as it then always starts a passage
+     */
+    static String getNewText(Context chunk)
     {
-        return chunk.content().substring(0, chunk.prefixLength());
+        return chunk.prefixLength() != null && chunk.continuation() != null
+            ? chunk.content().substring(chunk.prefixLength() + chunk.continuation().overlapLength()) : chunk.content();
+    }
+
+    /**
+     * @param chunk a chunk
+     * @return the start of the content that the chunking method puts in front of the text taken from the document,
+     *     empty when it has none or when it is unknown
+     */
+    static String getPrefix(Context chunk)
+    {
+        return chunk.prefixLength() == null ? "" : chunk.content().substring(0, chunk.prefixLength());
     }
 }

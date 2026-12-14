@@ -324,6 +324,36 @@ class RAGChatRequestFilterBuilderTest
     }
 
     @Test
+    void filterKeepsTheSearchResultsWhenTheSettingIsOn() throws Exception
+    {
+        when(this.object.getIntValue("keepSearchResults")).thenReturn(1);
+
+        assertEquals(RAGPromptMessages.REFERENCE_KEPT, traceInstructions());
+    }
+
+    @Test
+    void searchResultsAreNotKeptWithoutTheSetting() throws Exception
+    {
+        // The value of an unset boolean property.
+        when(this.object.getIntValue("keepSearchResults")).thenReturn(0);
+
+        assertEquals(RAGPromptMessages.REFERENCE, traceInstructions());
+    }
+
+    /**
+     * @return the system message of a trace of the filter built from the object, with the context prompt
+     *     {@code {{search_results}}}: the reference to the documents
+     */
+    private String traceInstructions() throws Exception
+    {
+        when(this.object.getLargeStringValue("contextPrompt")).thenReturn("{{search_results}}");
+        RAGChatRequestFilter filter = (RAGChatRequestFilter) this.builder.build(this.object).get(0);
+
+        return filter.trace(ChatCompletionRequest.builder().model(MODEL)
+            .messages(List.of(new ChatMessage("user", QUESTION))).build()).messages().get(0).getContent();
+    }
+
+    @Test
     void modelFilterIsTheFilterOfTheRunningModel() throws Exception
     {
         RAGChatRequestFilter running = (RAGChatRequestFilter) this.builder.build(this.object).get(0);

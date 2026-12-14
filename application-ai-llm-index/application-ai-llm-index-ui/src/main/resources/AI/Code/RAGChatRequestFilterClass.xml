@@ -220,7 +220,7 @@ and stringprop.id.name='id'</sql>
       <editor>PureText</editor>
       <hint>AI.Code.RAGChatRequestFilterClass_rewritingInstruction_hint</hint>
       <name>rewritingInstruction</name>
-      <number>11</number>
+      <number>10</number>
       <picker>0</picker>
       <prettyName>Rewriting instruction</prettyName>
       <restricted>0</restricted>
@@ -231,6 +231,21 @@ and stringprop.id.name='id'</sql>
       <validationRegExp/>
       <classType>com.xpn.xwiki.objects.classes.TextAreaClass</classType>
     </rewritingInstruction>
+    <keepSearchResults>
+      <customDisplay/>
+      <defaultValue>0</defaultValue>
+      <disabled>0</disabled>
+      <displayFormType>checkbox</displayFormType>
+      <displayType>yesno</displayType>
+      <hint>AI.Code.RAGChatRequestFilterClass_keepSearchResults_hint</hint>
+      <name>keepSearchResults</name>
+      <number>11</number>
+      <prettyName>Keep the search results in the conversation</prettyName>
+      <unmodifiable>0</unmodifiable>
+      <validationMessage/>
+      <validationRegExp/>
+      <classType>com.xpn.xwiki.objects.classes.BooleanClass</classType>
+    </keepSearchResults>
   </class>
   <object>
     <name>AI.Code.RAGChatRequestFilterClass</name>

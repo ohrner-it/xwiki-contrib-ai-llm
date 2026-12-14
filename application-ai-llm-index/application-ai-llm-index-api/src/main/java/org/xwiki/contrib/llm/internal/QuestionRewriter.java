@@ -63,6 +63,13 @@ import com.fasterxml.jackson.databind.json.JsonMapper;
  * model, so that a reasoning model can answer it without thinking; without one, the request has the one of the
  * client, as an answer request has.
  * <p>
+ * The questions are sent as the user typed them, also when the search results are kept in the conversation and the
+ * client gives back the earlier questions as XWiki sent them, with their documents
+ * ({@link ChatMessage#getSentUserMessage()}): with the documents, the request took about five times as many tokens to
+ * process on an AI server with prefix caching, as measured, without fewer missed searches. A search for something the
+ * documents of an earlier question contain costs only the search: the chunks already in the conversation are not sent
+ * again (see {@link SearchResultsRenderer}).
+ * <p>
  * The answer is asked for as JSON following a schema ({@link #RESPONSE_FORMAT}): the boolean {@code search} first,
  * as a model that decides first misses fewer searches, then the questions. As an AI server may ignore the schema, the
  * answer is read with a JSON parser and checked either way. The format is the same whatever the instruction: an

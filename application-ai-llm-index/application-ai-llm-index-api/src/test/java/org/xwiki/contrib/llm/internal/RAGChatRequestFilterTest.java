@@ -21,6 +21,8 @@ package org.xwiki.contrib.llm.internal;
 
 import java.io.IOException;
 import java.util.ArrayList;
+import java.util.Arrays;
+import java.util.Collections;
 import java.util.List;
 import java.util.stream.Stream;
 
@@ -111,6 +113,35 @@ class RAGChatRequestFilterTest
 
         """;
 
+    private static final String MAC = "And on a Mac?";
+
+    private static final String SOURCES = "Sources: https://wiki/page \n\n\n";
+
+    /**
+     * A chunk long enough to be recognized in the documents of an earlier message, and these documents.
+     */
+    private static final Context LONG_CHUNK = new Context("handbook", "doc", "en", "https://wiki/page",
+        "Install it with apt, the package manager of Debian.", 0.02, null);
+
+    private static final String LONG_DOCUMENT = """
+        <documents>
+        <document index="1">
+        <source>https://wiki/page</source>
+        <document_content>
+        Install it with apt, the package manager of Debian.
+        </document_content>
+        </document>
+        </documents>
+
+        """;
+
+    /**
+     * What the model gets instead of the chunks of a page that the documents of an earlier message contain.
+     */
+    private static final Context NOTICE = new Context("handbook", "doc", "en", "https://wiki/page",
+        "Passages of this page found for this question are already in the documents of an earlier message.", 0.02,
+        null);
+
     private static final Context CHUNK =
         new Context("handbook", "doc", "en", "https://wiki/page", "Install it with apt.", 0.02, null);
 
@@ -120,6 +151,12 @@ class RAGChatRequestFilterTest
      */
     private static final ChatMessage INSTRUCTIONS =
         new ChatMessage(SYSTEM, "Answer with:\n" + RAGPromptMessages.REFERENCE);
+
+    /**
+     * The system message of a filter that keeps the search results in the conversation.
+     */
+    private static final ChatMessage KEPT_INSTRUCTIONS =
+        new ChatMessage(SYSTEM, "Answer with:\n" + RAGPromptMessages.REFERENCE_KEPT);
 
     private static final HybridSearchParameters PARAMETERS = new HybridSearchParameters(2, 1, null, 0.3, false);
 
@@ -212,13 +249,19 @@ class RAGChatRequestFilterTest
 
     private RAGChatRequestFilter createFilter(boolean rewriteQuestions) throws Exception
     {
-        return createFilter(new QuestionRewriting(rewriteQuestions, null, null));
+        return createFilter(rewriteQuestions, false);
     }
 
-    private RAGChatRequestFilter createFilter(QuestionRewriting rewriting) throws Exception
+    private RAGChatRequestFilter createFilter(boolean rewriteQuestions, boolean keepSearchResults) throws Exception
+    {
+        return createFilter(new QuestionRewriting(rewriteQuestions, null, null), keepSearchResults);
+    }
+
+    private RAGChatRequestFilter createFilter(QuestionRewriting rewriting, boolean keepSearchResults)
+        throws Exception
     {
         return new RAGChatRequestFilter(COLLECTIONS, PARAMETERS, "Answer with:\n{{search_results}}", null, null,
-            rewriting, new WikiReference(FILTER_WIKI), this.componentManager);
+            rewriting, keepSearchResults, new WikiReference(FILTER_WIKI), this.componentManager);
     }
 
     private Model connect(RAGChatRequestFilter connected, String... rewritingAnswers)
@@ -231,6 +274,24 @@ class RAGChatRequestFilterTest
     private static ChatCompletionRequest request(ChatMessage... messages)
     {
         return ChatCompletionRequest.builder().model("model").messages(List.of(messages)).build();
+    }
+
+    /**
+     * @return a question as typed, with the message XWiki sent for it, as a client gives it back
+     */
+    private static ChatMessage sentQuestion(String typed, String sent)
+    {
+        ChatMessage question = new ChatMessage(USER, typed);
+        question.setSentUserMessage(sent);
+        return question;
+    }
+
+    /**
+     * @return the question as typed, with the message XWiki sent for it as the answer returned it
+     */
+    private static ChatMessage givenBack(String typed, ChatCompletionResult answer)
+    {
+        return sentQuestion(typed, answer.choices().get(0).message().getSentUserMessage());
     }
 
     /**
@@ -347,21 +408,21 @@ class RAGChatRequestFilterTest
     void requestsOfOneConversationShareEverythingBeforeTheLastUserMessage() throws Exception
     {
         found(QUESTION, CHUNK);
-        found("And on a Mac?");
+        found(MAC);
         Model model = connect(this.filter);
         ChatMessage system = new ChatMessage(SYSTEM, "Be brief.");
         ChatMessage question = new ChatMessage(USER, QUESTION);
         ChatMessage answer = new ChatMessage(ASSISTANT, "Use apt.");
 
         this.filter.process(request(system, question));
-        this.filter.process(request(system, question, answer, new ChatMessage(USER, "And on a Mac?")));
+        this.filter.process(request(system, question, answer, new ChatMessage(USER, MAC)));
 
         List<ChatMessage> first = model.requests.get(0).messages();
         List<ChatMessage> second = model.requests.get(1).messages();
         // The second request starts with the first one, without the documents of the first question.
         assertEquals(List.of(first.get(0), question, answer), second.subList(0, 3));
         assertEquals(new ChatMessage(USER, DOCUMENT + QUESTION), first.get(1));
-        assertEquals(new ChatMessage(USER, NOTHING_FOUND + "And on a Mac?"), second.get(3));
+        assertEquals(new ChatMessage(USER, NOTHING_FOUND + MAC), second.get(3));
     }
 
     @Test
@@ -478,9 +539,9 @@ class RAGChatRequestFilterTest
 
         assertEquals(new SearchResults(120, 118, 5, 500, List.of(
             new Page("handbook", "doc", "url-doc", List.of(new Passage(first, List.of(first), null, Use.USED, 20)),
-                List.of()),
+                List.of(), null),
             new Page("handbook", "other", "url-other", List.of(new Passage(other, List.of(other), null, Use.LEFT_OUT,
-                0)), List.of())), List.of(first)), trace.searchResults());
+                0)), List.of(), null)), List.of(first)), trace.searchResults());
         assertEquals(120, limited.getMaxSearchResultsLength());
         assertNull(this.filter.getMaxSearchResultsLength());
     }
@@ -566,6 +627,258 @@ class RAGChatRequestFilterTest
         assertEquals(List.of(CHUNK), sources.getContext());
         assertEquals(withoutFormat.get(0).choices().get(0).delta().getMemory(), sources.getMemory());
         assertEquals("Sources: https://wiki/page \n\n\n", withoutFormat.get(0).choices().get(0).delta().getContent());
+    }
+
+    @Test
+    void answerGivesTheSourcesItPutInFrontOfIt() throws Exception
+    {
+        found(QUESTION, CHUNK);
+        connect(this.filter);
+
+        ChatMessage message = this.filter.process(request(new ChatMessage(USER, QUESTION))).choices().get(0).message();
+
+        assertEquals(SOURCES + ANSWER, message.getContent());
+        assertEquals(SOURCES, message.getSourcesText());
+    }
+
+    @Test
+    void firstStreamedChunkGivesTheSourcesItConsistsOf() throws Exception
+    {
+        found(QUESTION, CHUNK);
+        connect(this.filter);
+        List<ChatCompletionChunk> chunks = new ArrayList<>();
+
+        this.filter.processStreaming(request(new ChatMessage(USER, QUESTION)), chunks::add);
+
+        ChatMessage first = chunks.get(0).choices().get(0).delta();
+        assertEquals(SOURCES, first.getContent());
+        assertEquals(SOURCES, first.getSourcesText());
+        assertNull(chunks.get(1).choices().get(0).delta().getSourcesText());
+    }
+
+    @Test
+    void noSourcesTextWhenNoSourcesArePutInFrontOfTheAnswer() throws Exception
+    {
+        found(QUESTION);
+        found(MAC, CHUNK);
+        connect(this.filter);
+        List<ChatCompletionChunk> chunks = new ArrayList<>();
+        ChatCompletionRequest nothingFound = request(new ChatMessage(USER, QUESTION));
+        ChatCompletionRequest withFormat = request(new ChatMessage(USER, MAC)).but()
+            .responseFormat(new ResponseFormat("json_object", null)).build();
+
+        List<ChatMessage> answers = new ArrayList<>();
+        for (ChatCompletionRequest request : List.of(nothingFound, withFormat)) {
+            answers.add(this.filter.process(request).choices().get(0).message());
+            this.filter.processStreaming(request, chunks::add);
+        }
+
+        assertEquals(List.of(ANSWER, ANSWER), answers.stream().map(ChatMessage::getContent).toList());
+        assertEquals(Arrays.asList(null, null), answers.stream().map(ChatMessage::getSourcesText).toList());
+        assertEquals(Collections.nCopies(4, null),
+            chunks.stream().map(chunk -> chunk.choices().get(0).delta().getSourcesText()).toList());
+    }
+
+    @Test
+    void answerHasTheLastUserMessageAsSentWhenSearchResultsAreKept() throws Exception
+    {
+        found(QUESTION, CHUNK);
+        RAGChatRequestFilter keeping = createFilter(false, true);
+        connect(keeping);
+
+        ChatCompletionResult result = keeping.process(request(new ChatMessage(USER, QUESTION)));
+
+        ChatMessage message = result.choices().get(0).message();
+        assertEquals(DOCUMENT + QUESTION, message.getSentUserMessage());
+        assertEquals(List.of(CHUNK), message.getContext());
+    }
+
+    @Test
+    void firstChunkHasTheLastUserMessageAsSentWhenSearchResultsAreKept() throws Exception
+    {
+        found(QUESTION, CHUNK);
+        RAGChatRequestFilter keeping = createFilter(false, true);
+        connect(keeping);
+        List<ChatCompletionChunk> chunks = new ArrayList<>();
+
+        keeping.processStreaming(request(new ChatMessage(USER, QUESTION)), chunks::add);
+
+        assertEquals(2, chunks.size(), chunks::toString);
+        assertEquals(DOCUMENT + QUESTION, chunks.get(0).choices().get(0).delta().getSentUserMessage());
+        assertNull(chunks.get(1).choices().get(0).delta().getSentUserMessage());
+    }
+
+    @Test
+    void answerHasNoSentUserMessageByDefault() throws Exception
+    {
+        found(QUESTION, CHUNK);
+        connect(this.filter);
+        List<ChatCompletionChunk> chunks = new ArrayList<>();
+        ChatCompletionRequest request = request(new ChatMessage(USER, QUESTION));
+
+        ChatCompletionResult result = this.filter.process(request);
+        this.filter.processStreaming(request, chunks::add);
+
+        assertNull(result.choices().get(0).message().getSentUserMessage());
+        assertNull(chunks.get(0).choices().get(0).delta().getSentUserMessage());
+    }
+
+    @Test
+    void sentUserMessageIsTheQuestionWhenNothingIsSearched() throws Exception
+    {
+        RAGChatRequestFilter keeping = createFilter(true, true);
+        connect(keeping, NO_SEARCH);
+
+        ChatCompletionResult result = keeping.process(request(new ChatMessage(USER, QUESTION)));
+
+        assertEquals(QUESTION, result.choices().get(0).message().getSentUserMessage());
+        verifyNoInteractions(this.collectionManager);
+    }
+
+    @Test
+    void sentUserMessageIsReturnedWithAResponseFormatAsWell() throws Exception
+    {
+        found(QUESTION, CHUNK);
+        RAGChatRequestFilter keeping = createFilter(false, true);
+        connect(keeping);
+
+        ChatCompletionResult result = keeping.process(request(new ChatMessage(USER, QUESTION)).but()
+            .responseFormat(new ResponseFormat("json_object", null)).build());
+
+        assertEquals(ANSWER, result.choices().get(0).message().getContent());
+        assertEquals(DOCUMENT + QUESTION, result.choices().get(0).message().getSentUserMessage());
+    }
+
+    @Test
+    void noSentUserMessageWhenTheLastMessageIsNoQuestion() throws Exception
+    {
+        RAGChatRequestFilter keeping = createFilter(false, true);
+        connect(keeping);
+
+        ChatCompletionResult result = keeping.process(
+            request(new ChatMessage(USER, QUESTION), new ChatMessage(ASSISTANT, "Use apt")));
+
+        assertNull(result.choices().get(0).message().getSentUserMessage());
+    }
+
+    @Test
+    void requestStartsWithThePreviousRequestWhenTheClientSendsTheReturnedMessage() throws Exception
+    {
+        found(QUESTION, CHUNK);
+        found(MAC);
+        RAGChatRequestFilter keeping = createFilter(false, true);
+        Model model = connect(keeping);
+        ChatMessage system = new ChatMessage(SYSTEM, "Be brief.");
+
+        ChatCompletionResult first = keeping.process(request(system, new ChatMessage(USER, QUESTION)));
+        ChatMessage returned = givenBack(QUESTION, first);
+        ChatMessage answer = new ChatMessage(ASSISTANT, "Use apt.");
+        keeping.process(request(system, returned, answer, new ChatMessage(USER, MAC)));
+
+        List<ChatMessage> firstRequest = model.requests.get(0).messages();
+        // The earlier message is passed on as it was sent, with its documents: the conversation only grows at its end.
+        assertEquals(List.of(new ChatMessage(SYSTEM, KEPT_INSTRUCTIONS.getContent() + "\n\nBe brief."),
+            new ChatMessage(USER, DOCUMENT + QUESTION)), firstRequest);
+        assertEquals(List.of(firstRequest.get(0), firstRequest.get(1), answer,
+            new ChatMessage(USER, NOTHING_FOUND + MAC)), model.requests.get(1).messages());
+    }
+
+    @Test
+    void passagesAlreadyInTheConversationAreNotSentAgain() throws Exception
+    {
+        found(QUESTION, LONG_CHUNK);
+        Context other = chunk("other", 0, "Or use brew.", null);
+        found(MAC, LONG_CHUNK, other);
+        RAGChatRequestFilter keeping = createFilter(false, true);
+        Model model = connect(keeping);
+
+        ChatCompletionResult first = keeping.process(request(new ChatMessage(USER, QUESTION)));
+        ChatMessage returned = givenBack(QUESTION, first);
+        ChatCompletionResult second =
+            keeping.process(request(returned, new ChatMessage(ASSISTANT, "Use apt."), new ChatMessage(USER, MAC)));
+
+        assertEquals(LONG_DOCUMENT + QUESTION, returned.getSentUserMessage());
+        assertEquals("""
+            <documents>
+            <document index="1">
+            <source>https://wiki/page</source>
+            <document_content>
+            Passages of this page found for this question are already in the documents of an earlier message.
+            </document_content>
+            </document>
+            <document index="2">
+            <source>url-other</source>
+            <document_content>
+            Or use brew.
+            </document_content>
+            </document>
+            </documents>
+
+            And on a Mac?""", model.requests.get(1).messages().get(3).getContent());
+        // The page stays a source of the answer, which may use its passages in the earlier message.
+        ChatMessage answer = second.choices().get(0).message();
+        assertEquals(List.of(NOTICE, other), answer.getContext());
+        assertEquals("Sources: https://wiki/page \nurl-other \n\n\n" + ANSWER, answer.getContent());
+    }
+
+    @Test
+    void searchResultsOfEarlierMessagesAreIgnoredWhenTheyAreNotKept() throws Exception
+    {
+        found(MAC, LONG_CHUNK);
+        Model model = connect(this.filter);
+
+        this.filter.process(request(sentQuestion(QUESTION, LONG_DOCUMENT + QUESTION),
+            new ChatMessage(ASSISTANT, "Use apt."), new ChatMessage(USER, MAC)));
+
+        // The question as typed, and the chunk again.
+        List<ChatMessage> messages = model.requests.get(0).messages();
+        assertEquals(new ChatMessage(USER, QUESTION), messages.get(1));
+        assertEquals(LONG_DOCUMENT + MAC, messages.get(3).getContent());
+    }
+
+    @Test
+    void rewritingGetsTheQuestionsAsTypedAndTheAnswerTheQuestionsAsSent() throws Exception
+    {
+        RAGChatRequestFilter keeping = createFilter(true, true);
+        Model model = connect(keeping, TWO_QUESTIONS);
+        found(REWRITTEN, CHUNK);
+        ChatMessage answer = new ChatMessage(ASSISTANT, ANSWER);
+
+        keeping.process(request(sentQuestion(MAC, DOCUMENT + MAC), answer, new ChatMessage(USER, QUESTION)));
+
+        List<ChatMessage> rewriting = model.requests.get(0).messages();
+        assertEquals(List.of(new ChatMessage(SYSTEM, QuestionRewriter.INSTRUCTION), new ChatMessage(USER, MAC), answer,
+            new ChatMessage(USER, QUESTION)), rewriting);
+        // The trace shows the messages sent: the question as typed only.
+        assertNull(rewriting.get(1).getSentUserMessage());
+        assertEquals(new ChatMessage(USER, DOCUMENT + MAC), model.requests.get(1).messages().get(1));
+    }
+
+    @Test
+    void lastMessageIsSentAsTypedWhenTheClientGivesAMessageAsSentForIt() throws Exception
+    {
+        found(QUESTION, CHUNK);
+        RAGChatRequestFilter keeping = createFilter(false, true);
+        Model model = connect(keeping);
+
+        keeping.process(request(sentQuestion(QUESTION, NOTHING_FOUND + QUESTION)));
+
+        // The last message gets the documents of its own search.
+        assertEquals(new ChatMessage(USER, DOCUMENT + QUESTION), model.requests.get(0).messages().get(1));
+    }
+
+    @Test
+    void traceShowsTheChunksAlreadyInTheConversation() throws Exception
+    {
+        found(MAC, LONG_CHUNK);
+        RAGChatRequestFilter keeping = createFilter(false, true);
+
+        RAGTrace trace = keeping.trace(request(sentQuestion(QUESTION, LONG_DOCUMENT + QUESTION),
+            new ChatMessage(ASSISTANT, "Use apt."), new ChatMessage(USER, MAC)));
+
+        assertEquals(List.of(new Page("handbook", "doc", "https://wiki/page", List.of(), List.of(),
+            new Passage(NOTICE, List.of(LONG_CHUNK), null, Use.USED, NOTICE.content().length()))),
+            trace.searchResults().pages());
     }
 
     @Test
@@ -754,7 +1067,7 @@ class RAGChatRequestFilterTest
     void traceShowsTheRequestOfTheRewritingWithTheReasoningEffortOfTheSetting() throws Exception
     {
         RAGChatRequestFilter rewriting = new RAGChatRequestFilter(COLLECTIONS, PARAMETERS, null, null, null,
-            new QuestionRewriting(true, "none", null), new WikiReference(FILTER_WIKI), this.componentManager);
+            new QuestionRewriting(true, "none", null), false, new WikiReference(FILTER_WIKI), this.componentManager);
         Model model = connect(rewriting, TWO_QUESTIONS);
         found(REWRITTEN, CHUNK);
 
@@ -774,7 +1087,7 @@ class RAGChatRequestFilterTest
     {
         String instruction = "List the search terms as {\"queries\": [...]}.";
         String answer = "{\"queries\":[\"zsh\"]}";
-        RAGChatRequestFilter rewriting = createFilter(new QuestionRewriting(true, null, instruction));
+        RAGChatRequestFilter rewriting = createFilter(new QuestionRewriting(true, null, instruction), false);
         Model model = connect(rewriting, answer);
         QuestionsSearchTrace search = found(QUESTION, CHUNK);
 
@@ -796,7 +1109,7 @@ class RAGChatRequestFilterTest
     @Test
     void traceCanReplaceTheRewritingInstruction() throws Exception
     {
-        RAGChatRequestFilter configured = createFilter(new QuestionRewriting(true, null, "Saved instruction."));
+        RAGChatRequestFilter configured = createFilter(new QuestionRewriting(true, null, "Saved instruction."), false);
         connect(configured, TWO_QUESTIONS);
         found(REWRITTEN, CHUNK);
         ChatCompletionRequest request = request(new ChatMessage(USER, QUESTION));
@@ -816,7 +1129,7 @@ class RAGChatRequestFilterTest
     void answerKeepsTheReasoningEffortOfTheClientWhenTheRewritingHasItsOwn() throws Exception
     {
         RAGChatRequestFilter rewriting = new RAGChatRequestFilter(COLLECTIONS, PARAMETERS, null, null, null,
-            new QuestionRewriting(true, "none", null), new WikiReference(FILTER_WIKI), this.componentManager);
+            new QuestionRewriting(true, "none", null), false, new WikiReference(FILTER_WIKI), this.componentManager);
         Model model = connect(rewriting, TWO_QUESTIONS);
         found(REWRITTEN, CHUNK);
 
