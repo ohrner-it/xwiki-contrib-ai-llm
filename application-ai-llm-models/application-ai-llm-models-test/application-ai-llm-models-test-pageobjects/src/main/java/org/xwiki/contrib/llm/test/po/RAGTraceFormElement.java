@@ -42,6 +42,21 @@ public class RAGTraceFormElement extends BaseElement
         By.cssSelector(".llm-rag-trace-output details.llm-rag-trace-semantic");
 
     /**
+     * Fills in the limit of the similarity search, which replaces the one of the model in the following searches.
+     *
+     * @param limit the number of pages, or of chunks when the limits of the model count chunks
+     * @return this form
+     */
+    public RAGTraceFormElement setSimilarityLimit(int limit)
+    {
+        WebElement form = getDriver().findElement(FORM);
+        WebElement field = getDriver().findElementWithoutWaiting(form, By.name("limitSemanticResults"));
+        field.clear();
+        field.sendKeys(String.valueOf(limit));
+        return this;
+    }
+
+    /**
      * Searches a question as the chat would, and waits until the trace is shown.
      *
      * @param question the question to search
@@ -94,11 +109,26 @@ public class RAGTraceFormElement extends BaseElement
      */
     public List<String> getSimilarityHitChunks()
     {
+        return getSimilarityHitTexts(By.className("llm-rag-trace-chunk-number"));
+    }
+
+    /**
+     * Opens the step of the similarity search, unless it is open, and reads the rank of each hit.
+     *
+     * @return the rank of each hit of the similarity search, in the order shown, empty for a hit without rank
+     */
+    public List<String> getSimilarityHitRanks()
+    {
+        return getSimilarityHitTexts(By.cssSelector("td.llm-rag-trace-rank"));
+    }
+
+    private List<String> getSimilarityHitTexts(By selector)
+    {
         WebElement similaritySearch = getDriver().findElementWithoutWaiting(SIMILARITY_SEARCH);
         if (similaritySearch.getAttribute("open") == null) {
             getDriver().findElementWithoutWaiting(similaritySearch, By.tagName("summary")).click();
         }
-        return getDriver().findElementsWithoutWaiting(similaritySearch, By.className("llm-rag-trace-chunk-number"))
-            .stream().map(WebElement::getText).toList();
+        return getDriver().findElementsWithoutWaiting(similaritySearch, selector).stream().map(WebElement::getText)
+            .toList();
     }
 }

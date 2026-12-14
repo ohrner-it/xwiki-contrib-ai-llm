@@ -60,8 +60,9 @@ class RAGTraceTest
         HybridSearchTrace search = new HybridSearchTrace("question", new HybridSearchParameters(3, 7, null, 0.5, false),
             List.of("handbook"), List.of("missing"),
             new SemanticSearch(List.of(new SemanticQuery("model", List.of("handbook"), "query: question")),
-                List.of(new Hit(chunk, LeftOut.BELOW_MINIMUM_SCORE)), 1, 3),
-            new KeywordSearch("question", List.of(), 2, 7), List.of(new Result(chunk, 0.5, 1, 0.5, null, null)), null);
+                List.of(new Hit(chunk, LeftOut.BELOW_MINIMUM_SCORE, null)), 1, 3),
+            new KeywordSearch("question", List.of(new Hit(chunk, null, 1)), 2, 7),
+            List.of(new Result(chunk, 0.5, null, null, 1, 0.5)), null);
 
         Context passage = new Context("handbook", "doc", "en", "https://wiki/page", "content", 0.75, null, 2, 0, null);
         Page page = new Page("handbook", "doc", "https://wiki/page",
@@ -77,11 +78,13 @@ class RAGTraceTest
             "skipped_collections":["missing"],"semantic_search":{"queries":[{"embedding_model":"model",\
             "collections":["handbook"],"text":"query: question"}],"results":[{"context":{"collection_id":"handbook",\
             "document_id":"doc","language":"en","url":"https://wiki/page","content":"content",\
-            "similarity_score":0.75},"left_out":"BELOW_MINIMUM_SCORE"}],"hidden_results":1,"candidates":3},\
-            "keyword_search":{"query":"question","results":[],"hidden_results":2,"candidates":7},\
+            "similarity_score":0.75},"left_out":"BELOW_MINIMUM_SCORE","rank":null}],"hidden_results":1,\
+            "candidates":3},"keyword_search":{"query":"question","results":[{"context":{"collection_id":"handbook",\
+            "document_id":"doc","language":"en","url":"https://wiki/page","content":"content",\
+            "similarity_score":0.75},"left_out":null,"rank":1}],"hidden_results":2,"candidates":7},\
             "results":[{"context":{"collection_id":"handbook","document_id":"doc","language":"en",\
-            "url":"https://wiki/page","content":"content","similarity_score":0.75},"score":0.5,"semantic_rank":1,\
-            "semantic_contribution":0.5,"keyword_rank":null,"keyword_contribution":null}],"pages":null}""",
+            "url":"https://wiki/page","content":"content","similarity_score":0.75},"score":0.5,"semantic_rank":null,\
+            "semantic_contribution":null,"keyword_rank":1,"keyword_contribution":0.5}],"pages":null}""",
             json.get("search").toString());
         assertEquals("""
             {"max_length":100,"length":40,"max_chunks_per_page":5,"min_cut_length":500,"pages":[\

@@ -20,6 +20,7 @@
 package org.xwiki.contrib.llm.internal;
 
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
@@ -873,8 +874,8 @@ class DefaultCollectionManagerTest
         // first in their list, and a is met first.
         assertEquals(new HybridSearchTrace(QUERY, parameters, List.of(COLLECTION_ID), List.of(UNKNOWN_COLLECTION),
             new SemanticSearch(semanticQueries,
-                List.of(new Hit(a, null), new Hit(bSemantic, LeftOut.BELOW_MINIMUM_SCORE)), 1, 4),
-            new KeywordSearch(QUERY, List.of(new Hit(bKeyword, null)), 1, 3),
+                List.of(new Hit(a, null, 1), new Hit(bSemantic, LeftOut.BELOW_MINIMUM_SCORE, null)), 1, 4),
+            new KeywordSearch(QUERY, List.of(new Hit(bKeyword, null, 1)), 1, 3),
             List.of(new Result(a, 1.0 / 61, 1, 1.0 / 61, null, null),
                 new Result(bKeyword, 1.0 / 61, null, null, 1, 1.0 / 61)), null), trace);
         assertEquals(trace.getContexts(), this.collectionManager.hybridSearch(QUERY,
@@ -897,7 +898,7 @@ class DefaultCollectionManagerTest
         Context first = new Context(COLLECTION_ID, "document1", null, "url0", "content0", 1.0, List.of(0.1f));
         Context second = new Context(COLLECTION_ID, "document2", null, "url1", "content1", 0.9, List.of(0.1f));
         assertEquals(new SemanticSearch(List.of(),
-            List.of(new Hit(first, null), new Hit(second, LeftOut.BELOW_MINIMUM_SCORE)), 0, 4),
+            List.of(new Hit(first, null, 1), new Hit(second, LeftOut.BELOW_MINIMUM_SCORE, null)), 0, 4),
             trace.semanticSearch());
         assertNull(trace.keywordSearch());
         assertEquals(List.of(new Result(first, 1.0 / 61, 1, 1.0 / 61, null, null)), trace.results());
@@ -920,9 +921,9 @@ class DefaultCollectionManagerTest
 
         assertNull(trace.semanticSearch());
         assertEquals(new KeywordSearch(QUERY,
-            List.of(new Hit(first, null), new Hit(duplicate, null), new Hit(third, null)), 0, 3),
+            List.of(new Hit(first, null, 1), new Hit(duplicate, null, 1), new Hit(third, null, 2)), 0, 3),
             trace.keywordSearch());
-        // The repeated content does not take a rank.
+        // The repeated content shares the rank of its first hit, and does not take a rank of its own.
         assertEquals(List.of(new Result(first, 1.0 / 61, null, null, 1, 1.0 / 61),
             new Result(third, 1.0 / 62, null, null, 2, 1.0 / 62)), trace.results());
     }
@@ -1028,11 +1029,36 @@ class DefaultCollectionManagerTest
         HybridSearchTrace trace = this.collectionManager.traceHybridSearch(QUERY, List.of(COLLECTION_ID),
             new HybridSearchParameters(1, 0, null, 0, true));
 
-        assertEquals(new SemanticSearch(List.of(), List.of(new Hit(a1, null), new Hit(b1, LeftOut.PAGE_LIMIT)), 0,
-            100), trace.semanticSearch());
+        assertEquals(new SemanticSearch(List.of(),
+            List.of(new Hit(a1, null, 1), new Hit(b1, LeftOut.PAGE_LIMIT, null)), 0, 100), trace.semanticSearch());
         assertEquals(List.of(new Result(a1, 1.0 / 61, 1, 1.0 / 61, null, null)), trace.results());
         assertEquals(List.of(new PageResult(COLLECTION_ID, "a", "url-a", 1.0 / 61, 1, 1.0 / 61, null, null)),
             trace.pages());
+    }
+
+    @Test
+    void hitsOfATraceHaveTheRanksOfTheFusion() throws Exception
+    {
+        createAndSavePublicCollection(COLLECTION_ID);
+        Context a1 = chunk("a", "a1", 0.9);
+        Context b2 = chunk("b", "a1", 0.9);
+        Context c1 = chunk("c", "c1", 0.7);
+        Context a3 = chunk("a", "a3", 0.6);
+        Context b1 = chunk("b", "b1", 0.4);
+        when(this.solrConnector.similaritySearch(any(), any(), anyMap(), anyInt(), any()))
+            .thenReturn(List.of(a1, b2, c1, a3, b1));
+        when(this.solrConnector.keywordSearch(any(), anyMap(), anyInt(), any())).thenReturn(List.of());
+        when(this.solrConnector.getSemanticQueries(any(), anyMap())).thenReturn(List.of());
+
+        HybridSearchTrace trace = this.collectionManager.traceHybridSearch(QUERY, List.of(COLLECTION_ID),
+            new HybridSearchParameters(2, 0, null, 0.5, true));
+
+        // b2 has the content of a1, c1 is not in the best 2 pages (a and b), b1 is below the minimum score: a3 is the
+        // second distinct content that counts. The results of the fusion have the same ranks.
+        assertEquals(Arrays.asList(1, 1, null, 2, null),
+            trace.semanticSearch().results().stream().map(Hit::rank).toList());
+        assertEquals(List.of(new Result(a1, 1.0 / 61, 1, 1.0 / 61, null, null),
+            new Result(a3, 1.0 / 62, 2, 1.0 / 62, null, null)), trace.results());
     }
 
     @Test

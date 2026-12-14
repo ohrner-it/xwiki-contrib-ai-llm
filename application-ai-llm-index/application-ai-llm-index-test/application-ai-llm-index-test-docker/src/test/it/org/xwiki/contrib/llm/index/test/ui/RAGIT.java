@@ -28,6 +28,7 @@ import java.net.http.HttpResponse;
 import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
 import java.util.Base64;
+import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.regex.Pattern;
@@ -305,7 +306,7 @@ class RAGIT
 
         // The trace of the search shows the pages and what became of their passages.
         setup.login(ADMIN, PASSWORD);
-        JsonNode trace = traceSearch(setup, testReference.getWikiReference().getName(), shortModel);
+        JsonNode trace = traceSearch(setup, testReference.getWikiReference().getName(), shortModel, Map.of());
         JsonNode pages = trace.path("search_results").path("pages");
         assertEquals(List.of("Manual", "Keeper"), List.of(pageName(pages.get(0)), pageName(pages.get(1))));
         JsonNode manual = pages.get(0).path("passages");
@@ -331,6 +332,21 @@ class RAGIT
         trace.path("search").path("semantic_search").path("results").forEach(hit -> hitChunks.add(
             "Chunk " + (hit.path("context").path("chunk_index").asInt() + 1) + " of the page"));
         assertEquals(hitChunks, traceForm.getSimilarityHitChunks());
+
+        // Only the hits a search uses have a rank: with a limit of one page, the hit of the page with the fact is left
+        // out and has no rank, while the chunks of the manual, all more similar, are ranked from 1.
+        JsonNode onePage = traceSearch(setup, testReference.getWikiReference().getName(), shortModel,
+            Map.of("limit_semantic_results", 1));
+        List<String> expectedRanks = new ArrayList<>(
+            IntStream.rangeClosed(1, manualChunks).mapToObj(String::valueOf).toList());
+        expectedRanks.add("");
+        List<String> ranks = new ArrayList<>();
+        onePage.path("search").path("semantic_search").path("results")
+            .forEach(hit -> ranks.add(hit.path("rank").asText("")));
+        assertEquals(expectedRanks, ranks, onePage.path("search").toString());
+        setup.gotoPage(shortModel);
+        traceForm = new RAGTraceFormElement().setSimilarityLimit(1).search(DUTIES_QUESTION);
+        assertEquals(expectedRanks, traceForm.getSimilarityHitRanks());
     }
 
     private static void addPagesModel(TestUtils setup, DocumentReference page, String title, String maxLength)
@@ -352,14 +368,18 @@ class RAGIT
     }
 
     /**
+     * @param parameters the search parameters that replace those of the model, by their name in the request
      * @return the trace of the search of the model for {@link #DUTIES_QUESTION}, by the REST resource of the trace
      */
-    private static JsonNode traceSearch(TestUtils setup, String wiki, DocumentReference model) throws IOException
+    private static JsonNode traceSearch(TestUtils setup, String wiki, DocumentReference model,
+        Map<String, Object> parameters) throws IOException
     {
         HttpClient client = HttpClient.newHttpClient();
         ObjectMapper objectMapper = new ObjectMapper();
-        String body = objectMapper.writeValueAsString(Map.of("model", setup.serializeLocalReference(model),
-            "messages", List.of(Map.of("role", "user", "content", DUTIES_QUESTION))));
+        Map<String, Object> traceRequest = new HashMap<>(parameters);
+        traceRequest.put("model", setup.serializeLocalReference(model));
+        traceRequest.put("messages", List.of(Map.of("role", "user", "content", DUTIES_QUESTION)));
+        String body = objectMapper.writeValueAsString(traceRequest);
         HttpRequest request = HttpRequest.newBuilder(URI.create(setup.rest().getBaseURL() + "/wikis/" + wiki
                 + "/aiLLM/v1/rag-trace"))
             .header("Accept", "application/json").header("Content-Type", "application/json")

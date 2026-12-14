@@ -170,6 +170,7 @@
     'ui.pageLimit',
     'ui.similarityNote',
     'ui.bm25Note',
+    'ui.rankNote',
     'ui.mergedNote',
     'ui.searchResultsNote',
     'ui.maxLength',
@@ -457,14 +458,16 @@ define('xwiki-llm-rag-trace', ['xwiki-l10n!xwiki-llm-rag-trace-messages'], funct
     } else {
       const semantic = kind === 'semantic';
       children.push(paragraph(l10n.get(semantic ? 'ui.similarityNote' : 'ui.bm25Note'), 'xHint'));
+      children.push(paragraph(l10n.get('ui.rankNote'), 'xHint'));
       children.push(table([l10n.get('ui.column.rank'),
         l10n.get(semantic ? 'ui.column.similarity' : 'ui.column.bm25'),
-        l10n.get('ui.column.page'), l10n.get('ui.column.chunk')], search.results.map((hit, index) =&gt; {
+        l10n.get('ui.column.page'), l10n.get('ui.column.chunk')], search.results.map(hit =&gt; {
         const score = element('div', null, formatNumber(hit.context.similarity_score));
         if (hit.left_out) {
           score.appendChild(element('div', 'xHint', l10n.get(LEFT_OUT_REASONS[hit.left_out])));
         }
-        return row(hit.left_out ? 'llm-rag-trace-left-out' : null, cell(index + 1),
+        // The rank the merge uses, sent by the server; a hit that is not used has none.
+        return row(hit.left_out ? 'llm-rag-trace-left-out' : null, cell(hit.rank, 'llm-rag-trace-rank'),
           cell(score, 'llm-rag-trace-score'), pageCell(hit.context), chunkCell(hit.context));
       })));
     }

@@ -51,7 +51,7 @@ class PageLimitTest
     @Test
     void hitsBelowTheMinimumScoreDoNotMakeAPageCount()
     {
-        Hit belowMinimum = new Hit(chunk("a", "a1"), LeftOut.BELOW_MINIMUM_SCORE);
+        Hit belowMinimum = new Hit(chunk("a", "a1"), LeftOut.BELOW_MINIMUM_SCORE, null);
         List<Hit> hits = List.of(belowMinimum, hit("b", "b1"), hit("c", "c1"), hit("a", "a2"));
 
         // Page a counts from its second hit only, after b; a hit below the minimum score keeps its reason.
@@ -62,7 +62,7 @@ class PageLimitTest
     @Test
     void pagesOfTheSameNameInOtherCollectionsAreOtherPages()
     {
-        Hit other = new Hit(new Context("other", "a", null, "url", "x", 0.5, null), null);
+        Hit other = new Hit(new Context("other", "a", null, "url", "x", 0.5, null), null, null);
 
         assertEquals(List.of(hit("a", "a1"), leftOut(other)), PageLimit.apply(List.of(hit("a", "a1"), other), 1));
     }
@@ -77,12 +77,12 @@ class PageLimitTest
 
     private static Hit hit(String document, String content)
     {
-        return new Hit(chunk(document, content), null);
+        return new Hit(chunk(document, content), null, null);
     }
 
     private static Hit leftOut(Hit hit)
     {
-        return new Hit(hit.context(), LeftOut.PAGE_LIMIT);
+        return new Hit(hit.context(), LeftOut.PAGE_LIMIT, null);
     }
 
     private static Context chunk(String document, String content)

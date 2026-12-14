@@ -57,7 +57,7 @@ final class PageLimit
         }
         return hits.stream()
             .map(hit -> hit.leftOut() == null && !bestPages.contains(getPage(hit.context()))
-                ? new Hit(hit.context(), LeftOut.PAGE_LIMIT) : hit)
+                ? new Hit(hit.context(), LeftOut.PAGE_LIMIT, null) : hit)
             .toList();
     }
 

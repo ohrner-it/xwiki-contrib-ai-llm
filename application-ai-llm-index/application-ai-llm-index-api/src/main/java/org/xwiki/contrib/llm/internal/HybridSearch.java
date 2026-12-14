@@ -142,12 +142,12 @@ final class HybridSearch
         KeywordSearch keywordSearch = this.parameters.limitKeywordSearch() > 0
             ? getKeywordSearch(keywordResults, viewable, keywordCandidates, describeQueries) : null;
 
-        List<Context> semanticCounting = getCounting(semanticSearch == null ? List.of() : semanticSearch.results());
-        List<Context> keywordCounting = getCounting(keywordSearch == null ? List.of() : keywordSearch.results());
-        List<Result> results = ReciprocalRankFusion.fuse(semanticCounting, keywordCounting);
+        List<Hit> semanticHits = semanticSearch == null ? List.of() : semanticSearch.results();
+        List<Hit> keywordHits = keywordSearch == null ? List.of() : keywordSearch.results();
+        List<Result> results = ReciprocalRankFusion.fuse(semanticHits, keywordHits);
         List<PageResult> pages = null;
         if (this.parameters.limitsCountPages()) {
-            pages = ReciprocalRankFusion.fusePages(semanticCounting, keywordCounting);
+            pages = ReciprocalRankFusion.fusePages(semanticHits, keywordHits);
             results = orderByPage(results, pages);
         }
         return new HybridSearchTrace(this.textQuery, this.parameters, searchedCollections, skippedCollections,
@@ -162,9 +162,10 @@ final class HybridSearch
         // The minimum applies before the fusion: a chunk below it can still come from the keyword search.
         double minimum = this.parameters.minSemanticScore();
         List<Hit> hits = semanticResults.stream().filter(viewable)
-            .map(context -> new Hit(context, context.similarityScore() < minimum ? LeftOut.BELOW_MINIMUM_SCORE : null))
+            .map(context -> new Hit(context, context.similarityScore() < minimum ? LeftOut.BELOW_MINIMUM_SCORE : null,
+                null))
             .toList();
-        return new SemanticSearch(queries, limitPages(hits, this.parameters.limitSemanticSimilarity()),
+        return new SemanticSearch(queries, limitAndRank(hits, this.parameters.limitSemanticSimilarity()),
             semanticResults.size() - hits.size(), candidates);
     }
 
@@ -173,8 +174,9 @@ final class HybridSearch
     {
         String query =
             describeQueries ? this.solrConnector.getKeywordQuery(this.textQuery, this.parameters.locale()) : null;
-        List<Hit> hits = keywordResults.stream().filter(viewable).map(context -> new Hit(context, null)).toList();
-        return new KeywordSearch(query, limitPages(hits, this.parameters.limitKeywordSearch()),
+        List<Hit> hits =
+            keywordResults.stream().filter(viewable).map(context -> new Hit(context, null, null)).toList();
+        return new KeywordSearch(query, limitAndRank(hits, this.parameters.limitKeywordSearch()),
             keywordResults.size() - hits.size(), candidates);
     }
 
@@ -189,17 +191,17 @@ final class HybridSearch
             ? Math.min(Math.max(MIN_CANDIDATES, CANDIDATES_PER_PAGE * limit), MAX_CANDIDATES) : limit;
     }
 
-    private List<Hit> limitPages(List<Hit> hits, int limit)
-    {
-        return this.parameters.limitsCountPages() ? PageLimit.apply(hits, limit) : hits;
-    }
-
     /**
-     * @return the chunks of the given results that count for the hybrid search
+     * Marks the results that are not in the best pages of the search as left out, when the limits count pages, then
+     * ranks the results that count: the ranks depend on which results count.
+     *
+     * @param hits the results of a search, without rank
+     * @param limit the limit of the search
+     * @return the results with their rank
      */
-    private static List<Context> getCounting(List<Hit> hits)
+    private List<Hit> limitAndRank(List<Hit> hits, int limit)
     {
-        return hits.stream().filter(hit -> hit.leftOut() == null).map(Hit::context).toList();
+        return ReciprocalRankFusion.rank(this.parameters.limitsCountPages() ? PageLimit.apply(hits, limit) : hits);
     }
 
     /**
