@@ -47,16 +47,25 @@ import org.xwiki.contrib.llm.openai.Context.Continuation;
  * heading with the lines after it ("keep with next"): its heading, its first blocks as far as they fit and, when the
  * next block is a table, list or code block, the first rows, items or lines of it that fit. This is done only when
  * the chunk has text, and when both the moved blocks (without the heading) and the first chunk of the rest of the
- * subsection (with the text it repeats from the chunk before, without its breadcrumb) have at least 250 characters, or
- * a quarter of the maximum size when that is less. The rest is packed as a section without heading of its own.</li>
+ * subsection (with the text it repeats from the chunk before, without its breadcrumb) have at least a minimum length
+ * (the minimum): 250 characters, or a quarter of the maximum size when that is less. The rest is packed as a section
+ * without heading of its own.</li>
+ * <li>When neither such a subsection nor its start is added to the chunk, and the text of its parent, the last section
+ * of the chunk, is shorter than the minimum, such as a line that introduces the subsection, the chunk is closed before
+ * the parent: the parent starts the next chunk (its heading in the breadcrumb, its text, if any, as the first lines),
+ * followed by the subsection, whole or its start as above. This is done only when the subsection has text, when the
+ * next chunk takes the subsection or its start, when the chunk keeps text without the parent, and when the parent is
+ * not itself a subsection of the section before it in the chunk, whose text it would be cut off from.</li>
  * <li>Each chunk starts with a breadcrumb: the breadcrumb of the document followed by the headings all sections of
  * the chunk are nested in, separated by {@code >}, then an empty line. The headings of the sections below these
  * common headings are lines of the text. A breadcrumb longer than a quarter of the maximum size is shortened by
  * replacing elements after the first one by an ellipsis, and cut at that length when this is not enough.</li>
  * <li>A section that does not fit into a chunk on its own is split between its blocks, and a block that does not fit
- * is split by {@link BlockSplitter}. The chunks of a split section overlap by up to the overlap length, and so do the
- * chunk with the start of a subsection and the first chunk of its rest; other chunks of different sections do not
- * overlap, as each starts with the headings it belongs to.</li>
+ * is split by {@link BlockSplitter}. When such a block is a table, list or code block that follows whole blocks in the
+ * chunk being filled, its first rows, items or lines fill that chunk when they have at least the minimum; its rest is
+ * packed as the rest of a subsection whose start was moved. The chunks of a split section overlap by up to the
+ * overlap length, and so do the chunk with the start of a subsection and the first chunk of its rest; other chunks of
+ * different sections do not overlap, as each starts with the headings it belongs to.</li>
  * </ul>
  * The maximum size applies to the whole text of a chunk, breadcrumb included, as that is the text that is embedded.
  * <p>
@@ -80,9 +89,9 @@ final class SectionPacker
     private static final String ELLIPSIS = "…";
 
     /**
-     * The length that both the start of a subsection moved into the chunk before it and the first chunk of its rest
-     * need at least: a meaningful piece of text, which does not grow with the maximum size, as widow and orphan control
-     * keeps at least two lines together at a page break. A quarter of the maximum size when that is less.
+     * The minimum of the class description: the length of a meaningful piece of text, which does not grow with the
+     * maximum size, as widow and orphan control keeps at least two lines together at a page break. A quarter of the
+     * maximum size when that is less.
      */
     private static final int MINIMUM_SPLIT_LENGTH = 250;
 
@@ -150,8 +159,8 @@ final class SectionPacker
     }
 
     /**
-     * A subsection split into the blocks, and the first rows, items or lines of a table, list or code block, moved into
-     * the chunk before it, and the rest.
+     * The blocks of a section split into their start, which fills the chunk before them (whole blocks and the first
+     * rows, items or lines of a table, list or code block), and the rest.
      *
      * @param moved the moved blocks
      * @param pieces the pieces of the rest of a table, list or code block whose start is moved, when that rest does not
@@ -225,10 +234,8 @@ final class SectionPacker
      */
     private Group add(Group group, Section section, List<ChunkText> result)
     {
-        if (group != null && canJoin(group.first(), section) && fits(group.with(section))) {
-            return group.with(section);
-        }
-        Packed next = group != null ? move(group, section).orElse(null) : null;
+        Packed next = group != null
+            ? joinOrMove(group, section).or(() -> keepWithParent(group, section)).orElse(null) : null;
         if (next == null) {
             if (group != null) {
                 render(group).ifPresent(result::add);
@@ -237,6 +244,67 @@ final class SectionPacker
         }
         result.addAll(next.chunks());
         return next.open();
+    }
+
+    /**
+     * Add a section to the chunk being filled when it can be added to it (see the class description), otherwise move
+     * its start there, see {@link #move(Group, Section)}.
+     *
+     * @return the chunk being filled with the section, or the chunk with the start of the section and the chunks of its
+     *     rest; empty when the section neither fits nor its start is moved
+     */
+    private Optional<Packed> joinOrMove(Group group, Section section)
+    {
+        if (canJoin(group.first(), section) && fits(group.with(section))) {
+            return Optional.of(new Packed(List.of(), group.with(section)));
+        }
+        return move(group, section);
+    }
+
+    /**
+     * Close the chunk being filled before its last section, the parent of the next section, so that the text of the
+     * parent starts the next chunk together with that section, whole or its start, see the class description.
+     *
+     * @param group the chunk being filled, which neither the next section nor its start was added to
+     * @param section the next section
+     * @return the chunk without the parent, followed by the chunks of the parent and the section; empty when this does
+     *     not apply
+     */
+    private Optional<Packed> keepWithParent(Group group, Section section)
+    {
+        List<Section> sections = group.sections();
+        Section parent = group.last();
+        if (sections.size() < 2 || section.parts().isEmpty() || !isDirectSubsection(section, parent)
+            || !isKeptWithNext(parent, sections.get(sections.size() - 2))) {
+            return Optional.empty();
+        }
+        Group closed = new Group(sections.subList(0, sections.size() - 1), group.lead(), group.continuation());
+        Group fromParent = new Group(List.of(parent), null, AFTER_EMPTY_LINE);
+        return render(closed).flatMap(closedChunk -> joinOrMove(fromParent, section)
+            .map(next -> withFirst(closedChunk, next)));
+    }
+
+    /**
+     * @return the given chunk followed by the given chunks, with their chunk being filled
+     */
+    private static Packed withFirst(ChunkText first, Packed packed)
+    {
+        List<ChunkText> chunks = new ArrayList<>();
+        chunks.add(first);
+        chunks.addAll(packed.chunks());
+        return new Packed(chunks, packed.open());
+    }
+
+    /**
+     * @param parent a section of a chunk, followed by a subsection of its own that is not in the chunk
+     * @param before the section before it in the chunk
+     * @return whether the parent may start the next chunk rather than end this one: its text is shorter than the
+     *     minimum, such as a line that introduces the subsection, and it is not a subsection of the section before it,
+     *     whose text it would be cut off from
+     */
+    private boolean isKeptWithNext(Section parent, Section before)
+    {
+        return join(parent.parts()).length() < getMinimumSplitLength() && !isDirectSubsection(parent, before);
     }
 
     private static boolean canJoin(Section first, Section section)
@@ -279,43 +347,43 @@ final class SectionPacker
         if (!isDirectSubsection(section, group.last()) || section.parts().isEmpty() || render(group).isEmpty()) {
             return Optional.empty();
         }
-        Start start = getStart(group, section);
-        int minimum = Math.min(MINIMUM_SPLIT_LENGTH, this.maxSize / 4);
+        // The length of the chunk with the heading of the subsection.
+        int length = render(group.with(new Section(section.path(), section.heading(), List.of())))
+            .map(chunk -> chunk.content().length()).orElseThrow();
+        Start start = getStart(length, section.parts(), getLimits(section.path()));
+        int minimum = getMinimumSplitLength();
         if (join(start.moved()).length() < minimum) {
             return Optional.empty();
         }
-        Packed rest = start.rest().isEmpty() ? new Packed(List.of(), null)
-            : pack(new Section(section.path(), null, start.rest()), start.before());
-        ChunkText firstOfRest = start.pieces().isEmpty() ? getFirst(rest) : start.pieces().get(0);
+        Packed rest = packRest(start, section.path());
+        ChunkText firstOfRest = getFirst(rest);
         if (firstOfRest.content().length() - firstOfRest.prefixLength() < minimum) {
             return Optional.empty();
         }
-        List<ChunkText> chunks = new ArrayList<>();
-        chunks.add(render(group.with(new Section(section.path(), section.heading(), start.moved()))).orElseThrow());
-        chunks.addAll(start.pieces());
-        chunks.addAll(rest.chunks());
-        return Optional.of(new Packed(chunks, rest.open()));
+        return Optional.of(withFirst(
+            render(group.with(new Section(section.path(), section.heading(), start.moved()))).orElseThrow(), rest));
     }
 
     /**
-     * Split a subsection that does not fit into the chunk being filled into the blocks, and the first rows, items or
-     * lines of a table, list or code block, that fit after its heading at the end of that chunk, and the rest.
+     * Split blocks of a section that do not all fit into the chunk being filled into their start, which fits at the end
+     * of that chunk, and the rest, see {@link Start}.
+     *
+     * @param chunkLength the length of the chunk before these blocks
+     * @param parts the blocks, which do not all fit
+     * @param limits the limits of the section
      */
-    private Start getStart(Group group, Section section)
+    private Start getStart(int chunkLength, List<Part> parts, Limits limits)
     {
-        List<Part> parts = section.parts();
-        // The length of the chunk with the heading of the subsection and the blocks that fit after it.
-        int length = render(group.with(new Section(section.path(), section.heading(), List.of())))
-            .map(chunk -> chunk.content().length()).orElseThrow();
+        // The length of the chunk with the blocks that fit.
+        int length = chunkLength;
         int count = 0;
         while (count < parts.size()
             && length + EMPTY_LINE.length() + parts.get(count).text().length() <= this.maxSize) {
             length += EMPTY_LINE.length() + parts.get(count).text().length();
             count++;
         }
-        // The subsection has blocks and does not fit as a whole, so a block is left.
+        // The blocks do not fit as a whole, so a block is left.
         Part next = parts.get(count);
-        Limits limits = getLimits(section.path());
         List<Piece> pieces = BlockSplitter.isStructured(next.block())
             ? limits.blockSplitter().splitStart(next, this.maxSize - length - EMPTY_LINE.length()) : List.of();
         List<Part> moved = new ArrayList<>(parts.subList(0, count));
@@ -341,6 +409,32 @@ final class SectionPacker
             }
         }
         return result;
+    }
+
+    /**
+     * @param start the start of blocks of a section, which fills the chunk before them, and their rest
+     * @param path the path of the section
+     * @return the chunks of the rest: the pieces of a table, list or code block that is split, then the blocks after
+     *     them, packed as a section without heading of its own
+     */
+    private Packed packRest(Start start, List<Heading> path)
+    {
+        List<ChunkText> chunks = new ArrayList<>(start.pieces());
+        Group open = null;
+        if (!start.rest().isEmpty()) {
+            Packed rest = pack(new Section(path, null, start.rest()), start.before());
+            chunks.addAll(rest.chunks());
+            open = rest.open();
+        }
+        return new Packed(chunks, open);
+    }
+
+    /**
+     * @return the minimum, see {@link #MINIMUM_SPLIT_LENGTH}
+     */
+    private int getMinimumSplitLength()
+    {
+        return Math.min(MINIMUM_SPLIT_LENGTH, this.maxSize / 4);
     }
 
     private ChunkText getFirst(Packed packed)
@@ -414,9 +508,10 @@ final class SectionPacker
 
     /**
      * Split a section that does not fit into a chunk on its own: as many blocks as fit go into one chunk, a block
-     * that does not fit by itself is split into several chunks. Each chunk starts with a lead, the end of the chunk
-     * before (see {@link #getLead(List, int, TextSplitter)}), as far as it fits; the first one only when {@code before}
-     * gives the blocks before it.
+     * that does not fit by itself is split into several chunks; when it is a table, list or code block, its start can
+     * fill the chunk of the blocks before it (see the class description). Each chunk starts with a lead, the end of the
+     * chunk before (see {@link #getLead(List, int, TextSplitter)}), as far as it fits; the first one only when
+     * {@code before} gives the blocks before it.
      *
      * @param before what the first chunk of the section continues
      * @return the chunks; the last one stays open when it holds whole blocks
@@ -431,7 +526,15 @@ final class SectionPacker
         Part pendingLead = null;
         Continuation pendingContinuation = before.continuation();
         List<Part> previous = before.previous();
-        for (Part part : section.parts()) {
+        List<Part> parts = section.parts();
+        for (int i = 0; i < parts.size(); i++) {
+            Optional<Packed> filled = fillWithStart(pending, pendingContinuation, parts.subList(i, parts.size()),
+                section.path(), limits);
+            if (filled.isPresent()) {
+                result.addAll(filled.get().chunks());
+                return new Packed(result, filled.get().open());
+            }
+            Part part = parts.get(i);
             if (!pending.isEmpty() && join(pending).length() + EMPTY_LINE.length() + part.text().length()
                 > limits.maxLength()) {
                 result.add(toChunk(limits.breadcrumb(), pending, pendingContinuation));
@@ -460,6 +563,34 @@ final class SectionPacker
             }
         }
         return new Packed(result, toOpenGroup(section, pending, pendingLead, pendingContinuation));
+    }
+
+    /**
+     * Fill the chunk of the given parts with the start of the next block of the section when it is a table, list or
+     * code block too large for a chunk of its own, see the class description.
+     *
+     * @param chunkParts the parts of the chunk, starting with its lead if it has one; empty for none
+     * @param continuation how the chunk continues the chunk before it
+     * @param parts the blocks of the section from the next block on
+     * @param path the path of the section
+     * @param limits the limits of the section
+     * @return the chunk with the start of the block and the chunks of the rest of the section; empty when the chunk has
+     *     no parts, when the next block is not such a block or when its start is shorter than the minimum
+     */
+    private Optional<Packed> fillWithStart(List<Part> chunkParts, Continuation continuation, List<Part> parts,
+        List<Heading> path, Limits limits)
+    {
+        Part next = parts.get(0);
+        if (chunkParts.isEmpty() || isText(next) || next.text().length() <= limits.maxLength()) {
+            return Optional.empty();
+        }
+        Start start = getStart(getPrefixLength(limits.breadcrumb()) + join(chunkParts).length(), parts, limits);
+        if (join(start.moved()).length() < getMinimumSplitLength()) {
+            return Optional.empty();
+        }
+        List<Part> filled = new ArrayList<>(chunkParts);
+        filled.addAll(start.moved());
+        return Optional.of(withFirst(toChunk(limits.breadcrumb(), filled, continuation), packRest(start, path)));
     }
 
     /**

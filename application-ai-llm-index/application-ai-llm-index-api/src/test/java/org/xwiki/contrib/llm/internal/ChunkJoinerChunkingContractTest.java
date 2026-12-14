@@ -84,6 +84,8 @@ class ChunkJoinerChunkingContractTest
 
     private static final String RULE = "The rule below applies to every project.";
 
+    private static final String INTRO = "Intro text of the section.";
+
     @InjectComponentManager
     private MockitoComponentManager componentManager;
 
@@ -274,6 +276,62 @@ class ChunkJoinerChunkingContractTest
         // fourth paragraph and the first one of the subsection. The third chunk repeats the last sentence of that one.
         assertSectionsPassages("= A =\n\n%s\n\n== A1 ==\n\n%s".formatted(parent, subsection), 200, 30,
             List.of("%s\n\n%s\n\n## A1\n\n%s".formatted(CUT_TITLE, parent, subsection)));
+    }
+
+    @Test
+    void sectionsWithAParagraphFollowedByALongTableThatStartsInItsChunk() throws Exception
+    {
+        // The header row and 6 rows fill the chunk of the paragraph; the rest repeats the header row and takes the
+        // paragraph after the table.
+        String rows = IntStream.rangeClosed(1, 12).mapToObj(i -> "|k%02d|value %02d".formatted(i, i))
+            .collect(Collectors.joining("\n"));
+        String renderedRows = IntStream.rangeClosed(1, 12).mapToObj(i -> "| k%02d | value %02d |".formatted(i, i))
+            .collect(Collectors.joining("\n"));
+        String source = "= T =\n\n%s\n\n|=Name|=Value\n%s\n\nAfter the table.".formatted(INTRO, rows);
+        String expected = "Page > T\n\n%s\n\n| Name | Value |\n| --- | --- |\n%s\n\nAfter the table.".formatted(INTRO,
+            renderedRows);
+
+        assertSectionsPassages(source, 200, 15, List.of(expected));
+        assertSectionsPassages(source, 200, 0, List.of(expected));
+    }
+
+    @Test
+    void sectionsWithAParagraphFollowedByALongListThatStartsInItsChunk() throws Exception
+    {
+        // 9 items fill the chunk of the paragraph; with an overlap, the rest repeats the ninth one.
+        List<String> items = IntStream.rangeClosed(1, 12).mapToObj("Item number %02d"::formatted).toList();
+        String source = "= L =\n\n%s\n\n* %s\n\nAfter the list.".formatted(INTRO, String.join("\n* ", items));
+        String expected = "Page > L\n\n%s\n\n- %s\n\nAfter the list.".formatted(INTRO, String.join("\n- ", items));
+
+        assertSectionsPassages(source, 200, 20, List.of(expected));
+        assertSectionsPassages(source, 200, 0, List.of(expected));
+    }
+
+    @Test
+    void sectionsWithAParagraphFollowedByALongCodeBlockThatStartsInItsChunk() throws Exception
+    {
+        // 10 lines fill the chunk of the paragraph. The rest is fenced again: it is a passage of its own.
+        List<String> lines = IntStream.rangeClosed(1, 14).mapToObj("line number %02d"::formatted).toList();
+
+        assertSectionsPassages("= C =\n\n%s\n\n{{{\n%s\n}}}".formatted(INTRO, String.join("\n", lines)), 200, 0,
+            List.of("Page > C\n\n%s\n\n```\n%s\n```".formatted(INTRO, String.join("\n", lines.subList(0, 10))),
+                "Page > C\n\n```\n%s\n```".formatted(String.join("\n", lines.subList(10, 14)))));
+    }
+
+    @Test
+    void sectionsWithTheTextOfAParentMovedToTheChunkOfItsSubsection() throws Exception
+    {
+        // Cut to the same breadcrumb, all chunks are joined. The chunk of A1 is closed before A2, whose bullet line
+        // starts the next chunk with the heading of A2a and 7 items; the heading of A2 is only in the breadcrumb of
+        // that chunk, so the joined text has the text of the chunks, without it.
+        when(this.document.getBreadcrumb()).thenReturn(List.of(LONG_TITLE));
+        List<String> items = IntStream.rangeClosed(1, 10).mapToObj("Item number %02d"::formatted).toList();
+        String text = "Text of A1, " + "x".repeat(48);
+        String source = "= A =\n\n== A1 ==\n\n%s\n\n== A2 ==\n\n* Mode: allowed if\n\n=== A2a ===\n\n* %s".formatted(
+            text, String.join("\n* ", items));
+
+        assertSectionsPassages(source, 200, 0, List.of("%s\n\n## A1\n\n%s\n\n- Mode: allowed if\n\n### A2a\n\n- %s"
+            .formatted(CUT_TITLE, text, String.join("\n- ", items))));
     }
 
     private void assertMaxCharsPassages(int maxSize, int overlap) throws Exception
