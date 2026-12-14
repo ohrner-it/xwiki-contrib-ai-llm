@@ -13,6 +13,11 @@ const CHAT_SANITIZE_OPTIONS = {
 let currentRequest = null;
 let abortController = null;
 let conversationHistory = [];
+// The models the user may chat with, by id, as the models REST resource describes them.
+let modelsById = new Map();
+// Number of messages of the conversation left out of the last request, to tell the user when it grows.
+let omittedMessages = 0;
+let missingConversationScriptReported = false;
 let userSettings = {
     model: '',
     // null means "not set": the request carries no temperature and the model provider applies its own default.
@@ -23,6 +28,7 @@ let userSettings = {
     version: 2
 };
 let chatHistory;
+let chatStatus;
 let chatInput;
 let sendButton;
 let stopButton;
@@ -39,6 +45,14 @@ let startX, startY, startWidth, startHeight;
 
 // Get the script tag
 const scriptTag = document.getElementById('chat-widget');
+
+// Texts the page loading the widget translated (the attribute data-translations, a JSON object), the English ones
+// otherwise. {0} is the number of messages left out.
+const translations = {
+    earlierMessagesLeftOut: 'This conversation has become too long for the model, which no longer receives its '
+        + 'earliest messages ({0} in total). Start a new conversation if the model needs them.',
+    ...JSON.parse(scriptTag.dataset.translations || '{}')
+};
 
 XWikiAiAPI.setBaseURL(scriptTag.dataset.baseUrl || '');
 
@@ -83,6 +97,7 @@ function createChatWidget() {
                 </div>
             </div>
             <div id="chat-history"></div>
+            <div id="chat-status" role="status"></div>
             <textarea id="chat-input" placeholder="Type your message..."></textarea>
             <div id="button-container">
                 <button id="send-button">Send</button>
@@ -155,6 +170,7 @@ async function populateModelSelect() {
     try {
         const response = await XWikiAiAPI.getModels();
         const models = response.data;
+        modelsById = new Map(models.map(model => [model.id, model]));
         modelSelect.innerHTML = '';
         models.forEach(model => {
             const option = document.createElement('option');
@@ -182,6 +198,7 @@ async function initializeChatWidget() {
 
     // Get references to the dynamically created elements
     chatHistory = document.getElementById('chat-history');
+    chatStatus = document.getElementById('chat-status');
     chatInput = document.getElementById('chat-input');
     sendButton = document.getElementById('send-button');
     stopButton = document.getElementById('stop-button');
@@ -259,6 +276,8 @@ function stopResize() {
 function startNewConversation() {
     // Clear the conversation history
     conversationHistory = [];
+    omittedMessages = 0;
+    chatStatus.textContent = '';
     saveConversationHistory();
 
     // Clear the chat history
@@ -324,6 +343,13 @@ function sendMessage() {
     // Add user message to conversation history
     conversationHistory.push({ role: 'user', content: userMessage });
 
+    // Select the messages that fit into the context of the model, and tell the user when more are left out
+    const selection = selectMessagesToSend();
+    if (selection.omitted > omittedMessages) {
+        displayNotice(translations.earlierMessagesLeftOut.replace('{0}', String(selection.omitted)));
+    }
+    omittedMessages = selection.omitted;
+
     // Display user message in the chat history
     displayUserMessage(userMessage);
 
@@ -334,11 +360,11 @@ function sendMessage() {
     abortController = new AbortController();
     const signal = abortController.signal;
 
-    // Create a new request with the full conversation history
+    // Create a new request with the messages that fit into the context of the model
     const request = new ChatCompletionRequest(
         modelSelect.value,
         readTemperatureInput(),
-        conversationHistory,
+        selection.messages,
         streamCheckbox.checked
     );
 
@@ -360,6 +386,23 @@ function sendMessage() {
 
     // Add event listener to the stop button
     stopButton.addEventListener('click', stopRequest);
+}
+
+// Select the latest messages of the conversation that fit into the context size of the selected model, with
+// conversation.js of the chat WebJar. A page that loads the widget without that script gets the whole conversation
+// sent, whatever the context size of the model.
+function selectMessagesToSend() {
+    if (typeof XWikiLLMConversation === 'undefined') {
+        if (!missingConversationScriptReported) {
+            console.warn('The chat widget sends the whole conversation with every question, whatever the context '
+                + 'size of the model: load conversation.js of the chat WebJar before chatWidget.js.');
+            missingConversationScriptReported = true;
+        }
+        return { messages: conversationHistory.slice(), omitted: 0 };
+    }
+    const model = modelsById.get(modelSelect.value);
+    const budget = XWikiLLMConversation.conversationBudget(model ? model.context_length : null);
+    return XWikiLLMConversation.fitConversation(conversationHistory, budget);
 }
 
 // Handle streaming request
@@ -608,6 +651,18 @@ function displayErrorMessage(message) {
 
     chatHistory.appendChild(messageElement);
     chatHistory.scrollTop = chatHistory.scrollHeight;
+}
+
+// Display a notice about the conversation in the conversation, and announce it to assistive technologies through
+// the status message of the widget, an element that exists from the start: only changes of a live region are
+// announced.
+function displayNotice(message) {
+    const noticeElement = document.createElement('div');
+    noticeElement.classList.add('notice-message');
+    noticeElement.textContent = message;
+    chatHistory.appendChild(noticeElement);
+    chatHistory.scrollTop = chatHistory.scrollHeight;
+    chatStatus.textContent = message;
 }
 
 // Read the temperature box: an empty box means "not set" (null), otherwise the entered number

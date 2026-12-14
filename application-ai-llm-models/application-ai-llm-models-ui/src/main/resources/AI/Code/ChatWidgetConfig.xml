@@ -515,8 +515,13 @@
   &lt;script src="$services.webjars.url('org.webjars.npm:dompurify', 'dist/purify.min.js')"&gt;&lt;/script&gt;
   &lt;script src="$services.webjars.url('org.webjars.npm:marked', 'lib/marked.umd.js')"&gt;&lt;/script&gt;
   &lt;script src="$services.webjars.url('org.xwiki.contrib.llm:application-ai-llm-chat-webjar', 'aillm.js')"&gt;&lt;/script&gt;
+  &lt;script src="$services.webjars.url('org.xwiki.contrib.llm:application-ai-llm-chat-webjar', 'conversation.js')"&gt;&lt;/script&gt;
+  ## The widget replaces {0} itself: rendering the translation with the parameter '{0}' keeps it.
+  #set ($earlierMessagesLeftOut = $services.localization.render('llm.chatWidget.earlierMessagesLeftOut', ['{0}']))
+  #set ($widgetTranslations = {'earlierMessagesLeftOut': $earlierMessagesLeftOut})
   &lt;script id="chat-widget" data-wiki-name="$widgetDocument.getDocumentReference().getWikiReference().getName()"
    data-base-url="$!{request.contextPath}"
+   data-translations="$escapetool.xml($jsontool.serialize($widgetTranslations))"
    src="$services.webjars.url('org.xwiki.contrib.llm:application-ai-llm-chat-webjar', 'chatWidget.js')"&gt;&lt;/script&gt;
   &lt;link rel="stylesheet" href="$services.webjars.url('org.xwiki.contrib.llm:application-ai-llm-chat-webjar', 'chatWidget.css')"&gt;
   {{/html}}
