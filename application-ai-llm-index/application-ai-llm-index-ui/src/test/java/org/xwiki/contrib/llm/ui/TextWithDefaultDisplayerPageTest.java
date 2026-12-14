@@ -42,6 +42,7 @@ import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
+import static org.mockito.Mockito.doReturn;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
@@ -62,6 +63,8 @@ class TextWithDefaultDisplayerPageTest extends PageTest
 
     private static final DocumentReference DISPLAYER =
         new DocumentReference("xwiki", CODE_SPACE, "TextWithDefaultDisplayer");
+
+    private static final String DISPLAYER_PAGE = "AI.Code.TextWithDefaultDisplayer";
 
     private static final DocumentReference FILTER_CLASS =
         new DocumentReference("xwiki", CODE_SPACE, "RAGChatRequestFilterClass");
@@ -86,10 +89,18 @@ class TextWithDefaultDisplayerPageTest extends PageTest
 
     private static final String BUTTON = "button[data-default-for]";
 
+    private final SkinExtensionPluginApi jsx = mock();
+
+    private final SkinExtensionPluginApi ssx = mock();
+
     @BeforeEach
     void setUp() throws Exception
     {
         setOutputSyntax(Syntax.HTML_5_0);
+        // The page test framework gives the script and the style sheet extensions the same mock: one each tells them
+        // apart.
+        doReturn(this.jsx).when(this.xwiki).getPluginApi("jsx", this.context);
+        doReturn(this.ssx).when(this.xwiki).getPluginApi("ssx", this.context);
         CollectionManagerScriptService collectionManagerService = mock();
         when(collectionManagerService.getDefaultContextPrompt()).thenReturn(DEFAULT_CONTEXT_PROMPT);
         when(collectionManagerService.getDefaultChunkTemplate()).thenReturn(DEFAULT_CHUNK_TEMPLATE);
@@ -141,6 +152,14 @@ class TextWithDefaultDisplayerPageTest extends PageTest
         assertEquals(DEFAULT_CONTEXT_PROMPT, shownDefault.selectFirst("pre").wholeText());
         // Without translations, the keys are rendered.
         assertEquals("llm.textWithDefault.defaultValue", shownDefault.selectFirst(".xHint").text());
+    }
+
+    @Test
+    void viewLoadsTheStyleThatWrapsTheLinesOfTheDefault() throws Exception
+    {
+        display(CONTEXT_PROMPT, VIEW, null);
+
+        verify(this.ssx).use(DISPLAYER_PAGE);
     }
 
     @Test
@@ -202,8 +221,7 @@ class TextWithDefaultDisplayerPageTest extends PageTest
     {
         display(CONTEXT_PROMPT, EDIT, null);
 
-        SkinExtensionPluginApi jsx = (SkinExtensionPluginApi) this.xwiki.getPluginApi("jsx", this.context);
-        verify(jsx).use("AI.Code.TextWithDefaultDisplayer");
+        verify(this.jsx).use(DISPLAYER_PAGE);
     }
 
     @Test

@@ -400,8 +400,10 @@ class RAGIT
         setup.login(ADMIN, PASSWORD);
         DocumentReference model = new DocumentReference("SettingsModel", testReference.getLastSpaceReference());
         AIFixtures.addChatModel(setup, model, "Settings model", SERVER, "stub-chat", ALL_USERS);
+        // No setting shows a default when the page loads, so that the style of a shown default is loaded only when
+        // the context prompt is cleared in place.
         setup.addObject(model, "AI.Code.RAGChatRequestFilterClass", "collections", COLLECTION, "contextPrompt",
-            "Be brief.");
+            "Be brief.", "chunkTemplate", "{{content}}");
         setup.gotoPage(model);
         TextWithDefaultPropertyPane contextPrompt =
             new TextWithDefaultPropertyPane("AI.Code.RAGChatRequestFilterClass[0].contextPrompt");
@@ -412,6 +414,8 @@ class RAGIT
         contextPrompt.setValue("").clickSave();
         String defaultPrompt = contextPrompt.getShownDefault();
         assertThat(defaultPrompt, containsString("{{search_results}}"));
+        // Its long lines wrap, with the style loaded along with the default.
+        contextPrompt.waitUntilShownDefaultIsWrapped();
 
         // Editing it again offers the default.
         contextPrompt.clickEdit();

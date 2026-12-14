@@ -42,9 +42,10 @@
 ## property (a sheet, in-place editing, the object editor):
 ##   {{include reference="AI.Code.TextWithDefaultDisplayer"/}}
 ##   {{velocity}}#_llmTextWithDefaultDisplayer($default 'translation.key.of.the.button'){{/velocity}}
-## View: a blank value shows the default, marked as default. Edit: a text area with the default as placeholder, and a
-## button, labelled with the given translation, that copies the default into the blank field (JavaScript of this
-## page). The texts are escaped in HTML macros of their own, so that they are never parsed as wiki syntax.
+## View: a blank value shows the default, marked as default, with its long lines wrapped (style sheet of this page).
+## Edit: a text area with the default as placeholder, and a button, labelled with the given translation, that copies the
+## default into the blank field (JavaScript of this page). The texts are escaped in HTML macros of their own, so that
+## they are never parsed as wiki syntax.
 #macro (_llmTextWithDefaultDisplayer $default $buttonKey)
   #set ($macro.value = "$!value")
   #set ($macro.blank = $stringtool.isBlank($macro.value))
@@ -72,6 +73,7 @@ $escapetool.xml($macro.value)&lt;/textarea&gt;
     $doc.displayHidden($field, $prefix, $object)
     {{/html}}
   #elseif ($macro.blank)
+    #set ($discard = $xwiki.ssx.use('AI.Code.TextWithDefaultDisplayer'))
     {{html clean="false"}}
     &lt;div class="llm-default-value"&gt;
       &lt;span class="xHint"&gt;$escapetool.xml($services.localization.render('llm.textWithDefault.defaultValue'))&lt;/span&gt;
@@ -214,6 +216,134 @@ require(['xwiki-llm-text-with-default'], textWithDefault =&gt; {
     </property>
     <property>
       <name>Start from the default of a text property</name>
+    </property>
+    <property>
+      <parse>0</parse>
+    </property>
+    <property>
+      <use>onDemand</use>
+    </property>
+  </object>
+  <object>
+    <name>AI.Code.TextWithDefaultDisplayer</name>
+    <number>0</number>
+    <className>XWiki.StyleSheetExtension</className>
+    <guid>9eaad49b-e13a-467a-a17d-2894d0806b69</guid>
+    <class>
+      <name>XWiki.StyleSheetExtension</name>
+      <customClass/>
+      <customMapping/>
+      <defaultViewSheet/>
+      <defaultEditSheet/>
+      <defaultWeb/>
+      <nameField/>
+      <validationScript/>
+      <cache>
+        <cache>0</cache>
+        <defaultValue>long</defaultValue>
+        <disabled>0</disabled>
+        <displayType>select</displayType>
+        <freeText>forbidden</freeText>
+        <largeStorage>0</largeStorage>
+        <multiSelect>0</multiSelect>
+        <name>cache</name>
+        <number>5</number>
+        <prettyName>Caching policy</prettyName>
+        <relationalStorage>0</relationalStorage>
+        <separator> </separator>
+        <separators>|, </separators>
+        <size>1</size>
+        <unmodifiable>0</unmodifiable>
+        <values>long|short|default|forbid</values>
+        <classType>com.xpn.xwiki.objects.classes.StaticListClass</classType>
+      </cache>
+      <code>
+        <contenttype>PureText</contenttype>
+        <disabled>0</disabled>
+        <editor>PureText</editor>
+        <name>code</name>
+        <number>2</number>
+        <prettyName>Code</prettyName>
+        <restricted>0</restricted>
+        <rows>20</rows>
+        <size>50</size>
+        <unmodifiable>0</unmodifiable>
+        <classType>com.xpn.xwiki.objects.classes.TextAreaClass</classType>
+      </code>
+      <contentType>
+        <cache>0</cache>
+        <disabled>0</disabled>
+        <displayType>select</displayType>
+        <freeText>forbidden</freeText>
+        <largeStorage>0</largeStorage>
+        <multiSelect>0</multiSelect>
+        <name>contentType</name>
+        <number>6</number>
+        <prettyName>Content Type</prettyName>
+        <relationalStorage>0</relationalStorage>
+        <separator> </separator>
+        <separators>|, </separators>
+        <size>1</size>
+        <unmodifiable>0</unmodifiable>
+        <values>CSS|LESS</values>
+        <classType>com.xpn.xwiki.objects.classes.StaticListClass</classType>
+      </contentType>
+      <name>
+        <disabled>0</disabled>
+        <name>name</name>
+        <number>1</number>
+        <prettyName>Name</prettyName>
+        <size>30</size>
+        <unmodifiable>0</unmodifiable>
+        <classType>com.xpn.xwiki.objects.classes.StringClass</classType>
+      </name>
+      <parse>
+        <disabled>0</disabled>
+        <displayFormType>select</displayFormType>
+        <displayType>yesno</displayType>
+        <name>parse</name>
+        <number>4</number>
+        <prettyName>Parse content</prettyName>
+        <unmodifiable>0</unmodifiable>
+        <classType>com.xpn.xwiki.objects.classes.BooleanClass</classType>
+      </parse>
+      <use>
+        <cache>0</cache>
+        <disabled>0</disabled>
+        <displayType>select</displayType>
+        <freeText>forbidden</freeText>
+        <largeStorage>0</largeStorage>
+        <multiSelect>0</multiSelect>
+        <name>use</name>
+        <number>3</number>
+        <prettyName>Use this extension</prettyName>
+        <relationalStorage>0</relationalStorage>
+        <separator> </separator>
+        <separators>|, </separators>
+        <size>1</size>
+        <unmodifiable>0</unmodifiable>
+        <values>currentPage|onDemand|always</values>
+        <classType>com.xpn.xwiki.objects.classes.StaticListClass</classType>
+      </use>
+    </class>
+    <property>
+      <cache>long</cache>
+    </property>
+    <property>
+      <code>/* The default is shown line by line, as it is written. A long line wraps at the width of the page instead of making
+   the page scroll sideways. */
+.llm-default-value pre {
+  white-space: pre-wrap;
+  /* Break between words, unlike the default style of pre, which breaks anywhere. */
+  word-break: normal;
+  overflow-wrap: break-word;
+}</code>
+    </property>
+    <property>
+      <contentType>CSS</contentType>
+    </property>
+    <property>
+      <name>Wrapped lines of the default of a text property</name>
     </property>
     <property>
       <parse>0</parse>
