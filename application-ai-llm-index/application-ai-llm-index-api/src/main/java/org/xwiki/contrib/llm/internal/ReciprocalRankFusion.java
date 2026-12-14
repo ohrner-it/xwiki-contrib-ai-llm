@@ -21,6 +21,7 @@ package org.xwiki.contrib.llm.internal;
 
 import java.util.ArrayList;
 import java.util.Arrays;
+import java.util.Collection;
 import java.util.Collections;
 import java.util.Comparator;
 import java.util.HashMap;
@@ -29,6 +30,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.function.BiConsumer;
 import java.util.function.Function;
+import java.util.stream.Stream;
 
 import org.xwiki.contrib.llm.HybridSearchParameters;
 import org.xwiki.contrib.llm.HybridSearchTrace;
@@ -114,8 +116,8 @@ public final class ReciprocalRankFusion
     }
 
     /**
-     * Sets the rank of each result of a search ({@link Hit#rank()}), which the fusion uses: a content that the search
-     * found several times, for instance a text repeated on several pages, takes one rank.
+     * Sets the rank of each result of a search ({@link Hit#rank()}), which the fusion uses: the same content found
+     * several times by the search, for instance a text repeated on several pages, takes one rank.
      *
      * @param hits the results of a search, the best one first
      * @return the results with their rank, in the same order
@@ -169,15 +171,16 @@ public final class ReciprocalRankFusion
     /**
      * Merges the hybrid searches of several questions. A page gets the sum of its scores in the searches of the
      * questions: as each of them sums the contributions of its ranks in the semantic and the keyword search of a
-     * question, this is the fusion of its ranks in the searches of all questions. A chunk gets the sum of its scores
-     * in the same way.
+     * question, this is the fusion of its ranks in the searches of all questions. A chunk gets the sum of the scores
+     * of its content in the same way, whichever pages its content was found on.
      *
      * @param searches the hybrid searches of the questions, in the order of the questions
      * @param parameters the parameters of the searches: when the limits count pages, only the best pages are kept, as
      *     many as both limits together
      * @return the merged searches: when the limits count pages, the pages ranked by their summed score, with the
      *     pages beyond the limit left out, and the chunks of the pages kept, ordered by page and then by their summed
-     *     score; otherwise no pages and the chunks ordered by their summed score
+     *     score, the same content found on several kept pages once for each of them; otherwise no pages and the
+     *     distinct chunks ordered by their summed score
      * @since 1.0.2
      */
     public static QuestionsSearchTrace mergeQuestions(List<HybridSearchTrace> searches,
@@ -214,27 +217,63 @@ public final class ReciprocalRankFusion
     /**
      * @param pageRanks the rank of each page whose chunks are kept, by collection and document; {@code null} to keep
      *     the chunks of all pages, ordered by score only
-     * @return the distinct chunks of the searches, ordered by the rank of their page and then by their summed score
+     * @return without page ranks, the distinct chunks of the searches, each content once, as the instance met first,
+     *     ordered by their summed score; with page ranks, the chunks of the kept pages, ordered by the rank of their
+     *     page and then by their summed score, the same content once for each kept page on which a search ranked
+     *     it, so that it stays when a page that has it is left out
      */
     private static List<Context> mergeChunks(List<HybridSearchTrace> searches, Map<Object, Integer> pageRanks)
     {
-        Map<String, Context> chunkByContent = new LinkedHashMap<>();
-        Map<String, Double> scoreByContent = new HashMap<>();
-        for (HybridSearchTrace search : searches) {
-            for (Result result : search.results()) {
-                Context chunk = result.context();
-                if (pageRanks == null || pageRanks.containsKey(PageLimit.getPage(chunk))) {
-                    chunkByContent.putIfAbsent(chunk.content(), chunk);
-                    scoreByContent.merge(chunk.content(), result.score(), Double::sum);
-                }
-            }
+        // The score of a chunk depends on its content, not on its page: chunks with the same content share their ranks
+        // (see rank(List)). The contents are in the order in which they were first met, which orders those of equal
+        // score.
+        Map<String, Double> scoreByContent = new LinkedHashMap<>();
+        searches.stream().flatMap(search -> search.results().stream())
+            .forEach(result -> scoreByContent.merge(result.context().content(), result.score(), Double::sum));
+        Map<String, Integer> contentOrder = new HashMap<>();
+        scoreByContent.keySet().forEach(content -> contentOrder.put(content, contentOrder.size()));
+
+        Comparator<Context> byScore = Comparator
+            .comparing((Context chunk) -> scoreByContent.get(chunk.content()), Comparator.reverseOrder())
+            .thenComparing(chunk -> contentOrder.get(chunk.content()));
+        if (pageRanks == null) {
+            return getFirstInstances(searches).stream().sorted(byScore).toList();
         }
-        Comparator<Context> byScore =
-            Comparator.comparing((Context chunk) -> scoreByContent.get(chunk.content())).reversed();
-        Comparator<Context> order = pageRanks == null ? byScore
-            : Comparator.comparing((Context chunk) -> pageRanks.get(PageLimit.getPage(chunk))).thenComparing(byScore);
-        // The sort is stable: chunks with the same score stay in the order in which they were first met.
-        return chunkByContent.values().stream().sorted(order).toList();
+        return getRankedInstances(searches, pageRanks).stream()
+            .sorted(Comparator.comparing((Context chunk) -> pageRanks.get(PageLimit.getPage(chunk)))
+                .thenComparing(byScore))
+            .toList();
+    }
+
+    /**
+     * @return the chunks of the results of the searches, each content once, as the instance met first
+     */
+    private static Collection<Context> getFirstInstances(List<HybridSearchTrace> searches)
+    {
+        Map<String, Context> chunkByContent = new LinkedHashMap<>();
+        searches.stream().flatMap(search -> search.results().stream())
+            .forEach(result -> chunkByContent.putIfAbsent(result.context().content(), result.context()));
+        return chunkByContent.values();
+    }
+
+    /**
+     * @return the chunks that a search ranked on the given pages, each content once per page: the instance of the
+     *     semantic search when both searches ranked it on the same page, as for the results
+     */
+    private static Collection<Context> getRankedInstances(List<HybridSearchTrace> searches,
+        Map<Object, Integer> pageRanks)
+    {
+        Map<Object, Context> chunkByContentAndPage = new LinkedHashMap<>();
+        for (HybridSearchTrace search : searches) {
+            Stream.of(search.semanticSearch() == null ? List.<Hit>of() : search.semanticSearch().results(),
+                    search.keywordSearch() == null ? List.<Hit>of() : search.keywordSearch().results())
+                .flatMap(List::stream)
+                .filter(hit -> hit.rank() != null && pageRanks.containsKey(PageLimit.getPage(hit.context())))
+                .map(Hit::context)
+                .forEach(chunk -> chunkByContentAndPage
+                    .putIfAbsent(Arrays.asList(chunk.content(), PageLimit.getPage(chunk)), chunk));
+        }
+        return chunkByContentAndPage.values();
     }
 
     /**

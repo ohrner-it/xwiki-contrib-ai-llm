@@ -124,14 +124,14 @@ public record HybridSearchTrace(SearchQuestion question, HybridSearchParameters 
     /**
      * A result of the hybrid search.
      *
-     * @param context the chunk, with the score of the search that found it, the semantic search when both counted it
+     * @param context the chunk, with the score of the search that found it, the semantic search when both ranked it
      * @param score the score of the chunk in the reciprocal rank fusion, which orders the results: the sum of the
      *     contributions of its ranks
-     * @param semanticRank the rank of the chunk in the semantic search ({@link Hit#rank()}), or {@code null} when no
-     *     result of the semantic search with its content counts
+     * @param semanticRank the rank of the chunk in the semantic search ({@link Hit#rank()}), or {@code null} when the
+     *     semantic search ranked no result with its content
      * @param semanticContribution {@code 1 / (60 + semanticRank)}, or {@code null} without semantic rank
-     * @param keywordRank the rank of the chunk in the keyword search ({@link Hit#rank()}), or {@code null} when no
-     *     result of the keyword search with its content counts
+     * @param keywordRank the rank of the chunk in the keyword search ({@link Hit#rank()}), or {@code null} when the
+     *     keyword search ranked no result with its content
      * @param keywordContribution {@code 1 / (60 + keywordRank)}, or {@code null} without keyword rank
      */
     @JsonNaming(PropertyNamingStrategies.SnakeCaseStrategy.class)

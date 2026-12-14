@@ -155,13 +155,21 @@ public record RAGTrace(Rewriting rewriting, QuestionsSearchTrace search, SearchR
 
     /**
      * A page found by the search.
+     * <p>
+     * The same content found on several pages, such as a text included in several pages, is used at most once: in a
+     * passage of the first of these pages, in the order of the pages, among whose best chunks it is. A later page
+     * neither spends one of its best chunks on it nor lists it as left out, and the same content beyond the best
+     * chunks of one page can still be used by a later page that has room for it. A page whose chunks are all used
+     * by pages before it is not listed. When the maximum length of the search results leaves out the passage that
+     * uses the content, no other page stands in.
      *
      * @param collectionId the collection of the page
      * @param documentId the identifier of the page in the collection
      * @param url the URL of the page
      * @param passages the passages of the page made of its best chunks, in the order of the page
-     * @param leftOutChunks the chunks of the page left out because the page had more chunks among the results than a
-     *     page can contribute, best first
+     * @param leftOutChunks the chunks of the page beyond its best ones, left out because the page had more chunks
+     *     among the results than a page can contribute, best first, except those whose content a page before it uses;
+     *     a page after it can still use them
      */
     @JsonNaming(PropertyNamingStrategies.SnakeCaseStrategy.class)
     public record Page(String collectionId, String documentId, String url, List<Passage> passages,

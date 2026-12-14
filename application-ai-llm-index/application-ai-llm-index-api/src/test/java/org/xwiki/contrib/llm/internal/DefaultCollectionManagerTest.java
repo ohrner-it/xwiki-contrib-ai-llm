@@ -1171,6 +1171,35 @@ class DefaultCollectionManagerTest
     }
 
     @Test
+    void contentOfAPageBeyondTheLimitOfTheQuestionsIsKeptWithAKeptPageThatHasIt() throws Exception
+    {
+        createAndSavePublicCollection(COLLECTION_ID);
+        Context sharedOnA = chunk("a", "shared", 0.9);
+        Context sharedOnB = chunk("b", "shared", 5.0);
+        Context c1 = chunk("c", "c1", 0.9);
+        Context b2 = chunk("b", "b2", 0.9);
+        SearchQuestion first = SearchQuestion.of("first");
+        SearchQuestion second = SearchQuestion.of("second");
+        SearchQuestion third = SearchQuestion.of("third");
+        // The first question finds the shared content on page a (semantic) and on page b (keyword), the second one
+        // page c and the third one page b, each in both searches.
+        when(this.solrConnector.similaritySearch(anyList(), anyMap(), anyMap(), anyInt(), any()))
+            .thenReturn(List.of(List.of(sharedOnA), List.of(c1), List.of(b2)));
+        when(this.solrConnector.keywordSearch(eq(first), anyMap(), anyInt(), any())).thenReturn(List.of(sharedOnB));
+        when(this.solrConnector.keywordSearch(eq(second), anyMap(), anyInt(), any())).thenReturn(List.of(c1));
+        when(this.solrConnector.keywordSearch(eq(third), anyMap(), anyInt(), any())).thenReturn(List.of(b2));
+        when(this.solrConnector.getSemanticQueries(any(), anyMap())).thenReturn(List.of());
+
+        QuestionsSearchTrace trace = this.collectionManager.searchQuestions(List.of(first, second, third),
+            List.of(COLLECTION_ID), new HybridSearchParameters(1, 1, null, 0, true));
+
+        // Pages: b 3/61, c 2/61, a 1/61; the limits allow 2 pages. The shared content has 2/61 like b2, and was met
+        // first.
+        assertEquals(List.of("b", "c", "a"), trace.pages().stream().map(MergedPage::documentId).toList());
+        assertEquals(List.of(sharedOnB, b2, c1), trace.results());
+    }
+
+    @Test
     void oneQuestionGivesTheResultsOfTheSearchForItsText() throws Exception
     {
         createAndSavePublicCollection(COLLECTION_ID);

@@ -466,7 +466,7 @@ final class QuestionRewriter
 
     /**
      * @return the JSON inside a single fence of the language {@code json} around the whole content, or the content
-     *     when it has no such fence; a content with any other fence remains invalid JSON
+     *     when it has no such fence; an answer with any other fence remains invalid JSON
      */
     private static String unwrapFence(String content)
     {

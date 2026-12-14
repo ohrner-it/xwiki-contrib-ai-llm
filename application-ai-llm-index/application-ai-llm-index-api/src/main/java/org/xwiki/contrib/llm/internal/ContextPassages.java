@@ -21,16 +21,21 @@ package org.xwiki.contrib.llm.internal;
 
 import java.util.ArrayList;
 import java.util.Comparator;
+import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 
 import org.xwiki.contrib.llm.openai.Context;
+import org.xwiki.contrib.llm.rest.RAGTrace;
 import org.xwiki.contrib.llm.rest.RAGTrace.Separation;
 
 /**
  * Turns the chunks found by a hybrid search whose limits count pages into the passages of the search results: the
  * best chunks of each page, the neighbouring ones joined with {@link ChunkJoiner}.
+ * <p>
+ * The same content found on several pages is used at most once, as {@link RAGTrace.Page} describes.
  *
  * @version $Id$
  * @since 1.0.2
@@ -50,7 +55,8 @@ final class ContextPassages
      * @param documentId the identifier of the page in the collection
      * @param url the URL of the page
      * @param passages the passages, in the order of the page
-     * @param leftOutChunks the chunks of the page after its best ones, best first
+     * @param leftOutChunks the chunks of the page beyond its best ones, best first, except those whose content a page
+     *     before it uses
      */
     record PagePassages(String collectionId, String documentId, String url, List<JoinedPassage> passages,
         List<Context> leftOutChunks)
@@ -76,9 +82,10 @@ final class ContextPassages
     }
 
     /**
-     * @param chunks the chunks found, ordered by page, best first
+     * @param chunks the chunks found, ordered by page, best first; the same content can be found on several pages
      * @return the pages of the chunks, in the order of their first chunk, each with the passages made of its best
-     *     chunks
+     *     chunks whose content no page before it uses; a page whose chunks are all used by pages before it is left
+     *     out
      */
     static List<PagePassages> of(List<Context> chunks)
     {
@@ -86,12 +93,18 @@ final class ContextPassages
         for (Context chunk : chunks) {
             chunksByPage.computeIfAbsent(PageLimit.getPage(chunk), page -> new ArrayList<>()).add(chunk);
         }
+        Set<String> usedContents = new HashSet<>();
         List<PagePassages> result = new ArrayList<>();
-        for (List<Context> pageChunks : chunksByPage.values()) {
-            List<Context> best = pageChunks.subList(0, Math.min(MAX_CHUNKS_PER_PAGE, pageChunks.size()));
-            Context first = pageChunks.get(0);
-            result.add(new PagePassages(first.collectionId(), first.documentId(), first.url(),
-                join(best, chunks), List.copyOf(pageChunks.subList(best.size(), pageChunks.size()))));
+        for (List<Context> foundChunks : chunksByPage.values()) {
+            List<Context> pageChunks =
+                foundChunks.stream().filter(chunk -> !usedContents.contains(chunk.content())).toList();
+            if (!pageChunks.isEmpty()) {
+                List<Context> best = pageChunks.subList(0, Math.min(MAX_CHUNKS_PER_PAGE, pageChunks.size()));
+                best.forEach(chunk -> usedContents.add(chunk.content()));
+                Context first = pageChunks.get(0);
+                result.add(new PagePassages(first.collectionId(), first.documentId(), first.url(),
+                    join(best, chunks), List.copyOf(pageChunks.subList(best.size(), pageChunks.size()))));
+            }
         }
         return result;
     }

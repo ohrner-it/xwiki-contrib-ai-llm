@@ -26,9 +26,11 @@ import org.junit.jupiter.api.Test;
 import org.xwiki.contrib.llm.HybridSearchParameters;
 import org.xwiki.contrib.llm.HybridSearchTrace;
 import org.xwiki.contrib.llm.HybridSearchTrace.Hit;
+import org.xwiki.contrib.llm.HybridSearchTrace.KeywordSearch;
 import org.xwiki.contrib.llm.HybridSearchTrace.LeftOut;
 import org.xwiki.contrib.llm.HybridSearchTrace.PageResult;
 import org.xwiki.contrib.llm.HybridSearchTrace.Result;
+import org.xwiki.contrib.llm.HybridSearchTrace.SemanticSearch;
 import org.xwiki.contrib.llm.QuestionsSearchTrace;
 import org.xwiki.contrib.llm.QuestionsSearchTrace.MergedPage;
 import org.xwiki.contrib.llm.SearchQuestion;
@@ -412,11 +414,145 @@ class ReciprocalRankFusionTest
         assertEquals(List.of(y, x), merged.results());
     }
 
+    /**
+     * @return the search of a question with the given results and pages, whose semantic search found the contexts of
+     *     the results, in their order
+     */
     private static HybridSearchTrace search(HybridSearchParameters parameters, List<Result> results,
         List<PageResult> pages)
     {
+        List<Hit> semanticHits = ranked(results.stream().map(Result::context).toList());
         return new HybridSearchTrace(SearchQuestion.of("question"), parameters, List.of("collection"), List.of(),
-            null, null, results, pages);
+            new SemanticSearch(List.of(), semanticHits, 0, 0), null, results, pages);
+    }
+
+    /**
+     * @return the search of a question whose semantic and keyword searches found the given hits, with the results and
+     *     the pages the fusion gives for them
+     */
+    private static HybridSearchTrace question(HybridSearchParameters parameters, List<Hit> semanticHits,
+        List<Hit> keywordHits)
+    {
+        List<Hit> semantic = ReciprocalRankFusion.rank(semanticHits);
+        List<Hit> keyword = ReciprocalRankFusion.rank(keywordHits);
+        return new HybridSearchTrace(SearchQuestion.of("question"), parameters, List.of("collection"), List.of(),
+            new SemanticSearch(List.of(), semantic, 0, 0), new KeywordSearch("query", keyword, 0, 0),
+            ReciprocalRankFusion.fuse(semantic, keyword), ReciprocalRankFusion.fusePages(semantic, keyword));
+    }
+
+    private static List<Hit> hits(Context... contexts)
+    {
+        return Arrays.stream(contexts).map(context -> new Hit(context, null, null)).toList();
+    }
+
+    @Test
+    void contentOfAPageLeftOutByTheLimitIsKeptWithAnotherKeptPageThatFoundIt()
+    {
+        HybridSearchParameters parameters = new HybridSearchParameters(1, 1, null, 0, true);
+        Context sharedOnA = page("a", "shared");
+        Context sharedOnB = page("b", "shared");
+        Context b2 = page("b", "b2");
+        Context c1 = page("c", "c1");
+        // Question 1: the shared content on page a (semantic) and on page b (keyword); the fusion keeps it once, as
+        // the instance of page a. Question 2: page c first in both searches, page b second in the semantic one.
+        HybridSearchTrace first = question(parameters, hits(sharedOnA), hits(sharedOnB));
+        HybridSearchTrace second = question(parameters, hits(c1, b2), hits(c1));
+        assertEquals(List.of(new Result(sharedOnA, 2 * RANK_1, 1, RANK_1, 1, RANK_1)), first.results());
+
+        QuestionsSearchTrace merged = ReciprocalRankFusion.mergeQuestions(List.of(first, second), parameters);
+
+        // Pages: c 2/61, b 1/61 + 1/62, a 1/61; the limit of 2 pages leaves out page a.
+        assertEquals(List.of("c", "b", "a"), merged.pages().stream().map(MergedPage::documentId).toList());
+        assertEquals(LeftOut.PAGE_LIMIT, merged.pages().get(2).leftOut());
+        // The shared content stays, with page b, and keeps its score 2/61 from question 1, which puts it before b2
+        // (1/62) on page b, as the merged result of question 1 shows it.
+        assertEquals(List.of(c1, sharedOnB, b2), merged.results());
+    }
+
+    @Test
+    void instanceOfAContentIsOrderedAmongTheChunksOfItsPageByTheSummedScoreOfTheContent()
+    {
+        Context b9 = page("b", "b9");
+        Context b5 = page("b", "b5");
+        Context sharedOnA = page("a", "shared");
+        Context sharedOnB = page("b", "shared");
+        // b9: 2/61; shared: 1/61 + 1/62 in question 2, with page a in the semantic search and page b in the keyword
+        // search; b5: 1/61.
+        HybridSearchTrace first = question(PAGES, hits(b9), hits(b9));
+        HybridSearchTrace second = question(PAGES, hits(sharedOnA), hits(b5, sharedOnB));
+
+        QuestionsSearchTrace merged = ReciprocalRankFusion.mergeQuestions(List.of(first, second), PAGES);
+
+        assertEquals(List.of(b9, sharedOnB, b5, sharedOnA), merged.results());
+    }
+
+    @Test
+    void contentRankedByBothSearchesOnOnePageIsTheInstanceOfTheSemanticSearch()
+    {
+        Context semantic = new Context("collection", "a", null, "url-a", "shared", 0.9, null);
+        Context keyword = new Context("collection", "a", null, "url-a", "shared", 12.0, null);
+
+        QuestionsSearchTrace merged =
+            ReciprocalRankFusion.mergeQuestions(List.of(question(PAGES, hits(semantic), hits(keyword))), PAGES);
+
+        assertEquals(1, merged.results().size());
+        assertSame(semantic, merged.results().get(0));
+    }
+
+    @Test
+    void contentFoundOnTwoKeptPagesIsKeptWithEach()
+    {
+        Context sharedOnA = page("a", "shared");
+        Context sharedOnB = page("b", "shared");
+
+        QuestionsSearchTrace merged = ReciprocalRankFusion.mergeQuestions(
+            List.of(question(PAGES, hits(sharedOnA), hits(sharedOnB))), PAGES);
+
+        assertEquals(List.of(sharedOnA, sharedOnB), merged.results());
+    }
+
+    @Test
+    void contentIsFirstWithTheBestRankedPageThatFoundItEvenWhenMetLater()
+    {
+        Context sharedOnA = page("a", "shared");
+        Context b0 = page("b", "b0");
+        Context sharedOnB = page("b", "shared");
+
+        // Page a is first in the semantic search only; page b second in it and first in the keyword search.
+        QuestionsSearchTrace merged = ReciprocalRankFusion.mergeQuestions(
+            List.of(question(PAGES, hits(sharedOnA, b0), hits(sharedOnB))), PAGES);
+
+        assertEquals(List.of("b", "a"), merged.pages().stream().map(MergedPage::documentId).toList());
+        assertEquals(List.of(sharedOnB, b0, sharedOnA), merged.results());
+    }
+
+    @Test
+    void pageOfAHitThatDoesNotCountDoesNotGetItsContent()
+    {
+        Context sharedOnA = page("a", "shared");
+        Context belowMinimumOnB = page("b", "shared");
+        Context b1 = page("b", "b1");
+
+        QuestionsSearchTrace merged = ReciprocalRankFusion.mergeQuestions(List.of(question(PAGES,
+            List.of(new Hit(sharedOnA, null, null), new Hit(belowMinimumOnB, LeftOut.BELOW_MINIMUM_SCORE, null)),
+            hits(b1))), PAGES);
+
+        assertEquals(List.of(sharedOnA, b1), merged.results());
+    }
+
+    @Test
+    void chunksOfAPageWithTheSameScoreKeepTheOrderInWhichTheirContentWasFirstMerged()
+    {
+        Context x = page("a", "x");
+        Context y = page("a", "y");
+        // Question 1 ranks y (1/62 + 1/61) before x (1/61), although its semantic search met x first; question 2
+        // gives x 1/62: both have 1/61 + 1/62.
+        HybridSearchTrace first = question(PAGES, hits(x, y), hits(y));
+        HybridSearchTrace second = question(PAGES, hits(page("b", "b1"), x), List.of());
+
+        QuestionsSearchTrace merged = ReciprocalRankFusion.mergeQuestions(List.of(first, second), PAGES);
+
+        assertEquals(List.of(y, x), merged.results().subList(0, 2));
     }
 
     private static Result result(Context context, double score)
