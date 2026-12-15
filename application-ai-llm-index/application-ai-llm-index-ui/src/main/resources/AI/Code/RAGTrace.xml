@@ -429,7 +429,7 @@ define('xwiki-llm-rag-trace', ['xwiki-l10n!xwiki-llm-rag-trace-messages'], funct
     const children = [paragraph(l10n.get('ui.rewriting.note'), 'xHint')];
     const firstLook = rewriting.first_look;
     if (firstLook) {
-      children.push(paragraph(l10n.get('ui.rewriting.secondLook', firstLook.duration_millis)));
+      children.push(paragraph(l10n.get('ui.rewriting.secondLook')));
     }
     let summary;
     if (rewriting.failure) {
@@ -479,7 +479,7 @@ define('xwiki-llm-rag-trace', ['xwiki-l10n!xwiki-llm-rag-trace-messages'], funct
     if (firstLook) {
       children.push(element('div', 'llm-rag-trace-label', l10n.get('ui.rewriting.firstAnswer')));
       children.push(chunkBlock(firstLook.answer));
-      summary = l10n.get('ui.summary.secondLook', summary);
+      summary = l10n.get('ui.summary.secondLook', summary, firstLook.duration_millis);
     }
     if (rewriting.answer !== null &amp;&amp; rewriting.answer !== undefined) {
       children.push(element('div', 'llm-rag-trace-label',
