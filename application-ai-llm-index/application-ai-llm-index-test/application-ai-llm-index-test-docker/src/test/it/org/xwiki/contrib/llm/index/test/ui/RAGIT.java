@@ -117,7 +117,9 @@ class RAGIT
             setup.serializeLocalReference(contentSpace), "chunkingMethod", "maxChars", "chunkingMaxSize", "1000",
             "chunkingOverlapOffset", "0", "rightsCheckMethod", "public", "queryGroups", ALL_USERS);
         DocumentReference lighthouse = new DocumentReference("Lighthouse", contentSpace);
-        setup.createPage(lighthouse, FACT, "Lighthouse");
+        // The sources of a streamed answer carry the content of the page found, so "data: " also occurs inside a JSON
+        // string of an event, where the chat widget must not take it for the start of the next event.
+        setup.createPage(lighthouse, FACT + "\n\ndata: the value of the field", "Lighthouse");
         waitUntilIndexed(setup, testReference.getWikiReference().getName(), "Blauberg lighthouse keeper", ADMIN);
 
         DocumentReference ragModel = new DocumentReference("RAGModel", testSpace);
@@ -128,6 +130,7 @@ class RAGIT
         setup.gotoPage(testReference);
         ChatWidgetElement chat = new ChatWidgetElement().open();
         chat.selectModel("RAG model").setStream(true).send("Who keeps the Blauberg lighthouse?");
+        assertEquals(List.of(), chat.getErrors());
 
         // The page found is shown as the source of the answer...
         assertThat(chat.getLastAnswerSources(), hasItem(containsString("/Content/Lighthouse")));
