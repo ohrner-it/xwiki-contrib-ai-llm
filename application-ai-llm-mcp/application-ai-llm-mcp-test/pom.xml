@@ -25,7 +25,7 @@
   <parent>
     <groupId>org.xwiki.contrib.llm</groupId>
     <artifactId>application-ai-llm-mcp</artifactId>
-    <version>1.0.1-oit-5</version>
+    <version>1.0.1-oit-6</version>
   </parent>
   <artifactId>application-ai-llm-mcp-test</artifactId>
   <name>LLM - MCP - Tests - Parent POM</name>
