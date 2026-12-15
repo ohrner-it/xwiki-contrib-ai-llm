@@ -25,6 +25,8 @@ import java.util.List;
 import java.util.Locale;
 import java.util.OptionalInt;
 
+import org.apache.commons.lang3.LocaleUtils;
+import org.apache.commons.lang3.StringUtils;
 import org.xwiki.contrib.llm.openai.Context.Continuation;
 
 /**
@@ -133,9 +135,32 @@ final class TextSplitter
     }
 
     /**
-     * @param minimum the offset the cut has to be after
+     * @param language the language of a text, as a locale string ({@code en}, {@code pt_BR}), or {@code null}
+     * @return the locale whose rules find the ends of sentences in the text; the root locale, whose rules work for
+     *     most languages, when the language is unknown or invalid
      */
-    private int findEnd(String text, int start, int end, int minimum, BreakIterator sentences)
+    static Locale getLocale(String language)
+    {
+        try {
+            return StringUtils.isBlank(language) ? Locale.ROOT : LocaleUtils.toLocale(language);
+        } catch (IllegalArgumentException e) {
+            return Locale.ROOT;
+        }
+    }
+
+    /**
+     * Finds where to cut a text: at the last of these boundaries after the offset {@code minimum}, in this order of
+     * preference: after an empty line, after a line break, at the end of a sentence, after a space; otherwise at
+     * {@code end}.
+     *
+     * @param text the text to cut
+     * @param start the offset where the part to cut starts
+     * @param end the offset after which the part must not extend, at most the length of the text
+     * @param minimum the offset the cut has to be after
+     * @param sentences a sentence {@link BreakIterator} whose text is {@code text}
+     * @return the offset of the cut, after the separator or the space it is at
+     */
+    static int findEnd(String text, int start, int end, int minimum, BreakIterator sentences)
     {
         String window = text.substring(start, end);
         for (String separator : SEPARATORS) {
@@ -153,7 +178,26 @@ final class TextSplitter
     }
 
     /**
-     * Find where the overlap before a cut starts: at the first line start within the last {@code length} characters
+     * Finds where to cut a text to its start: at the boundary {@link #findEnd(String, int, int, int, BreakIterator)}
+     * prefers, keeping more than half of {@code length}.
+     *
+     * @param text the text to cut, longer than {@code length}
+     * @param length the largest length of the start
+     * @param locale the language of the text, for finding the ends of sentences
+     * @return the length of the start: at the end of a paragraph, line, sentence or word where that keeps more than
+     *     half of {@code length}, otherwise {@code length}; never within a character outside the basic multilingual
+     *     plane
+     */
+    static int findCut(String text, int length, Locale locale)
+    {
+        BreakIterator sentences = BreakIterator.getSentenceInstance(locale);
+        sentences.setText(text);
+        int end = findEnd(text, 0, length, length / 2, sentences);
+        return end > 0 && Character.isHighSurrogate(text.charAt(end - 1)) ? end - 1 : end;
+    }
+
+    /**
+     * Finds where the overlap before a cut starts: at the first line start within the last {@code length} characters
      * before the cut (not counting whitespace before the cut), otherwise at the first sentence start, otherwise after
      * the first space; never within a word.
      *

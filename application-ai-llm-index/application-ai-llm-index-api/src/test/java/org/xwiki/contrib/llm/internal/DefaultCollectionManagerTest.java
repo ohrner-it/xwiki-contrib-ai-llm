@@ -883,8 +883,8 @@ class DefaultCollectionManagerTest
         assertEquals(new HybridSearchTrace(SearchQuestion.of(QUERY), parameters, List.of(COLLECTION_ID),
             List.of(UNKNOWN_COLLECTION),
             new SemanticSearch(semanticQueries,
-                List.of(new Hit(a, null), new Hit(bSemantic, LeftOut.BELOW_MINIMUM_SCORE)), 1, 4),
-            new KeywordSearch(QUERY, List.of(new Hit(bKeyword, null)), 1, 3),
+                List.of(new Hit(a, null, 1), new Hit(bSemantic, LeftOut.BELOW_MINIMUM_SCORE, null)), 1, 4),
+            new KeywordSearch(QUERY, List.of(new Hit(bKeyword, null, 1)), 1, 3),
             List.of(new Result(a, 1.0 / 61, 1, 1.0 / 61, null, null),
                 new Result(bKeyword, 1.0 / 61, null, null, 1, 1.0 / 61)), null), trace);
         assertEquals(trace.getContexts(), this.collectionManager.hybridSearch(QUERY,
@@ -907,7 +907,7 @@ class DefaultCollectionManagerTest
         Context first = new Context(COLLECTION_ID, "document1", null, "url0", "content0", 1.0, List.of(0.1f));
         Context second = new Context(COLLECTION_ID, "document2", null, "url1", "content1", 0.9, List.of(0.1f));
         assertEquals(new SemanticSearch(List.of(),
-            List.of(new Hit(first, null), new Hit(second, LeftOut.BELOW_MINIMUM_SCORE)), 0, 4),
+            List.of(new Hit(first, null, 1), new Hit(second, LeftOut.BELOW_MINIMUM_SCORE, null)), 0, 4),
             trace.semanticSearch());
         assertNull(trace.keywordSearch());
         assertEquals(List.of(new Result(first, 1.0 / 61, 1, 1.0 / 61, null, null)), trace.results());
@@ -931,9 +931,9 @@ class DefaultCollectionManagerTest
 
         assertNull(trace.semanticSearch());
         assertEquals(new KeywordSearch(QUERY,
-            List.of(new Hit(first, null), new Hit(duplicate, null), new Hit(third, null)), 0, 3),
+            List.of(new Hit(first, null, 1), new Hit(duplicate, null, 1), new Hit(third, null, 2)), 0, 3),
             trace.keywordSearch());
-        // The repeated content does not take a rank.
+        // The repeated content shares the rank of its first hit, and does not take a rank of its own.
         assertEquals(List.of(new Result(first, 1.0 / 61, null, null, 1, 1.0 / 61),
             new Result(third, 1.0 / 62, null, null, 2, 1.0 / 62)), trace.results());
     }
@@ -1050,11 +1050,36 @@ class DefaultCollectionManagerTest
         HybridSearchTrace trace = trace(List.of(COLLECTION_ID),
             new HybridSearchParameters(1, 0, null, 0, true));
 
-        assertEquals(new SemanticSearch(List.of(), List.of(new Hit(a1, null), new Hit(b1, LeftOut.PAGE_LIMIT)), 0,
-            100), trace.semanticSearch());
+        assertEquals(new SemanticSearch(List.of(),
+            List.of(new Hit(a1, null, 1), new Hit(b1, LeftOut.PAGE_LIMIT, null)), 0, 100), trace.semanticSearch());
         assertEquals(List.of(new Result(a1, 1.0 / 61, 1, 1.0 / 61, null, null)), trace.results());
         assertEquals(List.of(new PageResult(COLLECTION_ID, "a", "url-a", 1.0 / 61, 1, 1.0 / 61, null, null)),
             trace.pages());
+    }
+
+    @Test
+    void hitsOfATraceHaveTheRanksOfTheFusion() throws Exception
+    {
+        createAndSavePublicCollection(COLLECTION_ID);
+        Context a1 = chunk("a", "a1", 0.9);
+        Context b2 = chunk("b", "a1", 0.9);
+        Context c1 = chunk("c", "c1", 0.7);
+        Context a3 = chunk("a", "a3", 0.6);
+        Context b1 = chunk("b", "b1", 0.4);
+        when(this.solrConnector.similaritySearch(anyList(), anyMap(), anyMap(), anyInt(), any()))
+            .thenReturn(List.of(List.of(a1, b2, c1, a3, b1)));
+        when(this.solrConnector.keywordSearch(any(SearchQuestion.class), anyMap(), anyInt(), any()))
+            .thenReturn(List.of());
+        when(this.solrConnector.getSemanticQueries(any(), anyMap())).thenReturn(List.of());
+
+        HybridSearchTrace trace = trace(List.of(COLLECTION_ID), new HybridSearchParameters(2, 0, null, 0.5, true));
+
+        // b2 has the content of a1, c1 is not in the best 2 pages (a and b), b1 is below the minimum score: a3 is the
+        // second distinct content that counts. The results of the fusion have the same ranks.
+        assertEquals(Arrays.asList(1, 1, null, 2, null),
+            trace.semanticSearch().results().stream().map(Hit::rank).toList());
+        assertEquals(List.of(new Result(a1, 1.0 / 61, 1, 1.0 / 61, null, null),
+            new Result(a3, 1.0 / 62, 2, 1.0 / 62, null, null)), trace.results());
     }
 
     @Test
@@ -1143,6 +1168,35 @@ class DefaultCollectionManagerTest
             new HybridSearchParameters(2, 2, null, 0, true));
 
         assertEquals(List.of(viewable), trace.results());
+    }
+
+    @Test
+    void contentOfAPageBeyondTheLimitOfTheQuestionsIsKeptWithAKeptPageThatHasIt() throws Exception
+    {
+        createAndSavePublicCollection(COLLECTION_ID);
+        Context sharedOnA = chunk("a", "shared", 0.9);
+        Context sharedOnB = chunk("b", "shared", 5.0);
+        Context c1 = chunk("c", "c1", 0.9);
+        Context b2 = chunk("b", "b2", 0.9);
+        SearchQuestion first = SearchQuestion.of("first");
+        SearchQuestion second = SearchQuestion.of("second");
+        SearchQuestion third = SearchQuestion.of("third");
+        // The first question finds the shared content on page a (semantic) and on page b (keyword), the second one
+        // page c and the third one page b, each in both searches.
+        when(this.solrConnector.similaritySearch(anyList(), anyMap(), anyMap(), anyInt(), any()))
+            .thenReturn(List.of(List.of(sharedOnA), List.of(c1), List.of(b2)));
+        when(this.solrConnector.keywordSearch(eq(first), anyMap(), anyInt(), any())).thenReturn(List.of(sharedOnB));
+        when(this.solrConnector.keywordSearch(eq(second), anyMap(), anyInt(), any())).thenReturn(List.of(c1));
+        when(this.solrConnector.keywordSearch(eq(third), anyMap(), anyInt(), any())).thenReturn(List.of(b2));
+        when(this.solrConnector.getSemanticQueries(any(), anyMap())).thenReturn(List.of());
+
+        QuestionsSearchTrace trace = this.collectionManager.searchQuestions(List.of(first, second, third),
+            List.of(COLLECTION_ID), new HybridSearchParameters(1, 1, null, 0, true));
+
+        // Pages: b 3/61, c 2/61, a 1/61; the limits allow 2 pages. The shared content has 2/61 like b2, and was met
+        // first.
+        assertEquals(List.of("b", "c", "a"), trace.pages().stream().map(MergedPage::documentId).toList());
+        assertEquals(List.of(sharedOnB, b2, c1), trace.results());
     }
 
     @Test

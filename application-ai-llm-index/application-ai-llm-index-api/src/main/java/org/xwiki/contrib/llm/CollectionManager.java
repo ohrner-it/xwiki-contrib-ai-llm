@@ -237,7 +237,8 @@ public interface CollectionManager
      * When the limits count pages, the pages of all questions are ranked by the sum of their scores in the search of
      * each question, and only the best pages are kept, as many as the limits of the semantic and the keyword search
      * together: the most one question can find, so that several questions do not make the results longer. The chunks
-     * of these pages are returned ordered by page.
+     * of these pages are returned ordered by page; the same content found on several of these pages is returned
+     * once for each of them (see {@link QuestionsSearchTrace#results()}).
      * <p>
      * The searches are described as {@link HybridSearchTrace}, with their queries, for checking the configuration of
      * a search.

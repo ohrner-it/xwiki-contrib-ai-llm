@@ -22,6 +22,8 @@ package org.xwiki.contrib.llm.internal;
 import java.io.StringReader;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.stream.Collectors;
+import java.util.stream.IntStream;
 
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -71,6 +73,18 @@ class ChunkJoinerChunkingContractTest
 
     private static final String CHINESE = "这是第一句话，它说明了文档的目的。这是第二句话，它描述了安装的步骤。"
         + "这是第三句话，它解释了配置的方法。这是第四句话，它总结了全部内容。";
+
+    /**
+     * A page title longer than a quarter of the maximum size of 200 used with it, so that every breadcrumb that starts
+     * with it is cut to the same prefix, {@link #CUT_TITLE}.
+     */
+    private static final String LONG_TITLE = "Handbook of the rules for working with coding assistants in projects";
+
+    private static final String CUT_TITLE = "Handbook of the rules for working with coding ass…";
+
+    private static final String RULE = "The rule below applies to every project.";
+
+    private static final String INTRO = "Intro text of the section.";
 
     @InjectComponentManager
     private MockitoComponentManager componentManager;
@@ -203,6 +217,121 @@ class ChunkJoinerChunkingContractTest
     {
         assertSectionsPassages("= A =\n\nFirst paragraph here. It has two sentences.\n\n= B =\n\nSecond one.", 60, 30,
             List.of("Page > A\n\nFirst paragraph here. It has two sentences.", "Page > B\n\nSecond one."));
+    }
+
+    @Test
+    void sectionsWithTheStartOfASubsectionListInTheChunkOfItsParent() throws Exception
+    {
+        // Cut to the same breadcrumb, the chunks of both sections are joined.
+        when(this.document.getBreadcrumb()).thenReturn(List.of(LONG_TITLE));
+        List<String> items = IntStream.rangeClosed(1, 10).mapToObj("Item number %02d"::formatted).toList();
+        String source = "= A =\n\n%s\n\n== A1 ==\n\n* %s\n\nAfter the list.".formatted(RULE,
+            String.join("\n* ", items));
+        String expected = "%s\n\n%s\n\n## A1\n\n- %s\n\nAfter the list.".formatted(CUT_TITLE, RULE,
+            String.join("\n- ", items));
+
+        // 5 items fit into the chunk of the parent; with an overlap, the rest repeats the fifth one.
+        assertSectionsPassages(source, 200, 20, List.of(expected));
+        assertSectionsPassages(source, 200, 0, List.of(expected));
+    }
+
+    @Test
+    void sectionsWithTheStartOfASubsectionInTheChunkOfItsParentAndALead() throws Exception
+    {
+        when(this.document.getBreadcrumb()).thenReturn(List.of(LONG_TITLE));
+        String paragraphs = "First paragraph of the subsection is here.\n\nSecond one. It ends with this sentence."
+            + "\n\nThird paragraph of the subsection, after the lead.";
+
+        // The first two paragraphs fit into the chunk of the parent; the rest repeats the last sentence of the second.
+        assertSectionsPassages("= A =\n\n%s\n\n== A1 ==\n\n%s".formatted(RULE, paragraphs), 200, 30,
+            List.of("%s\n\n%s\n\n## A1\n\n%s".formatted(CUT_TITLE, RULE, paragraphs)));
+    }
+
+    @Test
+    void sectionsWithTheStartOfASubsectionInTheLastChunkOfItsSplitParent() throws Exception
+    {
+        when(this.document.getBreadcrumb()).thenReturn(List.of(LONG_TITLE));
+        String parent = IntStream.rangeClosed(1, 3).mapToObj(i -> "Parent paragraph %d ".formatted(i)
+            + "p".repeat(41)).collect(Collectors.joining("\n\n"));
+        String subsection = IntStream.rangeClosed(1, 2).mapToObj(i -> "Subsection paragraph %d ".formatted(i)
+            + "s".repeat(37)).collect(Collectors.joining("\n\n"));
+
+        // The parent is split after its second paragraph; its third one and the first one of the subsection fill the
+        // second chunk.
+        assertSectionsPassages("= A =\n\n%s\n\n== A1 ==\n\n%s".formatted(parent, subsection), 200, 0,
+            List.of("%s\n\n%s\n\n## A1\n\n%s".formatted(CUT_TITLE, parent, subsection)));
+    }
+
+    @Test
+    void sectionsWithTheStartOfASubsectionInTheLastChunkOfItsSplitParentAndLeads() throws Exception
+    {
+        when(this.document.getBreadcrumb()).thenReturn(List.of(LONG_TITLE));
+        String parent = IntStream.rangeClosed(1, 4)
+            .mapToObj("Parent %d starts here. Its lead sentence is here."::formatted)
+            .collect(Collectors.joining("\n\n"));
+        String subsection = "Subsection starts with this sentence. Then a short one.\n\nSubsection paragraph 2 "
+            + "s".repeat(37);
+
+        // The parent is split after its third paragraph; the second chunk repeats its last sentence, and has the
+        // fourth paragraph and the first one of the subsection. The third chunk repeats the last sentence of that one.
+        assertSectionsPassages("= A =\n\n%s\n\n== A1 ==\n\n%s".formatted(parent, subsection), 200, 30,
+            List.of("%s\n\n%s\n\n## A1\n\n%s".formatted(CUT_TITLE, parent, subsection)));
+    }
+
+    @Test
+    void sectionsWithAParagraphFollowedByALongTableThatStartsInItsChunk() throws Exception
+    {
+        // The header row and 6 rows fill the chunk of the paragraph; the rest repeats the header row and takes the
+        // paragraph after the table.
+        String rows = IntStream.rangeClosed(1, 12).mapToObj(i -> "|k%02d|value %02d".formatted(i, i))
+            .collect(Collectors.joining("\n"));
+        String renderedRows = IntStream.rangeClosed(1, 12).mapToObj(i -> "| k%02d | value %02d |".formatted(i, i))
+            .collect(Collectors.joining("\n"));
+        String source = "= T =\n\n%s\n\n|=Name|=Value\n%s\n\nAfter the table.".formatted(INTRO, rows);
+        String expected = "Page > T\n\n%s\n\n| Name | Value |\n| --- | --- |\n%s\n\nAfter the table.".formatted(INTRO,
+            renderedRows);
+
+        assertSectionsPassages(source, 200, 15, List.of(expected));
+        assertSectionsPassages(source, 200, 0, List.of(expected));
+    }
+
+    @Test
+    void sectionsWithAParagraphFollowedByALongListThatStartsInItsChunk() throws Exception
+    {
+        // 9 items fill the chunk of the paragraph; with an overlap, the rest repeats the ninth one.
+        List<String> items = IntStream.rangeClosed(1, 12).mapToObj("Item number %02d"::formatted).toList();
+        String source = "= L =\n\n%s\n\n* %s\n\nAfter the list.".formatted(INTRO, String.join("\n* ", items));
+        String expected = "Page > L\n\n%s\n\n- %s\n\nAfter the list.".formatted(INTRO, String.join("\n- ", items));
+
+        assertSectionsPassages(source, 200, 20, List.of(expected));
+        assertSectionsPassages(source, 200, 0, List.of(expected));
+    }
+
+    @Test
+    void sectionsWithAParagraphFollowedByALongCodeBlockThatStartsInItsChunk() throws Exception
+    {
+        // 10 lines fill the chunk of the paragraph. The rest is fenced again: it is a passage of its own.
+        List<String> lines = IntStream.rangeClosed(1, 14).mapToObj("line number %02d"::formatted).toList();
+
+        assertSectionsPassages("= C =\n\n%s\n\n{{{\n%s\n}}}".formatted(INTRO, String.join("\n", lines)), 200, 0,
+            List.of("Page > C\n\n%s\n\n```\n%s\n```".formatted(INTRO, String.join("\n", lines.subList(0, 10))),
+                "Page > C\n\n```\n%s\n```".formatted(String.join("\n", lines.subList(10, 14)))));
+    }
+
+    @Test
+    void sectionsWithTheTextOfAParentMovedToTheChunkOfItsSubsection() throws Exception
+    {
+        // Cut to the same breadcrumb, all chunks are joined. The chunk of A1 is closed before A2, whose bullet line
+        // starts the next chunk with the heading of A2a and 7 items; the heading of A2 is only in the breadcrumb of
+        // that chunk, so the joined text has the text of the chunks, without it.
+        when(this.document.getBreadcrumb()).thenReturn(List.of(LONG_TITLE));
+        List<String> items = IntStream.rangeClosed(1, 10).mapToObj("Item number %02d"::formatted).toList();
+        String text = "Text of A1, " + "x".repeat(48);
+        String source = "= A =\n\n== A1 ==\n\n%s\n\n== A2 ==\n\n* Mode: allowed if\n\n=== A2a ===\n\n* %s".formatted(
+            text, String.join("\n* ", items));
+
+        assertSectionsPassages(source, 200, 0, List.of("%s\n\n## A1\n\n%s\n\n- Mode: allowed if\n\n### A2a\n\n- %s"
+            .formatted(CUT_TITLE, text, String.join("\n- ", items))));
     }
 
     private void assertMaxCharsPassages(int maxSize, int overlap) throws Exception

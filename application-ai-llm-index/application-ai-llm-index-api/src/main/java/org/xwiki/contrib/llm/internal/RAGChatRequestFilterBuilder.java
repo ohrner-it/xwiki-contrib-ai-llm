@@ -156,7 +156,7 @@ public class RAGChatRequestFilterBuilder implements ChatRequestFilterBuilder
     private static QuestionRewriting getQuestionRewriting(BaseObject object)
     {
         return new QuestionRewriting(object.getIntValue(REWRITE_QUESTIONS_FIELD) == 1,
-            object.getStringValue("rewriteReasoningEffort"));
+            object.getStringValue("rewriteReasoningEffort"), object.getLargeStringValue("rewritingInstruction"));
     }
 
     @Override

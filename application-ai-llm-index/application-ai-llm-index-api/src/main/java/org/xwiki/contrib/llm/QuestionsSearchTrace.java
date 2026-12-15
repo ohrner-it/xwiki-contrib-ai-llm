@@ -37,8 +37,9 @@ import com.fasterxml.jackson.databind.annotation.JsonNaming;
  * @param pages when the limits count pages, the pages of the searches of all questions, best first, ranked by the sum
  *     of their scores in the searches of the questions; {@code null} otherwise
  * @param results the chunks found: when the limits count pages, the chunks of the pages that are not left out,
- *     ordered by page and then by the sum of their scores in the searches of the questions; otherwise ordered by that
- *     sum only. A content found several times is kept once, as the instance met first.
+ *     ordered by page and then by the sum of the scores of their content in the searches of the questions; the same
+ *     content found on several of these pages is included once for each of them. Otherwise ordered by that sum
+ *     only; the same content found several times is included once, as the instance met first.
  * @version $Id$
  * @since 1.0.2
  */

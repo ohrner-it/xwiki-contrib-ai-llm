@@ -66,8 +66,9 @@ public record RAGTrace(Rewriting rewriting, QuestionsSearchTrace search, SearchR
      *     or {@code null}
      * @param answer the answer of the model, or {@code null} when there is none
      * @param durationMillis the time the call to the model and the reading of its answer took, in milliseconds
-     * @param messages the messages sent to the model: the instruction of the rewriting as system message, then the
-     *     last messages of the conversation; {@code null} when no model could be asked
+     * @param messages the messages sent to the model: the rewriting instruction as system message, then the
+     *     last messages of the conversation, the earlier answers without the sources before them and, when they are
+     *     long, cut to their start; {@code null} when no model could be asked
      * @param reasoningEffort the reasoning effort of the rewriting request, which replaces the one of the model, or
      *     {@code null} for the one of the model
      * @param firstLook the first answer, when the model decided in it that the message needs no search: the
@@ -120,10 +121,16 @@ public record RAGTrace(Rewriting rewriting, QuestionsSearchTrace search, SearchR
         /** The passage is in the search results. */
         USED,
 
-        /** The start of the passage is in the search results: the passage alone is longer than their maximum. */
+        /**
+         * The start of the passage is in the search results: the passage does not fit into their maximum length, and
+         * at least {@link SearchResults#minCutLength()} characters are left for it, or no passage fits.
+         */
         CUT,
 
-        /** The passage is left out, as the search results would be longer than their maximum with it. */
+        /**
+         * The passage is left out: the search results would be longer than their maximum with it, and fewer than
+         * {@link SearchResults#minCutLength()} characters are left for it, or another passage fits.
+         */
         LEFT_OUT
     }
 
@@ -135,25 +142,35 @@ public record RAGTrace(Rewriting rewriting, QuestionsSearchTrace search, SearchR
      * @param length the length of the search results in characters, the chunk template included; longer than the
      *     maximum only when the chunk template alone is longer
      * @param maxChunksPerPage the largest number of chunks a page contributes: its best ones
+     * @param minCutLength the smallest number of characters left within the maximum length for which a passage that
+     *     does not fit is cut instead of left out
      * @param pages the pages found, best first
-     * @param sent the passages sent to the model, in the order of the search results, a cut one with its start only;
+     * @param sent the passages sent to the model, in the order of the search results, cut ones with their start only;
      *     this is the context the answer of a chat request lists
      */
     @JsonNaming(PropertyNamingStrategies.SnakeCaseStrategy.class)
-    public record SearchResults(Integer maxLength, int length, int maxChunksPerPage, List<Page> pages,
-        List<Context> sent)
+    public record SearchResults(Integer maxLength, int length, int maxChunksPerPage, int minCutLength,
+        List<Page> pages, List<Context> sent)
     {
     }
 
     /**
      * A page found by the search.
+     * <p>
+     * The same content found on several pages, such as a text included in several pages, is used at most once: in a
+     * passage of the first of these pages, in the order of the pages, among whose best chunks it is. A later page
+     * neither spends one of its best chunks on it nor lists it as left out, and the same content beyond the best
+     * chunks of one page can still be used by a later page that has room for it. A page whose chunks are all used
+     * by pages before it is not listed. When the maximum length of the search results leaves out the passage that
+     * uses the content, no other page stands in.
      *
      * @param collectionId the collection of the page
      * @param documentId the identifier of the page in the collection
      * @param url the URL of the page
      * @param passages the passages of the page made of its best chunks, in the order of the page
-     * @param leftOutChunks the chunks of the page left out because the page had more chunks among the results than a
-     *     page can contribute, best first
+     * @param leftOutChunks the chunks of the page beyond its best ones, left out because the page had more chunks
+     *     among the results than a page can contribute, best first, except those whose content a page before it uses;
+     *     a page after it can still use them
      */
     @JsonNaming(PropertyNamingStrategies.SnakeCaseStrategy.class)
     public record Page(String collectionId, String documentId, String url, List<Passage> passages,

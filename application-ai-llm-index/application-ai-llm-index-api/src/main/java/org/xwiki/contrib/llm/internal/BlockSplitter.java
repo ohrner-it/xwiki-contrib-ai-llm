@@ -104,12 +104,34 @@ final class BlockSplitter
         Elements elements = getElements(part.block());
         boolean withLead = lead != null
             && (lead.text() + EMPTY_LINE + elements.render(0, 1)).length() <= this.maxLength;
-        List<Piece> texts = group(elements, withLead ? lead.text() : null);
+        List<Piece> texts = group(elements, withLead ? lead.text() : null, this.maxLength);
         List<Piece> result = new ArrayList<>();
         for (int i = 0; i < texts.size(); i++) {
             Piece text = texts.get(i);
             result.add(new Piece(text.text(), i == 0 && withLead ? lead.start() : part.start(), part.end(),
                 i == 0 ? getFirstContinuation(withLead ? lead : null) : text.continuation()));
+        }
+        return result;
+    }
+
+    /**
+     * Split a table, list or verbatim block whose start fills the room left at the end of a chunk: the first piece
+     * holds as many of its first rows, items or lines as fit into that room, the pieces after it are made and continue
+     * each other as in {@link #split(Part, Part)}.
+     *
+     * @param part a table, list or verbatim block, see {@link #isStructured(Block)}
+     * @param firstMaxLength the maximum length of the first piece
+     * @return the pieces of the block, in order, all with the position of the whole block; empty when not even its
+     *     first row, item or line fits into the first piece
+     */
+    List<Piece> splitStart(Part part, int firstMaxLength)
+    {
+        Elements elements = getElements(part.block());
+        List<Piece> result = new ArrayList<>();
+        if (elements.count() > 0 && elements.render(0, 1).length() <= firstMaxLength) {
+            for (Piece piece : group(elements, null, firstMaxLength)) {
+                result.add(new Piece(piece.text(), part.start(), part.end(), piece.continuation()));
+            }
         }
         return result;
     }
@@ -248,28 +270,32 @@ final class BlockSplitter
 
     /**
      * Group consecutive elements, given by their index, into pieces that are as long as possible but not longer than
-     * the maximum length, each one repeating the last elements of the previous piece that fit into the overlap; a
-     * single element that is too long is split as text, without repeating the elements before it.
+     * the maximum length (the first one than {@code firstMaxLength}), each one repeating the last elements of the
+     * previous piece that fit into the overlap; a single element that is too long is split as text, without repeating
+     * the elements before it.
      *
      * @param lead the text to start the first piece with, or {@code null}
+     * @param firstMaxLength the maximum length of the first piece, at least the length of the first element; the pieces
+     *     of an element split as text keep the maximum length
      * @return the pieces, with their continuation of the piece before; their positions are not set, and the first one
      *     has no continuation
      */
-    private List<Piece> group(Elements elements, String lead)
+    private List<Piece> group(Elements elements, String lead, int firstMaxLength)
     {
         List<Piece> result = new ArrayList<>();
         String prefix = lead == null ? "" : lead + EMPTY_LINE;
+        int pieceMaxLength = firstMaxLength;
         // The first element of the piece, repeated ones included, and the first element that is new in it.
         int first = 0;
         int next = 0;
         // The piece before, when it is made of whole elements, so that this one can continue it.
         ElementPiece previous = null;
         while (next < elements.count()) {
-            ElementPiece piece = getPiece(elements, prefix, first, next);
+            ElementPiece piece = getPiece(elements, prefix, first, next, pieceMaxLength);
             // A piece without text, e.g. of an empty line of code, is no chunk.
             if (piece.text().isBlank()) {
                 previous = null;
-            } else if (piece.text().length() > this.maxLength) {
+            } else if (piece.text().length() > pieceMaxLength) {
                 // Neither the first nor the last piece of an element split as text are a block of whole elements.
                 result.addAll(this.textSplitter.split(piece.text()));
                 previous = null;
@@ -281,6 +307,7 @@ final class BlockSplitter
             first = getRepeatedStart(elements, piece.first(), piece.last());
             next = piece.last();
             prefix = "";
+            pieceMaxLength = this.maxLength;
         }
         return result;
     }
@@ -288,22 +315,23 @@ final class BlockSplitter
     /**
      * @param first the index of the first element the piece can start with, repeated ones included
      * @param next the index of the first element that is new in the piece
+     * @param maxLength the maximum length of the piece
      * @return the piece starting at the first element that leaves room for a new one, with as many new elements as fit
      */
-    private ElementPiece getPiece(Elements elements, String prefix, int first, int next)
+    private ElementPiece getPiece(Elements elements, String prefix, int first, int next, int maxLength)
     {
         int start = first;
         int last = next + 1;
         String text = prefix + elements.render(start, last);
         // Repeated elements are left out as long as they leave no room for a new one.
-        while (start < next && text.length() > this.maxLength) {
+        while (start < next && text.length() > maxLength) {
             start++;
             text = prefix + elements.render(start, last);
         }
         boolean longerFits = true;
         while (last < elements.count() && longerFits) {
             String longer = prefix + elements.render(start, last + 1);
-            longerFits = longer.length() <= this.maxLength;
+            longerFits = longer.length() <= maxLength;
             if (longerFits) {
                 text = longer;
                 last++;

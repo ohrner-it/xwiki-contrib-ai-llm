@@ -108,6 +108,9 @@ public class DefaultRAGTraceResource extends XWikiResource implements RAGTraceRe
             if (request.rewriteQuestions() != null) {
                 traced = traced.withQuestionRewriting(request.rewriteQuestions());
             }
+            if (request.rewritingInstruction() != null) {
+                traced = traced.withRewritingInstruction(request.rewritingInstruction());
+            }
             return Response.ok(trace(traced, request, modelReference), MediaType.APPLICATION_JSON).build();
         } catch (TraceError error) {
             String message =

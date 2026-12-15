@@ -297,6 +297,24 @@ class RAGChatRequestFilterBuilderTest
     }
 
     @Test
+    void readsTheInstructionOfTheRewriting() throws Exception
+    {
+        when(this.object.getIntValue("rewriteQuestions")).thenReturn(1);
+        when(this.object.getLargeStringValue("rewritingInstruction")).thenReturn("Write the search questions.");
+        RAGChatRequestFilter filter = (RAGChatRequestFilter) this.builder.build(this.object).get(0);
+        ChatRequestFilter model = mock();
+        filter.setNext(model);
+
+        filter.trace(ChatCompletionRequest.builder().model(MODEL).messages(List.of(new ChatMessage("user", QUESTION)))
+            .build());
+
+        ArgumentCaptor<ChatCompletionRequest> rewritingRequest = ArgumentCaptor.forClass(ChatCompletionRequest.class);
+        verify(model).process(rewritingRequest.capture());
+        assertEquals(new ChatMessage("system", "Write the search questions."),
+            rewritingRequest.getValue().messages().get(0));
+    }
+
+    @Test
     void rewritingIsOffWithoutTheSetting()
     {
         // The value of an unset boolean property.

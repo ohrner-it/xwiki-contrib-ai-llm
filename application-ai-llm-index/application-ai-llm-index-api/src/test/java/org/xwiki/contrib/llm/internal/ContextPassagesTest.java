@@ -19,6 +19,7 @@
  */
 package org.xwiki.contrib.llm.internal;
 
+import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.List;
 
@@ -98,6 +99,55 @@ class ContextPassagesTest
     void nothingFoundGivesNoPage()
     {
         assertEquals(List.of(), ContextPassages.of(List.of()));
+    }
+
+    @Test
+    void contentAnEarlierPageSendsIsNotRepeatedAndLeavesRoomForAnotherChunk()
+    {
+        Context sharedOnA = chunk("a", 1, "shared");
+        List<Context> bestOfB = List.of(chunk("b", 1), chunk("b", 3), chunk("b", 5), chunk("b", 7), chunk("b", 9));
+        List<Context> chunks = new ArrayList<>(List.of(sharedOnA, chunk("a", 3), chunk("b", 11, "shared")));
+        chunks.addAll(bestOfB);
+
+        List<PagePassages> pages = ContextPassages.of(chunks);
+
+        assertEquals(List.of("shared", "a3"), contents(pages.get(0)));
+        // The shared content is not repeated on page b, which sends its five other chunks and leaves none out.
+        assertEquals(bestOfB.stream().map(Context::content).toList(), contents(pages.get(1)));
+        assertEquals(List.of(), pages.get(1).leftOutChunks());
+    }
+
+    @Test
+    void contentBeyondTheBestChunksOfAnEarlierPageIsSentWithALaterPage()
+    {
+        Context sharedOnA = chunk("a", 11, "shared");
+        Context sharedOnB = chunk("b", 2, "shared");
+        List<Context> chunks = List.of(chunk("a", 1), chunk("a", 3), chunk("a", 5), chunk("a", 7), chunk("a", 9),
+            sharedOnA, chunk("b", 4), sharedOnB);
+
+        List<PagePassages> pages = ContextPassages.of(chunks);
+
+        assertEquals(List.of(sharedOnA), pages.get(0).leftOutChunks());
+        assertEquals(List.of("shared", "b4"), contents(pages.get(1)));
+    }
+
+    @Test
+    void pageWhoseChunksAreAllSentWithEarlierPagesIsLeftOut()
+    {
+        List<PagePassages> pages =
+            ContextPassages.of(List.of(chunk("a", 1, "shared"), chunk("b", 5, "shared"), chunk("c", 1)));
+
+        assertEquals(List.of("a", "c"), pages.stream().map(PagePassages::documentId).toList());
+    }
+
+    private static List<String> contents(PagePassages page)
+    {
+        return page.passages().stream().map(passage -> passage.context().content()).toList();
+    }
+
+    private static Context chunk(String document, int index, String content)
+    {
+        return new Context("collection", document, null, "url-" + document, content, 0.5, null, index, 0, null);
     }
 
     private static Context chunk(String document, int index)

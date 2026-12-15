@@ -22,6 +22,7 @@ package org.xwiki.contrib.llm.internal;
 import java.io.IOException;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.stream.Stream;
 
 import javax.inject.Provider;
 
@@ -211,8 +212,13 @@ class RAGChatRequestFilterTest
 
     private RAGChatRequestFilter createFilter(boolean rewriteQuestions) throws Exception
     {
+        return createFilter(new QuestionRewriting(rewriteQuestions, null, null));
+    }
+
+    private RAGChatRequestFilter createFilter(QuestionRewriting rewriting) throws Exception
+    {
         return new RAGChatRequestFilter(COLLECTIONS, PARAMETERS, "Answer with:\n{{search_results}}", null, null,
-            new QuestionRewriting(rewriteQuestions, null), new WikiReference(FILTER_WIKI), this.componentManager);
+            rewriting, new WikiReference(FILTER_WIKI), this.componentManager);
     }
 
     private Model connect(RAGChatRequestFilter connected, String... rewritingAnswers)
@@ -470,7 +476,7 @@ class RAGChatRequestFilterTest
 
         RAGTrace trace = limited.trace(request(new ChatMessage(USER, QUESTION)));
 
-        assertEquals(new SearchResults(120, 118, 5, List.of(
+        assertEquals(new SearchResults(120, 118, 5, 500, List.of(
             new Page("handbook", "doc", "url-doc", List.of(new Passage(first, List.of(first), null, Use.USED, 20)),
                 List.of()),
             new Page("handbook", "other", "url-other", List.of(new Passage(other, List.of(other), null, Use.LEFT_OUT,
@@ -488,6 +494,44 @@ class RAGChatRequestFilterTest
         ChatCompletionResult result = this.filter.process(request(new ChatMessage(USER, QUESTION)));
 
         assertEquals("Sources: https://wiki/page \n\n\n" + ANSWER, result.choices().get(0).message().getContent());
+    }
+
+    @Test
+    void answerHasNoSourcesWhenTheSearchFindsNothing() throws Exception
+    {
+        found(QUESTION);
+        connect(this.filter);
+
+        ChatCompletionResult result = this.filter.process(request(new ChatMessage(USER, QUESTION)));
+
+        assertEquals(ANSWER, result.choices().get(0).message().getContent());
+    }
+
+    @Test
+    void answerHasNoSourcesWhenNothingIsSearched() throws Exception
+    {
+        RAGChatRequestFilter rewriting = createFilter(true);
+        connect(rewriting, NO_SEARCH);
+
+        ChatCompletionResult result = rewriting.process(request(new ChatMessage(USER, "Thanks!")));
+
+        assertEquals(ANSWER, result.choices().get(0).message().getContent());
+    }
+
+    @Test
+    void streamingWithoutSourcesStartsWithAChunkWithoutTextThatHasTheContextAndTheMemory() throws Exception
+    {
+        found(QUESTION);
+        connect(this.filter);
+        List<ChatCompletionChunk> chunks = new ArrayList<>();
+
+        this.filter.processStreaming(request(new ChatMessage(USER, QUESTION)), chunks::add);
+
+        ChatMessage first = chunks.get(0).choices().get(0).delta();
+        assertEquals("", first.getContent());
+        assertEquals(List.of(), first.getContext());
+        assertTrue(first.getMemory().contains(NOTHING_FOUND + QUESTION), first.getMemory());
+        assertEquals(ANSWER, chunks.get(1).choices().get(0).delta().getContent());
     }
 
     @Test
@@ -537,6 +581,23 @@ class RAGChatRequestFilterTest
         assertEquals(QuestionRewriter.RESPONSE_FORMAT, model.requests.get(0).responseFormat());
         assertEquals(List.of(INSTRUCTIONS, new ChatMessage(USER, DOCUMENT + QUESTION)),
             model.requests.get(1).messages());
+    }
+
+    @Test
+    void rewritingReadsAnEarlierAnswerWithoutTheSourcesTheFilterPutBeforeIt() throws Exception
+    {
+        found(QUESTION, CHUNK);
+        connect(this.filter);
+        String answer = this.filter.process(request(new ChatMessage(USER, QUESTION))).choices().get(0).message()
+            .getContent();
+        RAGChatRequestFilter rewriting = createFilter(true);
+        Model model = connect(rewriting, TWO_QUESTIONS);
+        found(REWRITTEN, CHUNK);
+
+        rewriting.process(request(new ChatMessage(USER, QUESTION), new ChatMessage(ASSISTANT, answer),
+            new ChatMessage(USER, "And on macOS?")));
+
+        assertEquals(new ChatMessage(ASSISTANT, ANSWER), model.requests.get(0).messages().get(2));
     }
 
     @Test
@@ -693,7 +754,7 @@ class RAGChatRequestFilterTest
     void traceShowsTheRequestOfTheRewritingWithTheReasoningEffortOfTheSetting() throws Exception
     {
         RAGChatRequestFilter rewriting = new RAGChatRequestFilter(COLLECTIONS, PARAMETERS, null, null, null,
-            new QuestionRewriting(true, "none"), new WikiReference(FILTER_WIKI), this.componentManager);
+            new QuestionRewriting(true, "none", null), new WikiReference(FILTER_WIKI), this.componentManager);
         Model model = connect(rewriting, TWO_QUESTIONS);
         found(REWRITTEN, CHUNK);
 
@@ -708,10 +769,54 @@ class RAGChatRequestFilterTest
     }
 
     @Test
+    void answerInAnotherFormatWithAConfiguredInstructionFailsTheRewritingAndTheLastMessageIsSearched()
+        throws Exception
+    {
+        String instruction = "List the search terms as {\"queries\": [...]}.";
+        String answer = "{\"queries\":[\"zsh\"]}";
+        RAGChatRequestFilter rewriting = createFilter(new QuestionRewriting(true, null, instruction));
+        Model model = connect(rewriting, answer);
+        QuestionsSearchTrace search = found(QUESTION, CHUNK);
+
+        RAGTrace trace = rewriting.trace(request(new ChatMessage(USER, QUESTION)));
+        rewriting.process(request(new ChatMessage(USER, QUESTION)));
+
+        // The trace shows the failure, the answer and the instruction the model was given.
+        assertEquals(Failure.INVALID_RESULT, trace.rewriting().failure());
+        assertEquals("The answer has no boolean \"search\".", trace.rewriting().failureDetail());
+        assertEquals(answer, trace.rewriting().answer());
+        assertEquals(List.of(new ChatMessage(SYSTEM, instruction), new ChatMessage(USER, QUESTION)),
+            trace.rewriting().messages());
+        // The last message is searched, in the trace and in the chat.
+        assertSame(search, trace.search());
+        assertEquals(List.of(INSTRUCTIONS, new ChatMessage(USER, DOCUMENT + QUESTION)),
+            model.requests.get(model.requests.size() - 1).messages());
+    }
+
+    @Test
+    void traceCanReplaceTheRewritingInstruction() throws Exception
+    {
+        RAGChatRequestFilter configured = createFilter(new QuestionRewriting(true, null, "Saved instruction."));
+        connect(configured, TWO_QUESTIONS);
+        found(REWRITTEN, CHUNK);
+        ChatCompletionRequest request = request(new ChatMessage(USER, QUESTION));
+
+        // A copy of a filter with another instruction keeps it.
+        RAGTrace replaced =
+            configured.withRewritingInstruction("Tried instruction.").withSearchParameters(PARAMETERS).trace(request);
+        RAGTrace byDefault = configured.withRewritingInstruction(" ").trace(request);
+        RAGTrace saved = configured.trace(request);
+
+        assertEquals(List.of("Tried instruction.", QuestionRewriter.INSTRUCTION, "Saved instruction."),
+            Stream.of(replaced, byDefault, saved).map(trace -> trace.rewriting().messages().get(0).getContent())
+                .toList());
+    }
+
+    @Test
     void answerKeepsTheReasoningEffortOfTheClientWhenTheRewritingHasItsOwn() throws Exception
     {
         RAGChatRequestFilter rewriting = new RAGChatRequestFilter(COLLECTIONS, PARAMETERS, null, null, null,
-            new QuestionRewriting(true, "none"), new WikiReference(FILTER_WIKI), this.componentManager);
+            new QuestionRewriting(true, "none", null), new WikiReference(FILTER_WIKI), this.componentManager);
         Model model = connect(rewriting, TWO_QUESTIONS);
         found(REWRITTEN, CHUNK);
 
