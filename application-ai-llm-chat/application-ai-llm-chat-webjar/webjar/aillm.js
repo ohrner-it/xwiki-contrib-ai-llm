@@ -28,54 +28,43 @@ const XWikiAiAPI = (() => {
     });
 
     /**
-     * Handles a streamed response by accumulating the content values and calling the onMessageChunk callback.
+     * Splits the text of a stream of server-sent events into lines, and takes the data of the complete lines that start
+     * with "data: ". Each message of the chat completions API is such a line. A JSON text contains no raw line break,
+     * so splitting at line breaks never cuts a message, whereas "data: " may occur inside its strings.
+     *
+     * @param {string} text - The text received and not parsed yet.
+     * @return {{data: string[], rest: string}} The data of the complete lines, and the incomplete last line, to be
+     *     parsed together with the text that follows.
+     */
+    const parseEventLines = (text) => {
+        const lines = text.split(/\r?\n/);
+        const rest = lines.pop();
+        const data = lines.filter(line => line.startsWith('data: ')).map(line => line.substring('data: '.length));
+        return { data, rest };
+    };
+
+    /**
+     * Handles a streamed response by calling the onMessageChunk callback for each message chunk.
      * 
      * @param {Response} response - The response object.
      * @param {Function} onMessageChunk - The callback to call for each message chunk.
-     * @return {Promise} A promise that resolves with the accumulated content values.
+     * @param {?AbortSignal} signal - The signal that aborts reading the response.
+     * @return {Promise} A promise that resolves with the usage data of the last message carrying one, or null. It
+     *     rejects with an Error carrying the server's message when a message reports an error, and with an AbortError
+     *     when the signal aborts.
      */
     const handleStreamedResponse = async (response, onMessageChunk, signal) => {
-        let accumulatedChunks = '';
         const reader = response.body.getReader();
+        // One decoder for the whole stream, which decodes a character whose bytes are split between two reads.
+        const decoder = new TextDecoder();
+        let unparsed = '';
         let usageData = null;
-    
-        while (true) {
-            const { done, value } = await reader.read();
-            if (done) break;
-            const chunkText = new TextDecoder().decode(value);
-            accumulatedChunks += chunkText;
-    
-            let lastIndexOfData = accumulatedChunks.lastIndexOf('data: ');
-            if (lastIndexOfData !== -1) {
-                let completeData = accumulatedChunks.substring(0, lastIndexOfData);
-                accumulatedChunks = accumulatedChunks.substring(lastIndexOfData);
-    
-                let jsonMessages = completeData.split('data: ').filter(Boolean).map(msg => 'data: ' + msg);
-                jsonMessages.forEach(msg => {
-                    if (msg.trim() === "data: [DONE]") {
-                        return;
-                    }
-                    const message = JSON.parse(msg.replace(/^data: /, '').trim());
-                    if (message.error) {
-                        throw new Error(message.error.message);
-                    }
-                    if (message.choices.length > 0 && message.choices[0].delta && message.choices[0].delta.content !== null) {
-                        onMessageChunk(message);
-                    }
-                    if (message.usage) {
-                        usageData = message.usage;
-                    }
-                });
-            }
-    
-            // Check if the signal is aborted
-            if (signal && signal.aborted) {
-                throw new DOMException('Aborted', 'AbortError');
-            }
-        }
 
-        if (accumulatedChunks && accumulatedChunks.trim() !== "data: [DONE]") {
-            const message = JSON.parse(accumulatedChunks.replace(/^data: /, '').trim());
+        const handleData = (data) => {
+            if (data === '[DONE]') {
+                return;
+            }
+            const message = JSON.parse(data);
             if (message.error) {
                 throw new Error(message.error.message);
             }
@@ -85,7 +74,23 @@ const XWikiAiAPI = (() => {
             if (message.usage) {
                 usageData = message.usage;
             }
+        };
+
+        while (true) {
+            const { done, value } = await reader.read();
+            if (done) break;
+            const { data, rest } = parseEventLines(unparsed + decoder.decode(value, { stream: true }));
+            unparsed = rest;
+            data.forEach(handleData);
+
+            // Check if the signal is aborted
+            if (signal && signal.aborted) {
+                throw new DOMException('Aborted', 'AbortError');
+            }
         }
+
+        // The last line may lack its line break.
+        parseEventLines(unparsed + decoder.decode() + '\n').data.forEach(handleData);
 
         return usageData;
     };

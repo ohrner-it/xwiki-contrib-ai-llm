@@ -39,12 +39,13 @@ function loadScript(fetch) {
   return { api: context.window.XWikiAiAPI, ChatCompletionRequest, console: context.console };
 }
 
-// A response whose body arrives in the given parts, the way a stream of server-sent events does.
+// A response whose body arrives in the given parts, the way a stream of server-sent events does. A part is a text,
+// sent encoded in UTF-8, or the bytes to send.
 function streamedResponse(parts) {
   const encoder = new TextEncoder();
   const body = new ReadableStream({
     start(controller) {
-      parts.forEach(part => controller.enqueue(encoder.encode(part)));
+      parts.forEach(part => controller.enqueue(typeof part === 'string' ? encoder.encode(part) : part));
       controller.close();
     }
   });
@@ -204,6 +205,61 @@ describe('XWikiAiAPI', () => {
     expect(result).toEqual(usage);
   });
 
+  it('passes on a part of a streamed answer whose text contains "data: "', async () => {
+    // The text of a found page, which XWiki adds to the answer as its context: here a parameter list containing
+    // "data: ".
+    const context = [{ content: 'Parameters:\n- data: A required string\n- name: data: ' }];
+    fetch.mockResolvedValue(streamedResponse([
+      event({ choices: [{ index: 0, delta: { content: 'Hel', context } }] }),
+      event(contentChunk('lo, data: 1')),
+      'data: [DONE]\n\n'
+    ]));
+    const chunks = [];
+    const request = new ChatCompletionRequest('m', null, [], true);
+
+    await api.getCompletions(request, chunk => chunks.push(chunk.choices[0].delta));
+
+    expect(chunks).toEqual([{ content: 'Hel', context }, { content: 'lo, data: 1' }]);
+  });
+
+  it('passes on every part of a streamed answer that arrives in one read', async () => {
+    fetch.mockResolvedValue(streamedResponse([
+      event(contentChunk('Hel')) + event(contentChunk('lo')) + 'data: [DONE]\n\n'
+    ]));
+    const parts = [];
+    const request = new ChatCompletionRequest('m', null, [], true);
+
+    await api.getCompletions(request, chunk => parts.push(chunk.choices[0].delta.content));
+
+    expect(parts).toEqual(['Hel', 'lo']);
+  });
+
+  it('passes on a streamed answer whose lines end with CR LF', async () => {
+    fetch.mockResolvedValue(streamedResponse([
+      `data: ${JSON.stringify(contentChunk('Hel'))}\r\n\r\ndata: ${JSON.stringify(contentChunk('lo'))}\r`,
+      '\n\r\ndata: [DONE]\r\n\r\n'
+    ]));
+    const parts = [];
+    const request = new ChatCompletionRequest('m', null, [], true);
+
+    await api.getCompletions(request, chunk => parts.push(chunk.choices[0].delta.content));
+
+    expect(parts).toEqual(['Hel', 'lo']);
+  });
+
+  it('decodes a character whose bytes are split between two reads of a streamed answer', async () => {
+    const bytes = new TextEncoder().encode(event(contentChunk('Grüße')) + 'data: [DONE]\n\n');
+    // Between the two bytes of the "ü" (C3 BC in UTF-8).
+    const split = bytes.indexOf(0xC3) + 1;
+    fetch.mockResolvedValue(streamedResponse([bytes.subarray(0, split), bytes.subarray(split)]));
+    const parts = [];
+    const request = new ChatCompletionRequest('m', null, [], true);
+
+    await api.getCompletions(request, chunk => parts.push(chunk.choices[0].delta.content));
+
+    expect(parts).toEqual(['Grüße']);
+  });
+
   it('passes on the last part of a streamed answer that has no end marker', async () => {
     fetch.mockResolvedValue(streamedResponse([event(contentChunk('Hel')), event(contentChunk('lo'))]));
     const parts = [];
@@ -212,6 +268,17 @@ describe('XWikiAiAPI', () => {
     await api.getCompletions(request, chunk => parts.push(chunk.choices[0].delta.content));
 
     expect(parts.join('')).toBe('Hello');
+  });
+
+  it('passes on the last part of a streamed answer whose last line has no line break', async () => {
+    fetch.mockResolvedValue(streamedResponse([event(contentChunk('Hel')),
+      `data: ${JSON.stringify(contentChunk('lo'))}`]));
+    const parts = [];
+    const request = new ChatCompletionRequest('m', null, [], true);
+
+    await api.getCompletions(request, chunk => parts.push(chunk.choices[0].delta.content));
+
+    expect(parts).toEqual(['Hel', 'lo']);
   });
 
   it('fails with an error reported in a streamed answer', async () => {
