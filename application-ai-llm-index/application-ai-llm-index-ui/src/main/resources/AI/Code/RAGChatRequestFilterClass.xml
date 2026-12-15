@@ -48,7 +48,11 @@
     <validationScript/>
     <chunkTemplate>
       <contenttype>PureText</contenttype>
-      <customDisplay/>
+      <customDisplay>{{include reference="AI.Code.TextWithDefaultDisplayer"/}}
+
+{{velocity}}
+#_llmTextWithDefaultDisplayer($services.collectionManager.defaultChunkTemplate 'llm.rag.filter.chunkTemplate.startFromDefault')
+{{/velocity}}</customDisplay>
       <disabled>0</disabled>
       <editor>PureText</editor>
       <hint>AI.Code.RAGChatRequestFilterClass_chunkTemplate_hint</hint>
@@ -100,7 +104,11 @@ and stringprop.id.name='id'</sql>
     </collections>
     <contextPrompt>
       <contenttype>PureText</contenttype>
-      <customDisplay/>
+      <customDisplay>{{include reference="AI.Code.TextWithDefaultDisplayer"/}}
+
+{{velocity}}
+#_llmTextWithDefaultDisplayer($services.collectionManager.defaultContextPrompt 'llm.rag.filter.contextPrompt.startFromDefault')
+{{/velocity}}</customDisplay>
       <disabled>0</disabled>
       <editor>PureText</editor>
       <hint>AI.Code.RAGChatRequestFilterClass_contextPrompt_hint</hint>
@@ -201,6 +209,43 @@ and stringprop.id.name='id'</sql>
       <validationRegExp/>
       <classType>com.xpn.xwiki.objects.classes.StringClass</classType>
     </rewriteReasoningEffort>
+    <rewritingInstruction>
+      <contenttype>PureText</contenttype>
+      <customDisplay>{{include reference="AI.Code.TextWithDefaultDisplayer"/}}
+
+{{velocity}}
+#_llmTextWithDefaultDisplayer($services.collectionManager.defaultRewritingInstruction 'llm.rag.filter.rewritingInstruction.startFromDefault')
+{{/velocity}}</customDisplay>
+      <disabled>0</disabled>
+      <editor>PureText</editor>
+      <hint>AI.Code.RAGChatRequestFilterClass_rewritingInstruction_hint</hint>
+      <name>rewritingInstruction</name>
+      <number>10</number>
+      <picker>0</picker>
+      <prettyName>Rewriting instruction</prettyName>
+      <restricted>0</restricted>
+      <rows>10</rows>
+      <size>40</size>
+      <unmodifiable>0</unmodifiable>
+      <validationMessage/>
+      <validationRegExp/>
+      <classType>com.xpn.xwiki.objects.classes.TextAreaClass</classType>
+    </rewritingInstruction>
+    <keepSearchResults>
+      <customDisplay/>
+      <defaultValue>0</defaultValue>
+      <disabled>0</disabled>
+      <displayFormType>checkbox</displayFormType>
+      <displayType>yesno</displayType>
+      <hint>AI.Code.RAGChatRequestFilterClass_keepSearchResults_hint</hint>
+      <name>keepSearchResults</name>
+      <number>11</number>
+      <prettyName>Keep the search results in the conversation</prettyName>
+      <unmodifiable>0</unmodifiable>
+      <validationMessage/>
+      <validationRegExp/>
+      <classType>com.xpn.xwiki.objects.classes.BooleanClass</classType>
+    </keepSearchResults>
   </class>
   <object>
     <name>AI.Code.RAGChatRequestFilterClass</name>

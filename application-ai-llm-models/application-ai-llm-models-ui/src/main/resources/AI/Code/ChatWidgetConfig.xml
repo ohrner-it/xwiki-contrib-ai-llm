@@ -518,7 +518,8 @@
   &lt;script src="$services.webjars.url('org.xwiki.contrib.llm:application-ai-llm-chat-webjar', 'conversation.js')"&gt;&lt;/script&gt;
   ## The widget replaces {0} itself: rendering the translation with the parameter '{0}' keeps it.
   #set ($earlierMessagesLeftOut = $services.localization.render('llm.chatWidget.earlierMessagesLeftOut', ['{0}']))
-  #set ($widgetTranslations = {'earlierMessagesLeftOut': $earlierMessagesLeftOut})
+  #set ($conversationNotKept = $services.localization.render('llm.chatWidget.conversationNotKept'))
+  #set ($widgetTranslations = {'earlierMessagesLeftOut': $earlierMessagesLeftOut, 'conversationNotKept': $conversationNotKept})
   &lt;script id="chat-widget" data-wiki-name="$widgetDocument.getDocumentReference().getWikiReference().getName()"
    data-base-url="$!{request.contextPath}"
    data-translations="$escapetool.xml($jsontool.serialize($widgetTranslations))"

@@ -30,8 +30,8 @@ import com.fasterxml.jackson.databind.PropertyNamingStrategies;
 import com.fasterxml.jackson.databind.annotation.JsonNaming;
 
 /**
- * A request to trace the RAG filter of a model, see {@link RAGTraceResource}. The search parameters, when given,
- * replace those of the filter for this trace only.
+ * A request to trace the RAG filter of a model, see {@link RAGTraceResource}. The settings of the filter given in the
+ * request replace those of the filter for this trace only.
  *
  * @param model the identifier of the model, as in a chat completion request
  * @param messages the messages of the chat request, as in a chat completion request
@@ -45,6 +45,8 @@ import com.fasterxml.jackson.databind.annotation.JsonNaming;
  *     {@code null} for the one of the filter
  * @param rewriteQuestions whether the model rewrites the last message into search questions before the search, or
  *     {@code null} for the setting of the filter
+ * @param rewritingInstruction the rewriting instruction, blank for the default one, or {@code null} for the one of
+ *     the filter
  * @version $Id$
  * @since 1.0.2
  */
@@ -52,7 +54,8 @@ import com.fasterxml.jackson.databind.annotation.JsonNaming;
 @JsonNaming(PropertyNamingStrategies.SnakeCaseStrategy.class)
 @JsonAutoDetect(creatorVisibility = JsonAutoDetect.Visibility.ANY)
 public record RAGTraceRequest(String model, List<ChatMessage> messages, Integer limitSemanticResults,
-    Integer limitKeywordResults, Double minSemanticScore, Integer maxSearchResultsLength, Boolean rewriteQuestions)
+    Integer limitKeywordResults, Double minSemanticScore, Integer maxSearchResultsLength, Boolean rewriteQuestions,
+    String rewritingInstruction)
 {
     /**
      * @return the chat request to trace

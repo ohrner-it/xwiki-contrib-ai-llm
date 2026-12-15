@@ -39,7 +39,12 @@ import org.xwiki.contrib.llm.rest.RAGTrace.Rewriting;
 /**
  * Prepares the messages of a chat request with the context of the context search: the question of the request,
  * rewritten into search questions when the rewriting is on, the search for these questions, and the search results
- * with the question. The chat and the trace of a request take this same path.
+ * with the question. The chat and the trace of a request take this same path. When the search results are kept in the
+ * conversation, the model gets the earlier questions as XWiki sent them, which the client gives back
+ * ({@link RAGPromptMessages#withSentUserMessages(List)}), the preparation gives the question as sent, for the client to
+ * give back, and the search results leave out what the documents of earlier messages contain (see
+ * {@link SearchResultsRenderer}). The rewriting of the question reads the questions as typed (see
+ * {@link QuestionRewriter}).
  *
  * @version $Id$
  * @since 1.0.2
@@ -62,6 +67,8 @@ final class ContextSearch
 
     private final String unavailableModel;
 
+    private final boolean keepSearchResults;
+
     /**
      * How a request was prepared.
      *
@@ -69,9 +76,11 @@ final class ContextSearch
      * @param search the search for the questions, or {@code null} when nothing was searched or the search failed
      * @param rendering the search results sent with the question, or {@code null} when nothing was searched
      * @param messages the messages for the model
+     * @param sentUserMessage the last message of the messages for the model, when the search results are kept in the
+     *     conversation and the request ends with a question, otherwise {@code null}
      */
     record Preparation(Rewriting rewriting, QuestionsSearchTrace search, Rendering rendering,
-        List<ChatMessage> messages)
+        List<ChatMessage> messages, String sentUserMessage)
     {
         /**
          * @return the search results sent to the model, none when nothing was searched
@@ -100,15 +109,19 @@ final class ContextSearch
      * @param chunkTemplate the template of a search result; blank for the default template
      * @param rewritingReasoningEffort the reasoning effort of the rewriting of questions, or {@code null} for the one
      *     of the model
+     * @param rewritingInstruction the rewriting instruction; blank or {@code null} for the default one
+     * @param keepSearchResults whether the search results are kept in the conversation: the client gives back the
+     *     earlier questions as XWiki sent them, with their documents
      */
-    ContextSearch(String contextPrompt, String chunkTemplate, String rewritingReasoningEffort)
+    ContextSearch(String contextPrompt, String chunkTemplate, String rewritingReasoningEffort,
+        String rewritingInstruction, boolean keepSearchResults)
     {
-        this(new RAGPromptMessages(contextPrompt), chunkTemplate, null, new QuestionRewriter(rewritingReasoningEffort),
-            false, null);
+        this(new RAGPromptMessages(contextPrompt), chunkTemplate, null,
+            new QuestionRewriter(rewritingReasoningEffort, rewritingInstruction), false, null, keepSearchResults);
     }
 
     private ContextSearch(RAGPromptMessages promptMessages, String chunkTemplate, Integer maxSearchResultsLength,
-        QuestionRewriter rewriter, boolean rewriteQuestions, String unavailableModel)
+        QuestionRewriter rewriter, boolean rewriteQuestions, String unavailableModel, boolean keepSearchResults)
     {
         this.promptMessages = promptMessages;
         this.chunkTemplate = chunkTemplate;
@@ -116,6 +129,7 @@ final class ContextSearch
         this.rewriter = rewriter;
         this.rewriteQuestions = rewriteQuestions;
         this.unavailableModel = unavailableModel;
+        this.keepSearchResults = keepSearchResults;
     }
 
     /**
@@ -128,7 +142,19 @@ final class ContextSearch
     ContextSearch with(Integer maxLength, boolean rewrite, String unavailable)
     {
         return new ContextSearch(this.promptMessages, this.chunkTemplate, maxLength, this.rewriter, rewrite,
-            unavailable);
+            unavailable, this.keepSearchResults);
+    }
+
+    /**
+     * @param instruction the rewriting instruction; blank or {@code null} for the default one
+     * @return a context search like this one, with the given rewriting instruction; it shares the logging of failures
+     *     of the rewriting with this one (see {@link QuestionRewriter})
+     */
+    ContextSearch withRewritingInstruction(String instruction)
+    {
+        return new ContextSearch(this.promptMessages, this.chunkTemplate, this.maxSearchResultsLength,
+            this.rewriter.withInstruction(instruction), this.rewriteQuestions, this.unavailableModel,
+            this.keepSearchResults);
     }
 
     /**
@@ -148,23 +174,38 @@ final class ContextSearch
         FailableFunction<ChatCompletionRequest, ChatCompletionResult, IOException> model,
         FailableFunction<List<SearchQuestion>, QuestionsSearchTrace, E> search) throws E
     {
-        List<ChatMessage> messages = this.promptMessages.withInstructions(request.messages());
+        List<ChatMessage> conversation = this.keepSearchResults
+            ? RAGPromptMessages.withSentUserMessages(request.messages()) : request.messages();
+        List<ChatMessage> messages = this.promptMessages.withInstructions(conversation);
         String question = RAGPromptMessages.getQuestion(request.messages());
         if (question == null) {
-            return new Preparation(null, null, null, messages);
+            return new Preparation(null, null, null, messages, null);
         }
         Rewriting rewriting = rewrite(request, model);
         List<SearchQuestion> questions = rewriting == null || rewriting.questions() == null
             ? List.of(SearchQuestion.of(question)) : rewriting.questions();
         if (questions.isEmpty()) {
             // The message needs no search: no documents, not even the note that nothing was found.
-            return new Preparation(rewriting, null, null, messages);
+            return new Preparation(rewriting, null, null, messages, sentUserMessage(messages));
         }
         QuestionsSearchTrace found = search.apply(questions);
+        // The search results the model already has: the chunks they contain are not sent again.
+        List<String> earlierDocuments =
+            this.keepSearchResults ? RAGPromptMessages.getEarlierDocuments(conversation) : List.of();
         Rendering rendering = new SearchResultsRenderer(this.chunkTemplate, this.maxSearchResultsLength)
-            .renderChunks(found == null ? List.of() : found.results());
-        return new Preparation(rewriting, found, rendering,
-            RAGPromptMessages.withSearchResults(messages, rendering.text()));
+            .renderChunks(found == null ? List.of() : found.results(), earlierDocuments);
+        List<ChatMessage> withSearchResults = RAGPromptMessages.withSearchResults(messages, rendering.text());
+        return new Preparation(rewriting, found, rendering, withSearchResults, sentUserMessage(withSearchResults));
+    }
+
+    /**
+     * @param messages the messages for the model, ending with the question
+     * @return the content of the last message when the search results are kept in the conversation, otherwise
+     *     {@code null}
+     */
+    private String sentUserMessage(List<ChatMessage> messages)
+    {
+        return this.keepSearchResults ? messages.get(messages.size() - 1).getContent() : null;
     }
 
     /**

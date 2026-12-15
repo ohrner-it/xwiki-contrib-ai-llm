@@ -145,6 +145,7 @@ public class RAGChatRequestFilterBuilder implements ChatRequestFilterBuilder
             return collections.isEmpty() ? null
                 : new RAGChatRequestFilter(collections, searchParameters, contextPrompt, chunkTemplate,
                     object.getIntValue("maxSearchResultsLength"), getQuestionRewriting(object),
+                    object.getIntValue("keepSearchResults") == 1,
                     object.getDocumentReference().getWikiReference(),
                     this.componentManagerProvider.get());
         } catch (ComponentLookupException e) {
@@ -156,7 +157,7 @@ public class RAGChatRequestFilterBuilder implements ChatRequestFilterBuilder
     private static QuestionRewriting getQuestionRewriting(BaseObject object)
     {
         return new QuestionRewriting(object.getIntValue(REWRITE_QUESTIONS_FIELD) == 1,
-            object.getStringValue("rewriteReasoningEffort"));
+            object.getStringValue("rewriteReasoningEffort"), object.getLargeStringValue("rewritingInstruction"));
     }
 
     @Override

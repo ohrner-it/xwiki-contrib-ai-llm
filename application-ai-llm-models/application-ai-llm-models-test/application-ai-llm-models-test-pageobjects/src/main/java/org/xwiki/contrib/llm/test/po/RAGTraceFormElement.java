@@ -38,6 +38,24 @@ public class RAGTraceFormElement extends BaseElement
 
     private static final By TRACE = By.cssSelector(".llm-rag-trace-output .llm-rag-trace");
 
+    private static final By SIMILARITY_SEARCH =
+        By.cssSelector(".llm-rag-trace-output details.llm-rag-trace-semantic");
+
+    /**
+     * Fills in the limit of the similarity search, which replaces the one of the model in the following searches.
+     *
+     * @param limit the number of pages, or of chunks when the limits of the model count chunks
+     * @return this form
+     */
+    public RAGTraceFormElement setSimilarityLimit(int limit)
+    {
+        WebElement form = getDriver().findElement(FORM);
+        WebElement field = getDriver().findElementWithoutWaiting(form, By.name("limitSemanticResults"));
+        field.clear();
+        field.sendKeys(String.valueOf(limit));
+        return this;
+    }
+
     /**
      * Searches a question as the chat would, and waits until the trace is shown.
      *
@@ -67,6 +85,29 @@ public class RAGTraceFormElement extends BaseElement
         if (checkbox.isSelected() != rewrite) {
             checkbox.click();
         }
+        return this;
+    }
+
+    /**
+     * @return {@code true} if the rewriting instruction can be changed, which it can while the rewriting is on
+     */
+    public boolean isRewritingInstructionEnabled()
+    {
+        return getDriver().findElement(FORM).findElement(By.name("rewritingInstruction")).isEnabled();
+    }
+
+    /**
+     * Replaces the rewriting instruction for the next search.
+     *
+     * @param instruction the instruction; empty for the default one
+     * @return this form
+     */
+    public RAGTraceFormElement setRewritingInstruction(String instruction)
+    {
+        waitUntilPageIsReady();
+        WebElement field = getDriver().findElement(FORM).findElement(By.name("rewritingInstruction"));
+        field.clear();
+        field.sendKeys(instruction);
         return this;
     }
 
@@ -101,5 +142,45 @@ public class RAGTraceFormElement extends BaseElement
         return getDriver()
             .findElementsWithoutWaiting(By.cssSelector(".llm-rag-trace-output .llm-rag-trace-passage-chunks"))
             .stream().map(WebElement::getText).toList();
+    }
+
+    /**
+     * @return the summary of the step "Search results", as the trace words it
+     */
+    public String getSearchResultsSummary()
+    {
+        return getDriver().findElementWithoutWaiting(By.cssSelector(
+            ".llm-rag-trace-output .llm-rag-trace-search-results .llm-rag-trace-step-summary")).getText();
+    }
+
+    /**
+     * Opens the step of the similarity search, unless it is open, and reads the position of each hit in its page.
+     *
+     * @return the position in its page of each hit of the similarity search, in the order shown, as the trace words
+     *     it
+     */
+    public List<String> getSimilarityHitChunks()
+    {
+        return getSimilarityHitTexts(By.className("llm-rag-trace-chunk-number"));
+    }
+
+    /**
+     * Opens the step of the similarity search, unless it is open, and reads the rank of each hit.
+     *
+     * @return the rank of each hit of the similarity search, in the order shown, empty for a hit without rank
+     */
+    public List<String> getSimilarityHitRanks()
+    {
+        return getSimilarityHitTexts(By.cssSelector("td.llm-rag-trace-rank"));
+    }
+
+    private List<String> getSimilarityHitTexts(By selector)
+    {
+        WebElement similaritySearch = getDriver().findElementWithoutWaiting(SIMILARITY_SEARCH);
+        if (similaritySearch.getAttribute("open") == null) {
+            getDriver().findElementWithoutWaiting(similaritySearch, By.tagName("summary")).click();
+        }
+        return getDriver().findElementsWithoutWaiting(similaritySearch, selector).stream().map(WebElement::getText)
+            .toList();
     }
 }

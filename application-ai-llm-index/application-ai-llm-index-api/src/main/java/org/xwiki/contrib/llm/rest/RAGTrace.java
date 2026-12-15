@@ -66,8 +66,9 @@ public record RAGTrace(Rewriting rewriting, QuestionsSearchTrace search, SearchR
      *     or {@code null}
      * @param answer the answer of the model, or {@code null} when there is none
      * @param durationMillis the time the call to the model and the reading of its answer took, in milliseconds
-     * @param messages the messages sent to the model: the instruction of the rewriting as system message, then the
-     *     last messages of the conversation; {@code null} when no model could be asked
+     * @param messages the messages sent to the model: the rewriting instruction as system message, then the
+     *     last messages of the conversation, the earlier answers without the sources before them and, when they are
+     *     long, cut to their start; {@code null} when no model could be asked
      * @param reasoningEffort the reasoning effort of the rewriting request, which replaces the one of the model, or
      *     {@code null} for the one of the model
      * @param firstLook the first answer, when the model decided in it that the message needs no search: the
@@ -120,10 +121,18 @@ public record RAGTrace(Rewriting rewriting, QuestionsSearchTrace search, SearchR
         /** The passage is in the search results. */
         USED,
 
-        /** The start of the passage is in the search results: the passage alone is longer than their maximum. */
+        /**
+         * The start of the passage is in the search results: the passage does not fit into their maximum length, and
+         * at least {@link SearchResults#minCutLength()} characters are left for it, or nothing fits, neither a
+         * passage nor the notice of {@link Page#inConversation()}. Never that notice.
+         */
         CUT,
 
-        /** The passage is left out, as the search results would be longer than their maximum with it. */
+        /**
+         * The passage is left out: the search results would be longer than their maximum with it, and fewer than
+         * {@link SearchResults#minCutLength()} characters are left for it, or another passage or a notice fits. The
+         * notice of {@link Page#inConversation()} is left out whenever it does not fit.
+         */
         LEFT_OUT
     }
 
@@ -135,34 +144,52 @@ public record RAGTrace(Rewriting rewriting, QuestionsSearchTrace search, SearchR
      * @param length the length of the search results in characters, the chunk template included; longer than the
      *     maximum only when the chunk template alone is longer
      * @param maxChunksPerPage the largest number of chunks a page contributes: its best ones
+     * @param minCutLength the smallest number of characters left within the maximum length for which a passage that
+     *     does not fit is cut instead of left out
      * @param pages the pages found, best first
-     * @param sent the passages sent to the model, in the order of the search results, a cut one with its start only;
-     *     this is the context the answer of a chat request lists
+     * @param sent the passages sent to the model, in the order of the search results, cut ones with their start only,
+     *     and the notices that the conversation already contains passages of a page (see
+     *     {@link Page#inConversation()}); this is the context the answer of a chat request lists
      */
     @JsonNaming(PropertyNamingStrategies.SnakeCaseStrategy.class)
-    public record SearchResults(Integer maxLength, int length, int maxChunksPerPage, List<Page> pages,
-        List<Context> sent)
+    public record SearchResults(Integer maxLength, int length, int maxChunksPerPage, int minCutLength,
+        List<Page> pages, List<Context> sent)
     {
     }
 
     /**
      * A page found by the search.
+     * <p>
+     * The same content found on several pages, such as a text included in several pages, is used at most once: by
+     * the first of these pages, in the order of the pages, that has it among its best chunks or among its chunks
+     * already in the conversation. A later page neither spends one of its best chunks on it nor lists it as left out
+     * or in the conversation, and the same content beyond the best chunks of one page can still be used by a later
+     * page that has room for it. A page whose chunks are all used by pages before it is not listed. When the maximum
+     * length of the search results leaves out the passage that uses the content, no other page stands in.
      *
      * @param collectionId the collection of the page
      * @param documentId the identifier of the page in the collection
      * @param url the URL of the page
      * @param passages the passages of the page made of its best chunks, in the order of the page
-     * @param leftOutChunks the chunks of the page left out because the page had more chunks among the results than a
-     *     page can contribute, best first
+     * @param leftOutChunks the chunks of the page beyond its best ones, left out because the page had more chunks
+     *     among the results than a page can contribute, best first; a page after it can still use them. Chunks whose
+     *     content a page before it uses and chunks already in the conversation (see {@code inConversation}) neither
+     *     take the place of a best chunk nor are listed here
+     * @param inConversation when the search results are kept in the conversation and the documents of earlier messages
+     *     already contain chunks of the page: the notice sent instead of these chunks, which tells the model that they
+     *     are in an earlier message; its context has the notice as content, the page and the score of the best of
+     *     these chunks, its chunks are these chunks in the order of the page, not necessarily neighbours, and not
+     *     joined; {@code null} when the page has no such chunks
      */
     @JsonNaming(PropertyNamingStrategies.SnakeCaseStrategy.class)
     public record Page(String collectionId, String documentId, String url, List<Passage> passages,
-        List<Context> leftOutChunks)
+        List<Context> leftOutChunks, Passage inConversation)
     {
     }
 
     /**
-     * Neighbouring chunks of a page joined into one text, without the text they share.
+     * Neighbouring chunks of a page joined into one text, without the text they share. Also the notice of
+     * {@link Page#inConversation()}, see there.
      *
      * @param context the passage: the joined text of its chunks, with the score of its best chunk and the position
      *     and the prefix of its first chunk; in the text, the {@code <} of a tag of {@code documents} or of an element

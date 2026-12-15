@@ -222,8 +222,13 @@ class DefaultRAGTraceResourceTest
 
     private RAGChatRequestFilter createFilter(boolean rewriteQuestions) throws Exception
     {
-        return new RAGChatRequestFilter(List.of(COLLECTION), FILTER_PARAMETERS, null, null, null,
-            new QuestionRewriting(rewriteQuestions, null), new WikiReference(WIKI), this.filterComponentManager);
+        return createFilter(new QuestionRewriting(rewriteQuestions, null, null));
+    }
+
+    private RAGChatRequestFilter createFilter(QuestionRewriting rewriting) throws Exception
+    {
+        return new RAGChatRequestFilter(List.of(COLLECTION), FILTER_PARAMETERS, null, null, null, rewriting, false,
+            new WikiReference(WIKI), this.filterComponentManager);
     }
 
     /**
@@ -239,8 +244,13 @@ class DefaultRAGTraceResourceTest
 
     private RAGTrace traceRewriting(Boolean rewriteQuestions) throws Exception
     {
+        return traceRewriting(rewriteQuestions, null);
+    }
+
+    private RAGTrace traceRewriting(Boolean rewriteQuestions, String rewritingInstruction) throws Exception
+    {
         Response response = this.resource.trace(WIKI,
-            new RAGTraceRequest(MODEL, MESSAGES, null, null, null, null, rewriteQuestions));
+            new RAGTraceRequest(MODEL, MESSAGES, null, null, null, null, rewriteQuestions, rewritingInstruction));
         assertEquals(200, response.getStatus());
         return (RAGTrace) response.getEntity();
     }
@@ -248,13 +258,13 @@ class DefaultRAGTraceResourceTest
     private Response trace(Integer limitSemantic, Integer limitKeyword, Double minSemanticScore) throws Exception
     {
         return this.resource.trace(WIKI,
-            new RAGTraceRequest(MODEL, MESSAGES, limitSemantic, limitKeyword, minSemanticScore, null, null));
+            new RAGTraceRequest(MODEL, MESSAGES, limitSemantic, limitKeyword, minSemanticScore, null, null, null));
     }
 
     private Response traceWithMaximumLength(Integer maxSearchResultsLength) throws Exception
     {
         return this.resource.trace(WIKI,
-            new RAGTraceRequest(MODEL, MESSAGES, null, null, null, maxSearchResultsLength, null));
+            new RAGTraceRequest(MODEL, MESSAGES, null, null, null, maxSearchResultsLength, null, null));
     }
 
     private static Object reason(Response response)
@@ -306,7 +316,8 @@ class DefaultRAGTraceResourceTest
     @Test
     void traceWithoutModelIsInvalid() throws Exception
     {
-        Response response = this.resource.trace(WIKI, new RAGTraceRequest(" ", MESSAGES, null, null, null, null, null));
+        Response response =
+            this.resource.trace(WIKI, new RAGTraceRequest(" ", MESSAGES, null, null, null, null, null, null));
 
         assertEquals(400, response.getStatus());
         assertEquals("INVALID_REQUEST", reason(response));
@@ -316,7 +327,8 @@ class DefaultRAGTraceResourceTest
     @Test
     void traceWithoutMessagesIsInvalid() throws Exception
     {
-        Response response = this.resource.trace(WIKI, new RAGTraceRequest(MODEL, null, null, null, null, null, null));
+        Response response =
+            this.resource.trace(WIKI, new RAGTraceRequest(MODEL, null, null, null, null, null, null, null));
 
         assertEquals(400, response.getStatus());
         assertEquals("INVALID_REQUEST", reason(response));
@@ -424,6 +436,21 @@ class DefaultRAGTraceResourceTest
         RAGChatRequestFilter on = createFilter(true);
         runModel(on);
         assertNull(traceRewriting(false).rewriting());
+    }
+
+    @Test
+    void requestReplacesTheRewritingInstruction() throws Exception
+    {
+        Model model = runModel(createFilter(new QuestionRewriting(true, null, "Saved instruction.")));
+
+        traceRewriting(null, "Tried instruction.");
+        traceRewriting(null, "");
+        traceRewriting(null, null);
+
+        // An empty instruction is the default one; without one, the trace has the one of the filter.
+        assertEquals(List.of("Tried instruction.", RAGChatRequestFilter.getDefaultRewritingInstruction(),
+            "Saved instruction."),
+            model.requests.stream().map(request -> request.messages().get(0).getContent()).toList());
     }
 
     @Test

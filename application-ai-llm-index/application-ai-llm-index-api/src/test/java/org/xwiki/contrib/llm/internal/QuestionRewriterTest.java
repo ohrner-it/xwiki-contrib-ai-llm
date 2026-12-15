@@ -53,6 +53,7 @@ import ch.qos.logback.classic.Level;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNull;
+import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 /**
@@ -84,6 +85,8 @@ class QuestionRewriterTest
 
     private static final String NO_SEARCH = "{\"search\": false, \"questions\": []}";
 
+    private static final String CONFIGURED_INSTRUCTION = "Write the search questions for the latest message.";
+
     private static final SearchQuestion EXPECTED = new SearchQuestion("How to configure LDAP in XWiki 17.4?",
         List.of("XWiki 17.4", "LDAP"), List.of("Active Directory"));
 
@@ -95,11 +98,22 @@ class QuestionRewriterTest
     private final AtomicLong nanoTime = new AtomicLong();
 
     private final QuestionRewriter rewriter =
-        new QuestionRewriter(null, this.nanoTime::get);
+        new QuestionRewriter(null, null, this.nanoTime::get);
 
     private static ChatCompletionRequest request(ChatMessage... messages)
     {
         return ChatCompletionRequest.builder().model(MODEL).messages(List.of(messages)).build();
+    }
+
+    /**
+     * @return a question as typed, with the message XWiki sent for it, the given documents in front of the question,
+     *     as a client that keeps the search results in the conversation gives it back
+     */
+    private static ChatMessage sentQuestion(String typed, String documents)
+    {
+        ChatMessage question = new ChatMessage(USER, typed);
+        question.setSentUserMessage(documents + typed);
+        return question;
     }
 
     private static ChatCompletionRequest question()
@@ -155,6 +169,62 @@ class QuestionRewriterTest
     }
 
     @Test
+    void configuredInstructionIsTheSystemMessage()
+    {
+        QuestionRewriter configured = new QuestionRewriter(null, CONFIGURED_INSTRUCTION, this.nanoTime::get);
+
+        Rewriting rewriting = configured.rewrite(question(), answering(ONE_QUESTION));
+
+        List<ChatMessage> expected =
+            List.of(new ChatMessage(SYSTEM, CONFIGURED_INSTRUCTION), new ChatMessage(USER, QUESTION));
+        assertEquals(expected, this.sent.get(0).messages());
+        assertEquals(expected, rewriting.messages());
+    }
+
+    @Test
+    void blankInstructionIsTheDefaultOne()
+    {
+        new QuestionRewriter(null, " \n", this.nanoTime::get).rewrite(question(), answering(ONE_QUESTION));
+
+        assertEquals(QUESTION_REQUEST, this.sent.get(0).messages());
+    }
+
+    @Test
+    void withInstructionReplacesTheInstructionOnly()
+    {
+        QuestionRewriter withEffort = new QuestionRewriter("none", CONFIGURED_INSTRUCTION, this.nanoTime::get);
+
+        withEffort.withInstruction("Another instruction.").rewrite(question(), answering(ONE_QUESTION));
+        withEffort.withInstruction("").rewrite(question(), answering(ONE_QUESTION));
+        withEffort.rewrite(question(), answering(ONE_QUESTION));
+
+        assertEquals(List.of("Another instruction.", QuestionRewriter.INSTRUCTION, CONFIGURED_INSTRUCTION),
+            this.sent.stream().map(request -> request.messages().get(0).getContent()).toList());
+        assertEquals(List.of("none", "none", "none"),
+            this.sent.stream().map(ChatCompletionRequest::reasoningEffort).toList());
+    }
+
+    @Test
+    void rewriterWithAnotherInstructionSharesTheLoggingOfFailures()
+    {
+        this.rewriter.rewrite(question(), answering("not JSON"));
+        this.rewriter.withInstruction(CONFIGURED_INSTRUCTION).rewrite(question(), answering("not JSON either"));
+
+        assertEquals(Level.WARN, this.logCapture.getLogEvent(0).getLevel());
+        assertEquals(Level.DEBUG, this.logCapture.getLogEvent(1).getLevel());
+        assertLogged(2);
+    }
+
+    @Test
+    void configuredInstructionKeepsTheFormatOfTheAnswer()
+    {
+        new QuestionRewriter(null, CONFIGURED_INSTRUCTION, this.nanoTime::get).rewrite(question(),
+            answering(ONE_QUESTION));
+
+        assertEquals(QuestionRewriter.RESPONSE_FORMAT, this.sent.get(0).responseFormat());
+    }
+
+    @Test
     void atMostThreeEarlierQuestionsAreSentWithTheirAnswers()
     {
         List<ChatMessage> conversation = new ArrayList<>();
@@ -181,14 +251,185 @@ class QuestionRewriterTest
         ChatMessage last = new ChatMessage(USER, QUESTION);
 
         rewrite(request(first, firstAnswer, second, secondAnswer, last), ONE_QUESTION);
-        rewrite(request(first, new ChatMessage(ASSISTANT, "v".repeat(4001)), last), ONE_QUESTION);
 
-        // 150 + 3700 + 100 characters are more than 4000: the first pair is left out, not cut.
+        // 3700 + 150, and the 200 of the first question with its answer, are more than 4000: the first question is
+        // left out with its answer, not cut.
         assertEquals(List.of(new ChatMessage(SYSTEM, QuestionRewriter.INSTRUCTION), second, secondAnswer, last),
             this.sent.get(0).messages());
-        // A message longer than the limit leaves out itself and everything before it.
-        assertEquals(List.of(new ChatMessage(SYSTEM, QuestionRewriter.INSTRUCTION), last),
-            this.sent.get(1).messages());
+    }
+
+    @Test
+    void newestAnswerIsCutToItsStartWithinTheRoomTheEarlierMessagesLeave()
+    {
+        ChatMessage first = new ChatMessage(USER, "Question 1");
+        ChatMessage answer = new ChatMessage(ASSISTANT, "a".repeat(2999) + "\n\n" + "b".repeat(2999));
+        ChatMessage last = new ChatMessage(USER, QUESTION);
+
+        rewrite(request(first, answer, last), ONE_QUESTION);
+
+        // 4000 characters less the 10 of the question leave 3990 for the answer, the marker included: it is cut at
+        // the end of its first paragraph, the last one within them.
+        assertEquals(List.of(new ChatMessage(SYSTEM, QuestionRewriter.INSTRUCTION), first,
+            new ChatMessage(ASSISTANT, "a".repeat(2999) + "\n[...]"), last), this.sent.get(0).messages());
+    }
+
+    @Test
+    void newestAnswerWithoutBoundaryIsCutWhereTheEarlierMessagesReachTheCharacterLimit()
+    {
+        ChatMessage first = new ChatMessage(USER, "Question 1");
+        ChatMessage answer = new ChatMessage(ASSISTANT, "x".repeat(5000));
+        ChatMessage last = new ChatMessage(USER, QUESTION);
+
+        rewrite(request(first, answer, last), ONE_QUESTION);
+
+        // 4000 characters less the 10 of the question and the 6 of the marker.
+        assertEquals(List.of(new ChatMessage(SYSTEM, QuestionRewriter.INSTRUCTION), first,
+            new ChatMessage(ASSISTANT, "x".repeat(3984) + "\n[...]"), last), this.sent.get(0).messages());
+    }
+
+    @Test
+    void ofSeveralAnswersToAQuestionOnlyTheNewestGetsTheRoomLeft()
+    {
+        ChatMessage first = new ChatMessage(USER, "Question 1");
+        ChatMessage firstAnswer = new ChatMessage(ASSISTANT, "x".repeat(3000));
+        ChatMessage secondAnswer = new ChatMessage(ASSISTANT, "y".repeat(3000));
+        ChatMessage last = new ChatMessage(USER, QUESTION);
+
+        rewrite(request(first, firstAnswer, secondAnswer, last), ONE_QUESTION);
+
+        // The first answer is cut to 1000 characters with the marker; the newest gets the 1000 of an earlier answer
+        // and the 1990 that the question and the cut answers leave of 4000.
+        assertEquals(List.of(new ChatMessage(SYSTEM, QuestionRewriter.INSTRUCTION), first,
+            new ChatMessage(ASSISTANT, "x".repeat(994) + "\n[...]"),
+            new ChatMessage(ASSISTANT, "y".repeat(2984) + "\n[...]"), last), this.sent.get(0).messages());
+    }
+
+    @Test
+    void olderAnswersAreCutToTheirStartSoThatThreeQuestionsFit()
+    {
+        String text = "s".repeat(599) + "\n\n" + "t".repeat(2000);
+        List<ChatMessage> conversation = new ArrayList<>();
+        for (int i = 1; i <= 3; i++) {
+            conversation.add(new ChatMessage(USER, "Question " + i));
+            conversation.add(new ChatMessage(ASSISTANT, text));
+        }
+        conversation.add(new ChatMessage(USER, QUESTION));
+
+        rewrite(request(conversation.toArray(ChatMessage[]::new)), ONE_QUESTION);
+
+        // Each of the two older answers is cut after its first paragraph, within 1000 characters with the marker;
+        // the 2601 characters of the newest answer fit into the room the three questions and the cut answers leave.
+        ChatMessage cut = new ChatMessage(ASSISTANT, "s".repeat(599) + "\n[...]");
+        assertEquals(List.of(new ChatMessage(SYSTEM, QuestionRewriter.INSTRUCTION), conversation.get(0), cut,
+            conversation.get(2), cut, conversation.get(4), conversation.get(5), conversation.get(6)),
+            this.sent.get(0).messages());
+    }
+
+    @Test
+    void oldestQuestionsAreLeftOutWhenTheCutAnswersDoNotFit()
+    {
+        ChatMessage first = new ChatMessage(USER, "q".repeat(1990));
+        ChatMessage firstAnswer = new ChatMessage(ASSISTANT, "Answer 1");
+        ChatMessage second = new ChatMessage(USER, "r".repeat(1990));
+        ChatMessage secondAnswer = new ChatMessage(ASSISTANT, "x".repeat(3000));
+        ChatMessage third = new ChatMessage(USER, "Question 3");
+        ChatMessage thirdAnswer = new ChatMessage(ASSISTANT, "Answer 3");
+        ChatMessage last = new ChatMessage(USER, QUESTION);
+
+        rewrite(request(first, firstAnswer, second, secondAnswer, third, thirdAnswer, last), ONE_QUESTION);
+
+        // 18 characters for the third question and its answer, 1990 + 1000 for the second one with its answer cut
+        // where it reaches 994 characters, as it has no boundary to cut at: the first one, 1998 more, does not fit.
+        assertEquals(List.of(new ChatMessage(SYSTEM, QuestionRewriter.INSTRUCTION), second,
+            new ChatMessage(ASSISTANT, "x".repeat(994) + "\n[...]"), third, thirdAnswer, last),
+            this.sent.get(0).messages());
+    }
+
+    @Test
+    void questionsAreSentAsTypedWithoutTheMessageXWikiSentForThem()
+    {
+        ChatMessage earlier = sentQuestion("Question 1", "<documents>\nDocuments\n</documents>\n\n");
+        ChatMessage answer = new ChatMessage(ASSISTANT, "Answer 1");
+        ChatMessage last = sentQuestion(QUESTION, "<documents>\nOld documents\n</documents>\n\n");
+
+        rewrite(request(earlier, answer, last), ONE_QUESTION);
+
+        List<ChatMessage> messages = this.sent.get(0).messages();
+        assertEquals(List.of(new ChatMessage(SYSTEM, QuestionRewriter.INSTRUCTION), new ChatMessage(USER, "Question 1"),
+            answer, new ChatMessage(USER, QUESTION)), messages);
+        // The rewriting trace shows the messages sent.
+        assertNull(messages.get(1).getSentUserMessage());
+        assertNull(messages.get(3).getSentUserMessage());
+    }
+
+    @Test
+    void messagesBeforeTheFirstQuestionAreNotSent()
+    {
+        ChatMessage first = new ChatMessage(USER, "Question 1");
+        ChatMessage answer = new ChatMessage(ASSISTANT, "Answer 1");
+        ChatMessage last = new ChatMessage(USER, QUESTION);
+
+        rewrite(request(new ChatMessage(ASSISTANT, "Hello, how can I help?"), first, answer, last), ONE_QUESTION);
+
+        assertEquals(List.of(new ChatMessage(SYSTEM, QuestionRewriter.INSTRUCTION), first, answer, last),
+            this.sent.get(0).messages());
+    }
+
+    static Stream<Arguments> answersWithSources()
+    {
+        return Stream.of(
+            Arguments.of("Sources: https://wiki/a \nhttps://wiki/b \n\n\nThe answer.", "The answer."),
+            Arguments.of("Sources: https://wiki/a \n\n\nSources: https://wiki/a \n\n\nThe answer.", "The answer."),
+            // As written on Windows, where the line break after a URL is the one of the platform.
+            Arguments.of("Sources: https://wiki/a \r\n\n\nThe answer.", "The answer."),
+            Arguments.of("Sources: https://wiki/a \r\n\r\n\r\nThe answer.", "The answer."),
+            Arguments.of("Sources: https://wiki/a \n\n\n", ""));
+    }
+
+    @ParameterizedTest
+    @MethodSource("answersWithSources")
+    void sourcesBeforeAnEarlierAnswerAreNotSent(String answer, String sent)
+    {
+        rewrite(request(new ChatMessage(USER, "Question 1"), new ChatMessage(ASSISTANT, answer),
+            new ChatMessage(USER, QUESTION)), ONE_QUESTION);
+
+        assertEquals(new ChatMessage(ASSISTANT, sent), this.sent.get(0).messages().get(2));
+    }
+
+    static Stream<ChatMessage> answersWithoutSourcesToRemove()
+    {
+        return Stream.of(
+            // No empty line after the sources.
+            new ChatMessage(ASSISTANT, "Sources: https://wiki/a"),
+            // A URL with a space, which the sources cannot delimit.
+            new ChatMessage(ASSISTANT, "Sources: https://wiki/my page \n\n\nThe answer."),
+            // Not at the start.
+            new ChatMessage(ASSISTANT, "The answer.\n\nSources: https://wiki/a \n\n\n"),
+            // No text, as an answer with tool calls.
+            new ChatMessage(ASSISTANT, null));
+    }
+
+    @ParameterizedTest
+    @MethodSource("answersWithoutSourcesToRemove")
+    void answerWithoutSourcesToRemoveIsSentAsItIs(ChatMessage answer)
+    {
+        rewrite(request(new ChatMessage(USER, "Question 1"), answer, new ChatMessage(USER, QUESTION)), ONE_QUESTION);
+
+        assertSame(answer, this.sent.get(0).messages().get(2));
+    }
+
+    @Test
+    void newestEarlierQuestionBeyondTheCharacterLimitLeavesOutAllEarlierMessages()
+    {
+        ChatMessage first = new ChatMessage(USER, "Question 1");
+        ChatMessage firstAnswer = new ChatMessage(ASSISTANT, "Answer 1");
+        ChatMessage tooLong = new ChatMessage(USER, "x".repeat(4000));
+        ChatMessage longAnswer = new ChatMessage(ASSISTANT, "Answer 2");
+        ChatMessage last = new ChatMessage(USER, QUESTION);
+
+        rewrite(request(first, firstAnswer, tooLong, longAnswer, last), ONE_QUESTION);
+
+        assertEquals(List.of(new ChatMessage(SYSTEM, QuestionRewriter.INSTRUCTION), last), this.sent.get(0).messages());
     }
 
     @Test
@@ -237,7 +478,7 @@ class QuestionRewriterTest
     @Test
     void reasoningEffortOfTheRewritingIsFixed()
     {
-        QuestionRewriter withEffort = new QuestionRewriter("none", this.nanoTime::get);
+        QuestionRewriter withEffort = new QuestionRewriter("none", null, this.nanoTime::get);
 
         Rewriting rewriting = withEffort.rewrite(question().but().reasoningEffort("high").build(),
             answering(ONE_QUESTION));
@@ -478,6 +719,22 @@ class QuestionRewriterTest
 
         assertEquals(List.of(question("How to install the LDAP authenticator?", List.of("Authenticator"),
             List.of("Active Directory", "LDAP"))), rewriting.questions());
+    }
+
+    @Test
+    void termOnlyInTheMessageXWikiSentForAnEarlierQuestionBecomesAnAlternative()
+    {
+        ChatCompletionRequest request = request(sentQuestion("Which authenticator do I need?",
+            "<documents>\n<document>Use the LDAP authenticator.</document>\n</documents>\n\n"),
+            new ChatMessage(ASSISTANT, "The one in the documents."), new ChatMessage(USER, "How do I install it?"));
+
+        Rewriting rewriting = rewrite(request, "{\"search\":true,\"questions\":[{\"question\":"
+            + "\"How to install the LDAP authenticator?\",\"terms\":[\"LDAP\",\"Authenticator\"],"
+            + "\"alternatives\":[]}]}");
+
+        // Typed by the user: a term; only in the documents XWiki sent with the question: an alternative.
+        assertEquals(List.of(question("How to install the LDAP authenticator?", List.of("Authenticator"),
+            List.of("LDAP"))), rewriting.questions());
     }
 
     @Test

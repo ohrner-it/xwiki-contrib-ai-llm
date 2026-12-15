@@ -25,6 +25,7 @@ import java.util.UUID;
 
 import javax.inject.Provider;
 
+import org.apache.commons.lang3.StringUtils;
 import org.apache.commons.lang3.function.FailableConsumer;
 import org.apache.commons.lang3.function.FailableSupplier;
 import org.slf4j.Logger;
@@ -56,15 +57,31 @@ import com.xpn.xwiki.XWikiContext;
  * search questions (see {@link QuestionRewriter}), which are searched instead of the message; when the message needs no
  * search, the request gets no search results. The rewriting is a request of its own, without streaming, before the
  * answer.
+ * <p>
+ * When the search results are kept in the conversation, the answer gives the last user message as XWiki sent it to
+ * the model, with its documents, in the first chunk of a streamed answer ({@link ChatMessage#getSentUserMessage()}).
+ * The chunks
+ * found that the documents of the earlier user messages already contain are then not sent again: a notice with the URL
+ * of their page takes their place, in the documents and in the context of the answer (see
+ * {@link SearchResultsRenderer}).
+ * <p>
+ * The sources of the answer, the URLs of the search results sent to the model, start the content of the answer, and
+ * are the content of the first chunk of a streamed answer; the answer gives them as
+ * {@link ChatMessage#getSourcesText()} as well.
  *
  * @version $Id$
  * @since 0.3
  */
 public class RAGChatRequestFilter extends AbstractChatRequestFilter
 {
+    /**
+     * The start of the sources text the filter puts before an answer, see
+     * {@link #sourcesText(ChatCompletionRequest, Preparation)}.
+     */
+    static final String SOURCES_PREFIX = "Sources: ";
+
     private static final String NL = "\n";
     private static final String NL2 = "\n\n";
-    private static final String SOURCES_STRING2 = "Sources: ";
 
     private static final Logger LOGGER = LoggerFactory.getLogger(RAGChatRequestFilter.class);
 
@@ -91,8 +108,10 @@ public class RAGChatRequestFilter extends AbstractChatRequestFilter
      * @param chunkTemplate the template of a search result; blank for the default template
      * @param maxSearchResultsLength the maximum length of the search results in characters, or
      *     {@code null} or 0 or less for no maximum
-     * @param rewriting whether the model rewrites the last message into search questions before the search, and with
-     *     which reasoning effort
+     * @param rewriting whether the model rewrites the last message into search questions before the search, with
+     *     which reasoning effort and instruction
+     * @param keepSearchResults whether the search results are kept in the conversation: the answer gives the last
+     *     user message as sent
      * @param wiki the wiki where the filter is defined
      * @param componentManager the component manager to get components from
      */
@@ -104,6 +123,7 @@ public class RAGChatRequestFilter extends AbstractChatRequestFilter
         String chunkTemplate,
         Integer maxSearchResultsLength,
         QuestionRewriting rewriting,
+        boolean keepSearchResults,
         WikiReference wiki,
         ComponentManager componentManager) throws ComponentLookupException
     {
@@ -115,18 +135,20 @@ public class RAGChatRequestFilter extends AbstractChatRequestFilter
         this.wikiReference = wiki;
         this.collectionManager = componentManager.getInstance(CollectionManager.class);
         this.contextProvider = componentManager.getInstance(XWikiContext.TYPE_PROVIDER);
-        this.contextSearch = new ContextSearch(contextPrompt, chunkTemplate, rewriting.reasoningEffort())
-            .with(this.maxSearchResultsLength, rewriting.enabled(), null);
+        this.contextSearch = new ContextSearch(contextPrompt, chunkTemplate, rewriting.reasoningEffort(),
+            rewriting.instruction(), keepSearchResults).with(this.maxSearchResultsLength, rewriting.enabled(), null);
     }
 
     /**
      * A filter like the given one, with other search parameters, another maximum length of the search results and
-     * another setting of the rewriting, passing requests on to the same filter or model.
+     * other settings of the rewriting, passing requests on to the same filter or model.
      *
+     * @param contextSearch the context search of the given filter, or one derived from it
      * @param unavailableModel why there is no model to rewrite questions, or {@code null}
      */
-    private RAGChatRequestFilter(RAGChatRequestFilter filter, HybridSearchParameters searchParameters,
-        Integer maxSearchResultsLength, boolean rewriteQuestions, String unavailableModel)
+    private RAGChatRequestFilter(RAGChatRequestFilter filter, ContextSearch contextSearch,
+        HybridSearchParameters searchParameters, Integer maxSearchResultsLength, boolean rewriteQuestions,
+        String unavailableModel)
     {
         this.collections = filter.collections;
         this.searchParameters = getSearchParameters(searchParameters);
@@ -136,8 +158,7 @@ public class RAGChatRequestFilter extends AbstractChatRequestFilter
         this.wikiReference = filter.wikiReference;
         this.collectionManager = filter.collectionManager;
         this.contextProvider = filter.contextProvider;
-        this.contextSearch =
-            filter.contextSearch.with(this.maxSearchResultsLength, rewriteQuestions, unavailableModel);
+        this.contextSearch = contextSearch.with(this.maxSearchResultsLength, rewriteQuestions, unavailableModel);
         setNext(filter.getNext());
     }
 
@@ -179,14 +200,23 @@ public class RAGChatRequestFilter extends AbstractChatRequestFilter
     }
 
     /**
+     * @return the rewriting instruction of a filter whose rewriting instruction is blank
+     * @since 1.0.2
+     */
+    public static String getDefaultRewritingInstruction()
+    {
+        return QuestionRewriter.INSTRUCTION;
+    }
+
+    /**
      * @param searchParameters the parameters of the search in the collections, with the same defaults as in the
      *     constructor
      * @return a filter like this one, but with the given search parameters
      */
     public RAGChatRequestFilter withSearchParameters(HybridSearchParameters searchParameters)
     {
-        return new RAGChatRequestFilter(this, searchParameters, this.maxSearchResultsLength, this.rewriteQuestions,
-            this.unavailableModel);
+        return new RAGChatRequestFilter(this, this.contextSearch, searchParameters, this.maxSearchResultsLength,
+            this.rewriteQuestions, this.unavailableModel);
     }
 
     /**
@@ -196,8 +226,8 @@ public class RAGChatRequestFilter extends AbstractChatRequestFilter
      */
     public RAGChatRequestFilter withMaxSearchResultsLength(Integer maxSearchResultsLength)
     {
-        return new RAGChatRequestFilter(this, this.searchParameters, maxSearchResultsLength, this.rewriteQuestions,
-            this.unavailableModel);
+        return new RAGChatRequestFilter(this, this.contextSearch, this.searchParameters, maxSearchResultsLength,
+            this.rewriteQuestions, this.unavailableModel);
     }
 
     /**
@@ -207,8 +237,19 @@ public class RAGChatRequestFilter extends AbstractChatRequestFilter
      */
     public RAGChatRequestFilter withQuestionRewriting(boolean rewriteQuestions)
     {
-        return new RAGChatRequestFilter(this, this.searchParameters, this.maxSearchResultsLength, rewriteQuestions,
-            this.unavailableModel);
+        return new RAGChatRequestFilter(this, this.contextSearch, this.searchParameters, this.maxSearchResultsLength,
+            rewriteQuestions, this.unavailableModel);
+    }
+
+    /**
+     * @param instruction the rewriting instruction; blank for the default one
+     * @return a filter like this one, but with the given rewriting instruction
+     * @since 1.0.2
+     */
+    public RAGChatRequestFilter withRewritingInstruction(String instruction)
+    {
+        return new RAGChatRequestFilter(this, this.contextSearch.withRewritingInstruction(instruction),
+            this.searchParameters, this.maxSearchResultsLength, this.rewriteQuestions, this.unavailableModel);
     }
 
     /**
@@ -221,7 +262,7 @@ public class RAGChatRequestFilter extends AbstractChatRequestFilter
      */
     public RAGChatRequestFilter withUnavailableModel(String reason)
     {
-        return new RAGChatRequestFilter(this, this.searchParameters, this.maxSearchResultsLength,
+        return new RAGChatRequestFilter(this, this.contextSearch, this.searchParameters, this.maxSearchResultsLength,
             this.rewriteQuestions, reason);
     }
 
@@ -286,17 +327,17 @@ public class RAGChatRequestFilter extends AbstractChatRequestFilter
 
         // First, modify the request with additional context as needed
         ChatCompletionRequest modifiedRequest = request.but().messages(preparation.messages()).build();
-        String sources = preparation.sources();
 
         long timestamp = System.currentTimeMillis() / 1000;
 
         // Set the id to a random UUID
         String id = UUID.randomUUID().toString();
 
-        // Create and send a custom ChatCompletionChunk with the sources; its text would be part of an answer the
-        // client asked to have a format.
-        String sourcesText = request.responseFormat() == null ? SOURCES_STRING2 + sources + NL2 : "";
+        // The first chunk carries the context and the memory, also when it has no text.
+        String sourcesText = sourcesText(request, preparation);
         ChatMessage chatMessage = new ChatMessage("assistant", sourcesText, preparation.sent());
+        chatMessage.setSentUserMessage(preparation.sentUserMessage());
+        chatMessage.setSourcesText(StringUtils.defaultIfEmpty(sourcesText, null));
 
         ChatCompletionChunkChoice choice = new ChatCompletionChunkChoice(0, chatMessage, null);
         ChatCompletionChunk sourcesResponse = new ChatCompletionChunk(id, timestamp, request.model(), List.of(choice));
@@ -325,15 +366,30 @@ public class RAGChatRequestFilter extends AbstractChatRequestFilter
         if (!response.choices().isEmpty()) {
             ChatMessage message = response.choices().get(0).message();
             message.setContext(preparation.sent());
+            message.setSentUserMessage(preparation.sentUserMessage());
             // Add full memory to the message
             message.setMemory(llmCurrentMemoryState);
-            // Add the sources to the content, unless the client asked the answer to have a format, which they would
-            // break.
-            if (request.responseFormat() == null) {
-                message.setContent(SOURCES_STRING2 + preparation.sources() + NL2 + message.getContent());
+            String sourcesText = sourcesText(request, preparation);
+            if (!sourcesText.isEmpty()) {
+                message.setContent(sourcesText + message.getContent());
+                message.setSourcesText(sourcesText);
             }
         }
         return response;
+    }
+
+    /**
+     * The text has a format of its own, which {@link LastMessages} reads to remove it from earlier answers that a
+     * client sends back with it: the {@link #SOURCES_PREFIX}, then for each search result sent to the model its URL, a
+     * space and a line break, then two line breaks.
+     *
+     * @return the text that starts the answer; empty when no search result was sent, or when the client asked the
+     *     answer to have a format, which the text would break
+     */
+    private static String sourcesText(ChatCompletionRequest request, Preparation preparation)
+    {
+        String sources = preparation.sources();
+        return request.responseFormat() != null || sources.isEmpty() ? "" : SOURCES_PREFIX + sources + NL2;
     }
 
     private String formatMessages(List<ChatMessage> messages)

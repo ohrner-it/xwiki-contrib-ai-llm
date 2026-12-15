@@ -306,6 +306,7 @@ $services.localization.render('AI.MCP.Code.security.notice.filters')
             &lt;span class="mcp-chip-empty xHint"&gt;$escapetool.xml($services.localization.render('AI.MCP.Code.spaceFilter.empty'))&lt;/span&gt;
           &lt;/div&gt;
         &lt;/div&gt;
+        &lt;p class="xHint mcp-hidden-pages-hint"&gt;$escapetool.xml($services.localization.render('AI.MCP.Code.spaceFilter.hiddenPagesHint', [$services.localization.render('platform.core.profile.displayHiddenDocuments')]))&lt;/p&gt;
         &lt;div class="mcp-picker-tree"&gt;{{/html}}
 
 ## Lists up to 500 children per node instead of 15, so that no space hides behind a "more" node: at the top level

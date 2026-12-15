@@ -156,6 +156,8 @@
     'ui.summary.hidden',
     'ui.summary.merged',
     'ui.summary.searchResults',
+    'ui.summary.cut',
+    'ui.summary.leftOut',
     'ui.summary.messages',
     'ui.queries.embedded',
     'ui.queries.keywordQuery',
@@ -168,14 +170,19 @@
     'ui.pageLimit',
     'ui.similarityNote',
     'ui.bm25Note',
+    'ui.rankNote',
     'ui.mergedNote',
     'ui.searchResultsNote',
     'ui.maxLength',
+    'ui.maxLengthRule',
     'ui.noMaxLength',
     'ui.overrun',
     'ui.pageScore',
     'ui.chunks',
+    'ui.chunkNumber',
     'ui.leftOutChunks',
+    'ui.inConversation',
+    'ui.summary.inConversation',
     'ui.use.USED',
     'ui.use.CUT',
     'ui.use.LEFT_OUT',
@@ -188,7 +195,6 @@
     'ui.short.semantic',
     'ui.short.keyword',
     'ui.column.rank',
-    'ui.column.position',
     'ui.column.similarity',
     'ui.column.bm25',
     'ui.column.rrf',
@@ -340,6 +346,27 @@ define('xwiki-llm-rag-trace', ['xwiki-l10n!xwiki-llm-rag-trace-messages'], funct
     return result;
   }
 
+  /**
+   * The content of a chunk, with its position in its page. The trace counts the chunks of a page from 0
+   * ('chunk_index'), the display from 1.
+   */
+  function chunkCell(context) {
+    const result = cell(chunkBlock(context.content));
+    if (typeof context.chunk_index === 'number') {
+      result.appendChild(element('div', 'xHint llm-rag-trace-chunk-number',
+        l10n.get('ui.chunkNumber', context.chunk_index + 1)));
+    }
+    return result;
+  }
+
+  /**
+   * The positions of chunks in their page, counted from 1, ascending.
+   */
+  function chunkNumbers(chunks) {
+    return chunks.filter(chunk =&gt; typeof chunk.chunk_index === 'number').map(chunk =&gt; chunk.chunk_index + 1)
+      .sort((first, second) =&gt; first - second).join(', ');
+  }
+
   function cell(content, className) {
     if (content instanceof Node) {
       const result = element('td', className);
@@ -404,7 +431,7 @@ define('xwiki-llm-rag-trace', ['xwiki-l10n!xwiki-llm-rag-trace-messages'], funct
     const children = [paragraph(l10n.get('ui.rewriting.note'), 'xHint')];
     const firstLook = rewriting.first_look;
     if (firstLook) {
-      children.push(paragraph(l10n.get('ui.rewriting.secondLook', firstLook.duration_millis)));
+      children.push(paragraph(l10n.get('ui.rewriting.secondLook')));
     }
     let summary;
     if (rewriting.failure) {
@@ -454,7 +481,7 @@ define('xwiki-llm-rag-trace', ['xwiki-l10n!xwiki-llm-rag-trace-messages'], funct
     if (firstLook) {
       children.push(element('div', 'llm-rag-trace-label', l10n.get('ui.rewriting.firstAnswer')));
       children.push(chunkBlock(firstLook.answer));
-      summary = l10n.get('ui.summary.secondLook', summary);
+      summary = l10n.get('ui.summary.secondLook', summary, firstLook.duration_millis);
     }
     if (rewriting.answer !== null &amp;&amp; rewriting.answer !== undefined) {
       children.push(element('div', 'llm-rag-trace-label',
@@ -543,15 +570,17 @@ define('xwiki-llm-rag-trace', ['xwiki-l10n!xwiki-llm-rag-trace-messages'], funct
     } else {
       const semantic = kind === 'semantic';
       children.push(paragraph(l10n.get(semantic ? 'ui.similarityNote' : 'ui.bm25Note'), 'xHint'));
-      children.push(table([l10n.get('ui.column.position'),
+      children.push(paragraph(l10n.get('ui.rankNote'), 'xHint'));
+      children.push(table([l10n.get('ui.column.rank'),
         l10n.get(semantic ? 'ui.column.similarity' : 'ui.column.bm25'),
-        l10n.get('ui.column.page'), l10n.get('ui.column.chunk')], search.results.map((hit, index) =&gt; {
+        l10n.get('ui.column.page'), l10n.get('ui.column.chunk')], search.results.map(hit =&gt; {
         const score = element('div', null, formatNumber(hit.context.similarity_score));
         if (hit.left_out) {
           score.appendChild(element('div', 'xHint', l10n.get(LEFT_OUT_REASONS[hit.left_out])));
         }
-        return row(hit.left_out ? 'llm-rag-trace-left-out' : null, cell(index + 1),
-          cell(score, 'llm-rag-trace-score'), pageCell(hit.context), cell(chunkBlock(hit.context.content)));
+        // The rank the merge uses, sent by the server; a hit that is not used has none.
+        return row(hit.left_out ? 'llm-rag-trace-left-out' : null, cell(hit.rank, 'llm-rag-trace-rank'),
+          cell(score, 'llm-rag-trace-score'), pageCell(hit.context), chunkCell(hit.context));
       })));
     }
     const result = step(number, l10n.get(kind), searchSummary(search), false, ...children);
@@ -599,7 +628,7 @@ define('xwiki-llm-rag-trace', ['xwiki-l10n!xwiki-llm-rag-trace-messages'], funct
       children.push(table([l10n.get('ui.column.rank'), l10n.get('ui.column.rrf'), l10n.get('ui.column.page'),
         l10n.get('ui.column.chunk')], search.results.map((result, index) =&gt; row(null, cell(index + 1),
         cell(scoreBar(result, maximumScore), 'llm-rag-trace-score'), pageCell(result.context),
-        cell(chunkBlock(result.context.content))))));
+        chunkCell(result.context)))));
     }
     return step(number, l10n.get('ui.step.merged'),
       l10n.get('ui.summary.merged', (search.pages || []).length, search.results.length), false, ...children);
@@ -664,16 +693,56 @@ define('xwiki-llm-rag-trace', ['xwiki-l10n!xwiki-llm-rag-trace-messages'], funct
   function passageDetails(passage) {
     const details = element('div', 'xHint');
     details.appendChild(element('div', 'llm-rag-trace-passage-chunks',
-      l10n.get('ui.chunks', passage.chunks.map(chunk =&gt; chunk.chunk_index).join(', '))));
+      l10n.get('ui.chunks', chunkNumbers(passage.chunks))));
     if (passage.separation) {
       details.appendChild(element('div', null, l10n.get('ui.separation.' + passage.separation)));
     }
+    details.appendChild(useElement(passage));
+    return details;
+  }
+
+  /**
+   * Whether a passage or a notice is in the search results.
+   */
+  function useElement(passage) {
     let use = l10n.get('ui.use.' + passage.use);
     if (passage.use === 'CUT') {
       use = l10n.get('ui.use.CUT', passage.sent_length, passage.context.content.length);
     }
-    details.appendChild(element('div', 'llm-rag-trace-use')).appendChild(element('strong', null, use));
+    const result = element('div', 'llm-rag-trace-use');
+    result.appendChild(element('strong', null, use));
+    return result;
+  }
+
+  /**
+   * The chunks a notice stands for, which the conversation already contains, and whether the notice is sent.
+   */
+  function noticeDetails(notice) {
+    const details = element('div', 'xHint');
+    details.appendChild(element('div', 'llm-rag-trace-in-conversation',
+      l10n.get('ui.inConversation', chunkNumbers(notice.chunks))));
+    details.appendChild(useElement(notice));
     return details;
+  }
+
+  /**
+   * The number of passages used, the length of the search results, how many passages the maximum length cut or left
+   * out, and how many pages have chunks already in the conversation.
+   */
+  function searchResultsSummary(searchResults, passages, notices) {
+    const count = use =&gt; passages.filter(passage =&gt; passage.use === use).length;
+    const parts = [l10n.get('ui.summary.searchResults', passages.length - count('LEFT_OUT'), passages.length,
+      searchResults.length)];
+    if (count('CUT') &gt; 0) {
+      parts.push(l10n.get('ui.summary.cut', count('CUT')));
+    }
+    if (count('LEFT_OUT') &gt; 0) {
+      parts.push(l10n.get('ui.summary.leftOut', count('LEFT_OUT')));
+    }
+    if (notices.length &gt; 0) {
+      parts.push(l10n.get('ui.summary.inConversation', notices.length));
+    }
+    return parts.join(', ');
   }
 
   /**
@@ -685,12 +754,14 @@ define('xwiki-llm-rag-trace', ['xwiki-l10n!xwiki-llm-rag-trace-messages'], funct
       children.push(paragraph(l10n.get('ui.noMaxLength', searchResults.length)));
     } else {
       children.push(paragraph(l10n.get('ui.maxLength', searchResults.max_length, searchResults.length)));
+      children.push(paragraph(l10n.get('ui.maxLengthRule', searchResults.min_cut_length), 'xHint'));
       if (searchResults.length &gt; searchResults.max_length) {
         children.push(paragraph(l10n.get('ui.overrun'), 'box warningmessage'));
       }
     }
     const passages = searchResults.pages.flatMap(page =&gt; page.passages);
-    if (passages.length === 0) {
+    const notices = searchResults.pages.map(page =&gt; page.in_conversation).filter(Boolean);
+    if (passages.length === 0 &amp;&amp; notices.length === 0) {
       children.push(paragraph(l10n.get('ui.noResults')));
     } else {
       // With one question, its pages, whose score shows the part of each search; with several, the merged pages.
@@ -700,9 +771,11 @@ define('xwiki-llm-rag-trace', ['xwiki-l10n!xwiki-llm-rag-trace-messages'], funct
       const rows = [];
       searchResults.pages.forEach((page, pageIndex) =&gt; {
         const pageResult = pageResults.get(pageKey(page));
-        page.passages.forEach((passage, passageIndex) =&gt; {
+        // The passages of the page, then the notice that the conversation already contains its other chunks.
+        const results = page.in_conversation ? [...page.passages, page.in_conversation] : page.passages;
+        results.forEach((passage, passageIndex) =&gt; {
           const passageCell = cell(chunkBlock(passage.context.content));
-          passageCell.appendChild(passageDetails(passage));
+          passageCell.appendChild(passage === page.in_conversation ? noticeDetails(passage) : passageDetails(passage));
           const cells = passageIndex === 0 ? [cell(pageIndex + 1),
             cell(pageResult &amp;&amp; maximumScore &gt; 0 ? pageScore(pageResult, maximumScore) : '',
               'llm-rag-trace-score'),
@@ -711,15 +784,16 @@ define('xwiki-llm-rag-trace', ['xwiki-l10n!xwiki-llm-rag-trace-messages'], funct
         });
         if (page.left_out_chunks.length &gt; 0) {
           rows.push(row('llm-rag-trace-left-out', cell(''), cell(''), cell(''), cell(l10n.get('ui.leftOutChunks',
-            searchResults.max_chunks_per_page, page.left_out_chunks.map(chunk =&gt; chunk.chunk_index).join(', ')))));
+            searchResults.max_chunks_per_page, chunkNumbers(page.left_out_chunks)))));
         }
       });
       children.push(table([l10n.get('ui.column.rank'), l10n.get('ui.pageScore'), l10n.get('ui.column.page'),
         l10n.get('ui.column.passage')], rows));
     }
-    const used = passages.filter(passage =&gt; passage.use !== 'LEFT_OUT').length;
-    return step(number, l10n.get('ui.step.searchResults'),
-      l10n.get('ui.summary.searchResults', used, passages.length, searchResults.length), true, ...children);
+    const result = step(number, l10n.get('ui.step.searchResults'),
+      searchResultsSummary(searchResults, passages, notices), true, ...children);
+    result.classList.add('llm-rag-trace-search-results');
+    return result;
   }
 
   function renderMessages(number, messages) {

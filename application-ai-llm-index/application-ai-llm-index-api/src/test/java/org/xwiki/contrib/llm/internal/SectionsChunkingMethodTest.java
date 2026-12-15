@@ -20,8 +20,12 @@
 package org.xwiki.contrib.llm.internal;
 
 import java.io.StringReader;
+import java.util.ArrayList;
 import java.util.Arrays;
+import java.util.Collections;
 import java.util.List;
+import java.util.stream.Collectors;
+import java.util.stream.IntStream;
 
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -67,6 +71,10 @@ class SectionsChunkingMethodTest
     private static final String S2 = "Second paragraph is short.";
 
     private static final String S3 = "Third paragraph closes the section now.";
+
+    private static final String VIDEO = "Video: APPROVED (under the following conditions)";
+
+    private static final String INTRO = "Intro text of the section.";
 
     private static final String LONG_PARAGRAPH =
         "Long paragraph number 1 goes here. Long paragraph number 2 goes here. Long paragraph number 3 goes here.";
@@ -551,5 +559,701 @@ class SectionsChunkingMethodTest
 
         assertChunks(List.of("Page > T\n\n| %s | %s |\n| --- | --- |".formatted("x".repeat(20), "y".repeat(20)),
             "Page > T\n\n| a1 | b1 |\n| a2 | b2 |\n| a3 | b3 |"));
+    }
+
+    @Test
+    void startOfASubsectionListIsKeptWithTheTextOfItsParent() throws Exception
+    {
+        setUpDocument("= Extension =\n\n* Mode: allowed under the following conditions.\n\n== Conditions ==\n\n"
+            + listSource(1, 14), 1000);
+        when(this.collection.getChunkingOverlapOffset()).thenReturn(250);
+
+        List<ChunkText> chunks = this.chunkingMethod.chunk(this.collection, this.document);
+
+        // The text of the document is "# Extension" (0 to 11), the bullet line of 47 characters (13 to 60),
+        // "## Conditions" (62 to 75) and the list of 14 items of 100 characters (77 to 1490). The first chunk takes
+        // the heading and items 1 to 9: 990 characters, a tenth item would make 1091. The rest repeats items 8 and 9
+        // (201 characters; with item 7, 302 would exceed the overlap of 250).
+        assertEquals(List.of(
+            first("Page > Extension\n\n- Mode: allowed under the following conditions.\n\n## Conditions\n\n"
+                + renderedItems(1, 9), 18, 13, 1490),
+            new ChunkText("Page > Extension > Conditions\n\n" + renderedItems(8, 14), 31, new Continuation("", 201),
+                77, 1490)),
+            chunks);
+    }
+
+    @Test
+    void subsectionThatFitsIntoAChunkOfItsOwnStillMovesItsStart() throws Exception
+    {
+        setUpDocument("= A =\n\n%s\n\n== A1 ==\n\n%s".formatted(paragraph(500), listSource(1, 7)), 1000);
+
+        List<ChunkText> chunks = this.chunkingMethod.chunk(this.collection, this.document);
+
+        // The paragraph is at 5 to 505, "## A1" at 507 to 512 and the list of 706 characters at 514 to 1220. 10 + 500
+        // + 7 for the heading line leave room for 4 items (922 characters); the 302 characters of the 3 others reach
+        // the minimum of 250. Without overlap, the rest continues the list on the next line.
+        assertEquals(List.of(
+            first("Page > A\n\n%s\n\n## A1\n\n%s".formatted(paragraph(500), renderedItems(1, 4)), 10, 5, 1220),
+            new ChunkText("Page > A > A1\n\n" + renderedItems(5, 7), 15, new Continuation("\n", 0), 514, 1220)),
+            chunks);
+    }
+
+    @Test
+    void movedTextBelowTheMinimumMovesNothing() throws Exception
+    {
+        // 10 + 1750 + 7 leave room for 2 items: 201 characters, less than 250.
+        setUpDocument("= A =\n\n%s\n\n== A1 ==\n\n%s".formatted(paragraph(1750), listSource(1, 5)), 2000);
+
+        assertChunks(List.of("Page > A\n\n" + paragraph(1750), "Page > A > A1\n\n" + renderedItems(1, 5)));
+    }
+
+    @Test
+    void minimumDoesNotGrowWithTheMaximumSize() throws Exception
+    {
+        // 10 + 1650 + 7 leave room for 3 items: 302 characters, more than 250 but less than a quarter of the maximum
+        // size. The rest has 403 characters.
+        setUpDocument("= A =\n\n%s\n\n== A1 ==\n\n%s".formatted(paragraph(1650), listSource(1, 7)), 2000);
+
+        assertChunks(List.of("Page > A\n\n%s\n\n## A1\n\n%s".formatted(paragraph(1650), renderedItems(1, 3)),
+            "Page > A > A1\n\n" + renderedItems(4, 7)));
+    }
+
+    @Test
+    void restBelowTheMinimumMovesNothing() throws Exception
+    {
+        // 4 items would move, but the 2 others have only 201 characters.
+        setUpDocument("= A =\n\n%s\n\n== A1 ==\n\n%s".formatted(paragraph(500), listSource(1, 6)), 1000);
+
+        assertChunks(List.of("Page > A\n\n" + paragraph(500), "Page > A > A1\n\n" + renderedItems(1, 6)));
+    }
+
+    @Test
+    void restReachesTheMinimumWithTheItemsItRepeats() throws Exception
+    {
+        // As restBelowTheMinimumMovesNothing, but the rest repeats item 4 (100 characters, the overlap): 302.
+        setUpDocument("= A =\n\n%s\n\n== A1 ==\n\n%s".formatted(paragraph(500), listSource(1, 6)), 1000);
+        when(this.collection.getChunkingOverlapOffset()).thenReturn(100);
+
+        List<ChunkText> chunks = this.chunkingMethod.chunk(this.collection, this.document);
+
+        // The list is at 514 to 1119.
+        assertEquals(List.of(
+            first("Page > A\n\n%s\n\n## A1\n\n%s".formatted(paragraph(500), renderedItems(1, 4)), 10, 5, 1119),
+            new ChunkText("Page > A > A1\n\n" + renderedItems(4, 6), 15, new Continuation("", 100), 514, 1119)),
+            chunks);
+    }
+
+    @Test
+    void restReachesTheMinimumWithItsLead() throws Exception
+    {
+        String lead = "The last sentence is the lead.";
+        String second = "Second paragraph, " + "s".repeat(50) + ". " + lead;
+        String third = paragraph("Third ", 70);
+        setUpDocument("= A =\n\n%s\n\n== A1 ==\n\n%s\n\n%s\n\n%s".formatted(paragraph(150), paragraph("First ", 100),
+            second, third), 400);
+        when(this.collection.getChunkingOverlapOffset()).thenReturn(50);
+
+        List<ChunkText> chunks = this.chunkingMethod.chunk(this.collection, this.document);
+
+        // The minimum is 100. The paragraphs are at 5 to 155, 164 to 264, 266 to 366 and 368 to 438. The first two of
+        // the subsection fit (371 characters). The third one has only 70 characters, but the rest starts with the
+        // last sentence of the second one (30 characters, at 336), which fits into the overlap: 102.
+        assertEquals(List.of(
+            first("Page > A\n\n%s\n\n## A1\n\n%s\n\n%s".formatted(paragraph(150), paragraph("First ", 100), second),
+                10, 5, 366),
+            new ChunkText("Page > A > A1\n\n" + lead + "\n\n" + third, 15, new Continuation("", 30), 336, 438)),
+            chunks);
+    }
+
+    @Test
+    void minimumIsAQuarterOfASmallMaximumSize() throws Exception
+    {
+        setUpDocument("= A =\n\n%s\n\n== A1 ==\n\n%s\n\n%s\n\n%s".formatted(paragraph(150), paragraph("First ", 100),
+            paragraph("Second ", 100), paragraph("Third ", 120)), 400);
+
+        List<ChunkText> chunks = this.chunkingMethod.chunk(this.collection, this.document);
+
+        // The moved paragraphs have 202 characters, less than 250 but more than 400 / 4. The third paragraph is at
+        // 368 to 488; without overlap, the rest starts a new block.
+        assertEquals(List.of(first("Page > A\n\n%s\n\n## A1\n\n%s\n\n%s".formatted(paragraph(150),
+            paragraph("First ", 100), paragraph("Second ", 100)), 10, 5, 366),
+            afterEmptyLine("Page > A > A1\n\n" + paragraph("Third ", 120), 15, 368, 488)), chunks);
+    }
+
+    @Test
+    void movedTextOfExactlyTheMinimumMoves() throws Exception
+    {
+        // 167 characters before the first paragraph of the subsection, the second one does not fit after it.
+        setUpDocument("= A =\n\n%s\n\n== A1 ==\n\n%s\n\n%s".formatted(paragraph(150), paragraph("First ", 100),
+            paragraph("Rest ", 200)), 400);
+
+        assertChunks(List.of("Page > A\n\n%s\n\n## A1\n\n%s".formatted(paragraph(150), paragraph("First ", 100)),
+            "Page > A > A1\n\n" + paragraph("Rest ", 200)));
+    }
+
+    @Test
+    void movedTextOfOneCharacterLessThanTheMinimumMovesNothing() throws Exception
+    {
+        setUpDocument("= A =\n\n%s\n\n== A1 ==\n\n%s\n\n%s".formatted(paragraph(150), paragraph("First ", 99),
+            paragraph("Rest ", 200)), 400);
+
+        assertChunks(List.of("Page > A\n\n" + paragraph(150),
+            "Page > A > A1\n\n%s\n\n%s".formatted(paragraph("First ", 99), paragraph("Rest ", 200))));
+    }
+
+    @Test
+    void restOfExactlyTheMinimumMoves() throws Exception
+    {
+        String moved = paragraph("First ", 100) + "\n\n" + paragraph("Second ", 100);
+        setUpDocument("= A =\n\n%s\n\n== A1 ==\n\n%s\n\n%s".formatted(paragraph(150), moved, paragraph("Rest ", 100)),
+            400);
+
+        assertChunks(List.of("Page > A\n\n%s\n\n## A1\n\n%s".formatted(paragraph(150), moved),
+            "Page > A > A1\n\n" + paragraph("Rest ", 100)));
+    }
+
+    @Test
+    void restOfOneCharacterLessThanTheMinimumMovesNothing() throws Exception
+    {
+        String moved = paragraph("First ", 100) + "\n\n" + paragraph("Second ", 100);
+        setUpDocument("= A =\n\n%s\n\n== A1 ==\n\n%s\n\n%s".formatted(paragraph(150), moved, paragraph("Rest ", 99)),
+            400);
+
+        assertChunks(List.of("Page > A\n\n" + paragraph(150),
+            "Page > A > A1\n\n%s\n\n%s".formatted(moved, paragraph("Rest ", 99))));
+    }
+
+    @Test
+    void siblingOfTheLastSectionIsNeverMoved() throws Exception
+    {
+        String sibling = "%s\n\n%s\n\n%s".formatted(paragraph("First ", 100), paragraph("Second ", 100),
+            paragraph("Third ", 120));
+        setUpDocument("= A =\n\n== A1 ==\n\n%s\n\n== A2 ==\n\n%s".formatted(paragraph(150), sibling), 400);
+
+        assertChunks(List.of("Page > A\n\n## A1\n\n" + paragraph(150), "Page > A > A2\n\n" + sibling));
+    }
+
+    @Test
+    void sectionOfAnotherBranchIsNeverMoved() throws Exception
+    {
+        String other = "%s\n\n%s\n\n%s".formatted(paragraph("First ", 100), paragraph("Second ", 100),
+            paragraph("Third ", 120));
+        setUpDocument("= A =\n\n== A1 ==\n\n%s\n\n= B =\n\n%s".formatted(paragraph(150), other), 400);
+
+        assertChunks(List.of("Page > A\n\n## A1\n\n" + paragraph(150), "Page > B\n\n" + other));
+    }
+
+    @Test
+    void paragraphTooLargeForTheRoomLeftIsNotCut() throws Exception
+    {
+        String sentences = String.join(" ", Collections.nCopies(10, "A sentence of the paragraph."));
+        setUpDocument("= A =\n\n%s\n\n== A1 ==\n\n%s".formatted(paragraph(150), sentences), 400);
+
+        assertChunks(List.of("Page > A\n\n" + paragraph(150), "Page > A > A1\n\n" + sentences));
+    }
+
+    @Test
+    void listWhoseFirstItemDoesNotFitMovesNothing() throws Exception
+    {
+        // 400 - 167 - 2 leave room for 231 characters, an item has 250.
+        setUpDocument("= A =\n\n%s\n\n== A1 ==\n\n* %s\n* %s".formatted(paragraph(150), paragraph("One ", 248),
+            paragraph("Two ", 248)), 400);
+
+        assertChunks(List.of("Page > A\n\n" + paragraph(150), "Page > A > A1\n\n- " + paragraph("One ", 248),
+            "Page > A > A1\n\n- " + paragraph("Two ", 248)));
+    }
+
+    @Test
+    void itemTooLargeForTheRoomLeftStaysWithTheRest() throws Exception
+    {
+        // After the first paragraph of the subsection, 129 characters are left: the list does not start there. Its
+        // first item is the first chunk of the rest.
+        setUpDocument("= A =\n\n%s\n\n== A1 ==\n\n%s\n\n* %s\n* %s".formatted(paragraph(150), paragraph("First ", 100),
+            paragraph("One ", 248), paragraph("Two ", 248)), 400);
+
+        assertChunks(List.of("Page > A\n\n%s\n\n## A1\n\n%s".formatted(paragraph(150), paragraph("First ", 100)),
+            "Page > A > A1\n\n- " + paragraph("One ", 248), "Page > A > A1\n\n- " + paragraph("Two ", 248)));
+    }
+
+    @Test
+    void startOfATableKeepsItsHeaderRow() throws Exception
+    {
+        StringBuilder source = new StringBuilder("= T =\n\n%s\n\n== Data ==\n\n|=Name|=Value".formatted(paragraph(60)));
+        for (int i = 1; i <= 8; i++) {
+            source.append("\n|k0%d|value 0%d".formatted(i, i));
+        }
+        setUpDocument(source.toString(), 200);
+
+        List<ChunkText> chunks = this.chunkingMethod.chunk(this.collection, this.document);
+
+        // The header row has 30 characters, each row 18; the table is at 76 to 258. 200 - 79 - 2 leave room for the
+        // header row and 4 rows (106 characters, the minimum is 50); the rest repeats the header row.
+        String header = "| Name | Value |\n| --- | --- |";
+        assertEquals(List.of(
+            first("Page > T\n\n%s\n\n## Data\n\n%s\n%s".formatted(paragraph(60), header, rows(1, 4)), 10, 5, 258),
+            new ChunkText("Page > T > Data\n\n%s\n%s".formatted(header, rows(5, 8)), 17,
+                new Continuation("", header.length()), 76, 258)),
+            chunks);
+    }
+
+    @Test
+    void startOfANumberedListKeepsTheNumbers() throws Exception
+    {
+        StringBuilder list = new StringBuilder();
+        for (int i = 1; i <= 5; i++) {
+            list.append("1. ").append(paragraph("Step %d ".formatted(i), 97)).append('\n');
+        }
+        setUpDocument("= A =\n\n%s\n\n== A1 ==\n\n%s".formatted(paragraph(150), list), 400);
+
+        // An item has 100 characters: 2 of them fit into 400 - 167 - 2.
+        assertChunks(List.of(
+            "Page > A\n\n%s\n\n## A1\n\n1. %s\n2. %s".formatted(paragraph(150), paragraph("Step 1 ", 97),
+                paragraph("Step 2 ", 97)),
+            "Page > A > A1\n\n3. %s\n4. %s\n5. %s".formatted(paragraph("Step 3 ", 97), paragraph("Step 4 ", 97),
+                paragraph("Step 5 ", 97))));
+    }
+
+    @Test
+    void startOfACodeBlockIsFencedAndTheRestDoesNotContinueIt() throws Exception
+    {
+        List<String> lines = new ArrayList<>();
+        for (int i = 1; i <= 6; i++) {
+            lines.add(paragraph("Line %d ".formatted(i), 50));
+        }
+        setUpDocument("= A =\n\n%s\n\n== A1 ==\n\n{{{\n%s\n}}}".formatted(paragraph(150), String.join("\n", lines)),
+            400);
+
+        List<ChunkText> chunks = this.chunkingMethod.chunk(this.collection, this.document);
+
+        // A fenced block of n lines of 50 characters has 51 n + 7 characters: 4 lines fit into 400 - 167 - 2. The
+        // block is at 164 to 477.
+        assertEquals(List.of(
+            first("Page > A\n\n%s\n\n## A1\n\n```\n%s\n```".formatted(paragraph(150),
+                String.join("\n", lines.subList(0, 4))), 10, 5, 477),
+            new ChunkText("Page > A > A1\n\n```\n%s\n```".formatted(String.join("\n", lines.subList(4, 6))), 15,
+                null, 164, 477)),
+            chunks);
+    }
+
+    @Test
+    void startOfASubsectionOfTheLastOfSeveralSiblingsIsMoved() throws Exception
+    {
+        setUpDocument("= A =\n\n== A1 ==\n\nOne.\n\n== A2 ==\n\nTwo.\n\n=== A2a ===\n\n%s\n\n%s\n\n%s".formatted(
+            paragraph("First ", 150), paragraph("Second ", 150), paragraph("Third ", 150)), 400);
+
+        assertChunks(List.of(
+            "Page > A\n\n## A1\n\nOne.\n\n## A2\n\nTwo.\n\n### A2a\n\n%s\n\n%s".formatted(paragraph("First ", 150),
+                paragraph("Second ", 150)),
+            "Page > A > A2 > A2a\n\n" + paragraph("Third ", 150)));
+    }
+
+    @Test
+    void restOfAListIsPackedWithTheBlocksAfterIt() throws Exception
+    {
+        String after = "Short paragraph after the list.";
+        setUpDocument("= A =\n\n%s\n\n== A1 ==\n\n%s\n\n%s".formatted(paragraph(500), listSource(1, 7), after), 1000);
+
+        List<ChunkText> chunks = this.chunkingMethod.chunk(this.collection, this.document);
+
+        // As subsectionThatFitsIntoAChunkOfItsOwnStillMovesItsStart; the paragraph is at 1222 to 1253.
+        assertEquals(List.of(
+            first("Page > A\n\n%s\n\n## A1\n\n%s".formatted(paragraph(500), renderedItems(1, 4)), 10, 5, 1220),
+            new ChunkText("Page > A > A1\n\n%s\n\n%s".formatted(renderedItems(5, 7), after), 15,
+                new Continuation("\n", 0), 514, 1253)),
+            chunks);
+    }
+
+    @Test
+    void restOfALargeListIsSplitAsAnyLargeList() throws Exception
+    {
+        // 2 items fit after the heading; the 8 others are split into pieces of 3 items (385 characters at most).
+        setUpDocument("= A =\n\n%s\n\n== A1 ==\n\n%s\n\n=== A1a ===\n\nShort.".formatted(paragraph(150),
+            listSource(1, 10)), 400);
+
+        assertChunks(List.of("Page > A\n\n%s\n\n## A1\n\n%s".formatted(paragraph(150), renderedItems(1, 2)),
+            "Page > A > A1\n\n" + renderedItems(3, 5), "Page > A > A1\n\n" + renderedItems(6, 8),
+            "Page > A > A1\n\n" + renderedItems(9, 10), "Page > A > A1 > A1a\n\nShort."));
+    }
+
+    @Test
+    void blocksAfterTheSplitRestOfAListStartANewChunk() throws Exception
+    {
+        setUpDocument("= A =\n\n%s\n\n== A1 ==\n\n%s\n\nParagraph after.".formatted(paragraph(150),
+            listSource(1, 10)), 400);
+
+        List<ChunkText> chunks = this.chunkingMethod.chunk(this.collection, this.document);
+
+        // The list is at 164 to 1173, the paragraph at 1175 to 1191. The pieces of the list continue each other on the
+        // next line; the paragraph follows the last one after an empty line, without lead.
+        Continuation nextLine = new Continuation("\n", 0);
+        assertEquals(List.of(
+            first("Page > A\n\n%s\n\n## A1\n\n%s".formatted(paragraph(150), renderedItems(1, 2)), 10, 5, 1173),
+            new ChunkText("Page > A > A1\n\n" + renderedItems(3, 5), 15, nextLine, 164, 1173),
+            new ChunkText("Page > A > A1\n\n" + renderedItems(6, 8), 15, nextLine, 164, 1173),
+            new ChunkText("Page > A > A1\n\n" + renderedItems(9, 10), 15, nextLine, 164, 1173),
+            afterEmptyLine("Page > A > A1\n\nParagraph after.", 15, 1175, 1191)), chunks);
+    }
+
+    @Test
+    void subsectionWithOnlyAHeadingMovesNothing() throws Exception
+    {
+        // The heading line of A1 alone does not fit after the paragraph (402 characters).
+        setUpDocument("= A =\n\n%s\n\n== A1 ==\n\n=== A1a ===\n\nShort.".formatted(paragraph(385)), 400);
+
+        assertChunks(List.of("Page > A\n\n" + paragraph(385), "Page > A > A1\n\n### A1a\n\nShort."));
+    }
+
+    @Test
+    void restOfASubsectionIsNotMergedWithItsSiblings() throws Exception
+    {
+        setUpDocument("= A =\n\n%s\n\n== A1 ==\n\n%s\n\n== A2 ==\n\nShort.".formatted(paragraph(500), listSource(1, 7)),
+            1000);
+
+        assertChunks(List.of("Page > A\n\n%s\n\n## A1\n\n%s".formatted(paragraph(500), renderedItems(1, 4)),
+            "Page > A > A1\n\n" + renderedItems(5, 7), "Page > A > A2\n\nShort."));
+    }
+
+    @Test
+    void ruleAppliesAgainBetweenTheRestAndItsFirstSubsection() throws Exception
+    {
+        String nested = "%s\n\n%s\n\n%s".formatted(paragraph("First ", 300), paragraph("Second ", 300),
+            paragraph("Third ", 300));
+        setUpDocument("= A =\n\n%s\n\n== A1 ==\n\n%s\n\n=== A1a ===\n\n%s".formatted(paragraph(500), listSource(1, 7),
+            nested), 1000);
+
+        // The rest of the list (317 characters with its breadcrumb) leaves room for the heading and two paragraphs.
+        assertChunks(List.of("Page > A\n\n%s\n\n## A1\n\n%s".formatted(paragraph(500), renderedItems(1, 4)),
+            "Page > A > A1\n\n%s\n\n### A1a\n\n%s\n\n%s".formatted(renderedItems(5, 7), paragraph("First ", 300),
+                paragraph("Second ", 300)),
+            "Page > A > A1 > A1a\n\n" + paragraph("Third ", 300)));
+    }
+
+    @Test
+    void startOfTheFirstSectionIsKeptWithTheTextBeforeIt() throws Exception
+    {
+        setUpDocument("%s\n\n= A =\n\n%s".formatted(paragraph(500), listSource(1, 7)), 1000);
+
+        assertChunks(List.of("Page\n\n%s\n\n# A\n\n%s".formatted(paragraph(500), renderedItems(1, 4)),
+            "Page > A\n\n" + renderedItems(5, 7)));
+    }
+
+    @Test
+    void nothingMovesIntoAChunkWithoutText() throws Exception
+    {
+        setUpDocument("= A =\n\n== A1 ==\n\n" + listSource(1, 5), 400);
+
+        assertChunks(List.of("Page > A > A1\n\n" + renderedItems(1, 3), "Page > A > A1\n\n" + renderedItems(4, 5)));
+    }
+
+    @Test
+    void startOfASubsectionIsMovedIntoTheLastChunkOfItsSplitParent() throws Exception
+    {
+        String split = "%s\n\n%s\n\n%s".formatted(paragraph("First ", 100), paragraph("Second ", 100),
+            paragraph("Third ", 120));
+        setUpDocument("= A =\n\n%s\n\n%s\n\n== A1 ==\n\n%s\n\n%s\n\n%s".formatted(split, paragraph("Fourth ", 100),
+            paragraph("One ", 100), paragraph("Two ", 100), paragraph("Three ", 120)), 400);
+
+        assertChunks(List.of("Page > A\n\n" + split,
+            "Page > A\n\n%s\n\n## A1\n\n%s\n\n%s".formatted(paragraph("Fourth ", 100), paragraph("One ", 100),
+                paragraph("Two ", 100)),
+            "Page > A > A1\n\n" + paragraph("Three ", 120)));
+    }
+
+    @Test
+    void subsectionThatFitsJoinsTheLastChunkOfItsSplitParent() throws Exception
+    {
+        String split = "%s\n\n%s\n\n%s".formatted(paragraph("First ", 100), paragraph("Second ", 100),
+            paragraph("Third ", 120));
+        setUpDocument("= A =\n\n%s\n\n%s\n\n== A1 ==\n\nShort.".formatted(split, paragraph("Fourth ", 100)), 400);
+
+        assertChunks(List.of("Page > A\n\n" + split,
+            "Page > A\n\n%s\n\n## A1\n\nShort.".formatted(paragraph("Fourth ", 100))));
+    }
+
+    @Test
+    void parentLineStartsTheNextChunkWithTheStartOfItsSubsection() throws Exception
+    {
+        setUpDocument(approvals(paragraph("Recorder ", 600), "* " + VIDEO, listSource(1, 11)), 1000);
+
+        List<ChunkText> chunks = this.chunkingMethod.chunk(this.collection, this.document);
+
+        // The text of the document is "# Approvals" (0 to 11), "## Recorder" (13 to 24), the paragraph (26 to 626),
+        // "## Video" (628 to 636), the bullet line of 50 characters (638 to 688), "### Conditions" (690 to 704) and
+        // the list of 11 items (706 to 1816). The chunk with Recorder and Video has 693 characters: with the heading
+        // of Conditions, room is left for 2 items (201 characters), less than 250. Started with the bullet line
+        // (76 characters with its breadcrumb), the next chunk takes the heading and 8 items (807 characters), and the
+        // 3 items left have 302.
+        assertEquals(List.of(
+            first("Page > Approvals\n\n## Recorder\n\n" + paragraph("Recorder ", 600), 18, 13, 626),
+            afterEmptyLine("Page > Approvals > Video\n\n- %s\n\n### Conditions\n\n%s".formatted(VIDEO,
+                renderedItems(1, 8)), 26, 638, 1816),
+            new ChunkText("Page > Approvals > Video > Conditions\n\n" + renderedItems(9, 11), 39,
+                new Continuation("\n", 0), 706, 1816)),
+            chunks);
+    }
+
+    @Test
+    void parentLineStartsTheNextChunkWithItsWholeSubsection() throws Exception
+    {
+        // As parentLineStartsTheNextChunkWithTheStartOfItsSubsection, with 8 items: the bullet line, the heading and
+        // the whole list fit into one chunk (901 characters).
+        setUpDocument(approvals(paragraph("Recorder ", 600), "* " + VIDEO, listSource(1, 8)), 1000);
+
+        assertChunks(List.of("Page > Approvals\n\n## Recorder\n\n" + paragraph("Recorder ", 600),
+            "Page > Approvals > Video\n\n- %s\n\n### Conditions\n\n%s".formatted(VIDEO, renderedItems(1, 8))));
+    }
+
+    @Test
+    void parentWithTextOfItsOwnStaysInItsChunk() throws Exception
+    {
+        // The chunk with Recorder and Video has 743 characters and leaves room for 2 items. Started with the text of
+        // Video, a chunk would take 3 items (302 characters), but that text has 600 characters, more than 250: it is
+        // not a line cut off from its subsection.
+        setUpDocument(approvals(paragraph("Recorder ", 100), paragraph("Video ", 600), listSource(1, 11)), 1000);
+
+        assertChunks(List.of(
+            "Page > Approvals\n\n## Recorder\n\n%s\n\n## Video\n\n%s".formatted(paragraph("Recorder ", 100),
+                paragraph("Video ", 600)),
+            "Page > Approvals > Video > Conditions\n\n" + renderedItems(1, 9),
+            "Page > Approvals > Video > Conditions\n\n" + renderedItems(10, 11)));
+    }
+
+    @Test
+    void parentLineStaysWhenItsSubsectionCannotStartAfterIt() throws Exception
+    {
+        // The first paragraph of Conditions (960 characters) fits neither after the 92 characters of the bullet line
+        // and the heading, nor into the room left in the chunk of Video; paragraphs are not cut for this.
+        setUpDocument(approvals(paragraph("Recorder ", 600), "* " + VIDEO,
+            paragraph("First ", 960) + "\n\n" + paragraph("Second ", 100)), 1000);
+
+        assertChunks(List.of(
+            "Page > Approvals\n\n## Recorder\n\n%s\n\n## Video\n\n- %s".formatted(paragraph("Recorder ", 600), VIDEO),
+            "Page > Approvals > Video > Conditions\n\n" + paragraph("First ", 960),
+            "Page > Approvals > Video > Conditions\n\n" + paragraph("Second ", 100)));
+    }
+
+    @Test
+    void parentLineIsNotSeparatedFromTheTextOfItsOwnParent() throws Exception
+    {
+        String conditions = "The conditions below apply to every team.";
+        setUpDocument("= Approvals =\n\n== Recorder ==\n\n%s\n\n== Video ==\n\n* %s\n\n=== Conditions ===\n\n%s\n\n"
+            .formatted(paragraph("Recorder ", 600), VIDEO, conditions) + "==== Details ====\n\n"
+            + listSource(1, 11), 1000);
+
+        // The chunk ends with Video and Conditions (752 characters) and leaves room for 2 items of Details. Closing it
+        // before Conditions would leave the bullet line of Video at its end, cut off from Conditions.
+        assertChunks(List.of(
+            "Page > Approvals\n\n## Recorder\n\n%s\n\n## Video\n\n- %s\n\n### Conditions\n\n%s".formatted(
+                paragraph("Recorder ", 600), VIDEO, conditions),
+            "Page > Approvals > Video > Conditions > Details\n\n" + renderedItems(1, 9),
+            "Page > Approvals > Video > Conditions > Details\n\n" + renderedItems(10, 11)));
+    }
+
+    @Test
+    void startOfALargeListFillsTheChunkOfTheTextBeforeIt() throws Exception
+    {
+        setUpDocument("= A =\n\n%s\n\n%s".formatted(paragraph(150), listSource(1, 14)), 1000);
+
+        List<ChunkText> chunks = this.chunkingMethod.chunk(this.collection, this.document);
+
+        // The paragraph is at 5 to 155 and the list of 14 items (1413 characters, more than the 990 a chunk holds) at
+        // 157 to 1570. 10 + 150 leave room for 8 items (807 characters); the 6 others fit into the next chunk, which
+        // continues the list on the next line.
+        assertEquals(List.of(
+            first("Page > A\n\n%s\n\n%s".formatted(paragraph(150), renderedItems(1, 8)), 10, 5, 1570),
+            new ChunkText("Page > A\n\n" + renderedItems(9, 14), 10, new Continuation("\n", 0), 157, 1570)),
+            chunks);
+    }
+
+    @Test
+    void restOfALargeListAfterItsStartRepeatsItems() throws Exception
+    {
+        setUpDocument("= A =\n\n%s\n\n%s".formatted(paragraph(150), listSource(1, 14)), 1000);
+        when(this.collection.getChunkingOverlapOffset()).thenReturn(250);
+
+        List<ChunkText> chunks = this.chunkingMethod.chunk(this.collection, this.document);
+
+        // As startOfALargeListFillsTheChunkOfTheTextBeforeIt; the rest repeats items 7 and 8 (201 characters; with
+        // item 6, 302 would exceed the overlap of 250).
+        assertEquals(List.of(
+            first("Page > A\n\n%s\n\n%s".formatted(paragraph(150), renderedItems(1, 8)), 10, 5, 1570),
+            new ChunkText("Page > A\n\n" + renderedItems(7, 14), 10, new Continuation("", 201), 157, 1570)),
+            chunks);
+    }
+
+    @Test
+    void shortRestOfALargeListDoesNotKeepTheTextBeforeItAlone() throws Exception
+    {
+        // The list of 10 items (1009 characters) is split anyway: 8 items fill the chunk of the paragraph, the last 2
+        // (201 characters) are the next chunk. Without filling the chunk, the paragraph would be a chunk of its own,
+        // followed by items 1 to 9 and item 10.
+        setUpDocument("= A =\n\n%s\n\n%s".formatted(paragraph(150), listSource(1, 10)), 1000);
+
+        assertChunks(List.of("Page > A\n\n%s\n\n%s".formatted(paragraph(150), renderedItems(1, 8)),
+            "Page > A\n\n" + renderedItems(9, 10)));
+    }
+
+    @Test
+    void startOfALargeListBelowTheMinimumDoesNotFillTheChunk() throws Exception
+    {
+        // 10 + 800 leave room for 1 item (100 characters), less than 250.
+        setUpDocument("= A =\n\n%s\n\n%s".formatted(paragraph(800), listSource(1, 14)), 1000);
+
+        assertChunks(List.of("Page > A\n\n" + paragraph(800), "Page > A\n\n" + renderedItems(1, 9),
+            "Page > A\n\n" + renderedItems(10, 14)));
+    }
+
+    @Test
+    void listThatFitsIntoAChunkOfItsOwnIsNotSplitForTheTextBeforeIt() throws Exception
+    {
+        setUpDocument("= A =\n\n%s\n\n%s".formatted(paragraph(500), listSource(1, 6)), 1000);
+
+        assertChunks(List.of("Page > A\n\n" + paragraph(500), "Page > A\n\n" + renderedItems(1, 6)));
+    }
+
+    @Test
+    void chunkStartedByAParentLineTakesTheSiblingsOfTheParent() throws Exception
+    {
+        setUpDocument(
+            approvals(paragraph("Recorder ", 600), "* " + VIDEO, listSource(1, 8)) + "\n\n== Other ==\n\nShort.", 1000);
+
+        List<ChunkText> chunks = this.chunkingMethod.chunk(this.collection, this.document);
+
+        // As parentLineStartsTheNextChunkWithItsWholeSubsection; the list is at 706 to 1513, "## Other" at 1515 to 1523
+        // and "Short." at 1525 to 1531. The sibling of Video joins the chunk of Video (921 characters): the breadcrumb
+        // goes back to Approvals, and the heading of Video becomes a line again.
+        assertEquals(List.of(
+            first("Page > Approvals\n\n## Recorder\n\n" + paragraph("Recorder ", 600), 18, 13, 626),
+            afterEmptyLine("Page > Approvals\n\n## Video\n\n- %s\n\n### Conditions\n\n%s\n\n## Other\n\nShort."
+                .formatted(VIDEO, renderedItems(1, 8)), 18, 628, 1531)),
+            chunks);
+    }
+
+    @Test
+    void parentWithOnlyAHeadingStartsTheNextChunk() throws Exception
+    {
+        // The chunk with Recorder and the heading of Video has 741 characters and leaves room for 2 items. Without
+        // the rule, it would end with the heading "## Video".
+        setUpDocument("= Approvals =\n\n== Recorder ==\n\n%s\n\n== Video ==\n\n=== Conditions ===\n\n%s".formatted(
+            paragraph("Recorder ", 700), listSource(1, 8)), 1000);
+
+        assertChunks(List.of("Page > Approvals\n\n## Recorder\n\n" + paragraph("Recorder ", 700),
+            "Page > Approvals > Video\n\n### Conditions\n\n" + renderedItems(1, 8)));
+    }
+
+    @Test
+    void restOfAVeryLargeListIsSplitAndTheBlocksAfterItStartANewChunk() throws Exception
+    {
+        setUpDocument("= A =\n\n%s\n\n%s\n\nAfter.".formatted(paragraph(150), listSource(1, 25)), 1000);
+
+        List<ChunkText> chunks = this.chunkingMethod.chunk(this.collection, this.document);
+
+        // The list of 25 items is at 157 to 2681, the last paragraph at 2683 to 2689. 8 items fill the chunk of the
+        // first paragraph; the 17 others are split into pieces of 9 and 8 items, which continue each other on the
+        // next line.
+        Continuation nextLine = new Continuation("\n", 0);
+        assertEquals(List.of(
+            first("Page > A\n\n%s\n\n%s".formatted(paragraph(150), renderedItems(1, 8)), 10, 5, 2681),
+            new ChunkText("Page > A\n\n" + renderedItems(9, 17), 10, nextLine, 157, 2681),
+            new ChunkText("Page > A\n\n" + renderedItems(18, 25), 10, nextLine, 157, 2681),
+            afterEmptyLine("Page > A\n\nAfter.", 10, 2683, 2689)), chunks);
+    }
+
+    @Test
+    void startOfALargeListFillsAChunkThatStartsWithALead() throws Exception
+    {
+        String lead = "The last sentence is the lead.";
+        String firstParagraph = "First " + "x".repeat(543) + ". " + lead;
+        setUpDocument("= A =\n\n%s\n\n%s\n\n%s".formatted(firstParagraph, paragraph("Second ", 450), listSource(1, 14)),
+            1000);
+        when(this.collection.getChunkingOverlapOffset()).thenReturn(50);
+
+        List<ChunkText> chunks = this.chunkingMethod.chunk(this.collection, this.document);
+
+        // The first paragraph (581 characters) is at 5 to 586, its last sentence from 556, the second one at 588 to
+        // 1038 and the list at 1040 to 2453. The second chunk repeats the last sentence: 10 + 30 + 2 + 450 leave room
+        // for 5 items (504 characters). An item is longer than the overlap: the rest repeats none.
+        assertEquals(List.of(first("Page > A\n\n" + firstParagraph, 10, 5, 586),
+            new ChunkText("Page > A\n\n%s\n\n%s\n\n%s".formatted(lead, paragraph("Second ", 450), renderedItems(1, 5)),
+                10, new Continuation("", lead.length()), 556, 2453),
+            new ChunkText("Page > A\n\n" + renderedItems(6, 14), 10, new Continuation("\n", 0), 1040, 2453)),
+            chunks);
+    }
+
+    @Test
+    void startOfALargeTableFillsTheChunkOfTheTextBeforeIt() throws Exception
+    {
+        String header = "| Name | Value |\n| --- | --- |";
+        setUpDocument("= T =\n\n%s\n\n|=Name|=Value\n%s".formatted(INTRO, IntStream.rangeClosed(1, 12)
+            .mapToObj(i -> "|k%02d|value %02d".formatted(i, i)).collect(Collectors.joining("\n"))), 200);
+
+        // The table has 258 characters, more than the 190 a chunk holds. 10 + 26 leave room for the header row and 6
+        // rows (144 characters, the minimum is 50); the rest repeats the header row.
+        assertChunks(List.of("Page > T\n\n%s\n\n%s\n%s".formatted(INTRO, header, twoDigitRows(1, 6)),
+            "Page > T\n\n%s\n%s".formatted(header, twoDigitRows(7, 12))));
+    }
+
+    @Test
+    void startOfALargeCodeBlockFillsTheChunkOfTheTextBeforeIt() throws Exception
+    {
+        List<String> lines = IntStream.rangeClosed(1, 14).mapToObj("line number %02d"::formatted).toList();
+        setUpDocument("= C =\n\n%s\n\n{{{\n%s\n}}}".formatted(INTRO, String.join("\n", lines)), 200);
+
+        // The fenced block has 217 characters. 10 + 26 leave room for 10 lines (157 characters); the rest is fenced
+        // again.
+        assertChunks(List.of("Page > C\n\n%s\n\n```\n%s\n```".formatted(INTRO, String.join("\n", lines.subList(0, 10))),
+            "Page > C\n\n```\n%s\n```".formatted(String.join("\n", lines.subList(10, 14)))));
+    }
+
+    /**
+     * @return a page with the sections Approvals, Recorder and Video, and Conditions in Video, with the given texts
+     */
+    private static String approvals(String recorder, String video, String conditions)
+    {
+        return "= Approvals =\n\n== Recorder ==\n\n%s\n\n== Video ==\n\n%s\n\n=== Conditions ===\n\n%s"
+            .formatted(recorder, video, conditions);
+    }
+
+    /**
+     * @return a paragraph of the given length, starting with "Intro "
+     */
+    private static String paragraph(int length)
+    {
+        return paragraph("Intro ", length);
+    }
+
+    private static String paragraph(String start, int length)
+    {
+        return start + "x".repeat(length - start.length());
+    }
+
+    /**
+     * @return the text of a list item, which is rendered with its marker to exactly 100 characters
+     */
+    private static String item(int number)
+    {
+        return paragraph("Condition %02d: ".formatted(number), 98);
+    }
+
+    private static String listSource(int first, int last)
+    {
+        return IntStream.rangeClosed(first, last).mapToObj(i -> "* " + item(i)).collect(Collectors.joining("\n"));
+    }
+
+    private static String renderedItems(int first, int last)
+    {
+        return IntStream.rangeClosed(first, last).mapToObj(i -> "- " + item(i)).collect(Collectors.joining("\n"));
+    }
+
+    private static String twoDigitRows(int first, int last)
+    {
+        return IntStream.rangeClosed(first, last).mapToObj(i -> "| k%02d | value %02d |".formatted(i, i))
+            .collect(Collectors.joining("\n"));
+    }
+
+    private static String rows(int first, int last)
+    {
+        return IntStream.rangeClosed(first, last).mapToObj(i -> "| k0%d | value 0%d |".formatted(i, i))
+            .collect(Collectors.joining("\n"));
     }
 }

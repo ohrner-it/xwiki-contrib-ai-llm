@@ -56,18 +56,24 @@ import com.fasterxml.jackson.databind.json.JsonMapper;
  * first the decision whether the message needs a search at all, then standalone questions, at most
  * {@value #MAX_QUESTIONS}, each with the exact terms it needs and alternatives of these terms.
  * <p>
- * The request is short and of its own: {@link #INSTRUCTION} as system message, then the last messages of the
- * conversation, without the system messages of the client, and the last message. Before the last message, at most
- * {@value #MAX_EARLIER_QUESTIONS} questions with their answers and {@value #MAX_EARLIER_CHARACTERS} characters are
- * sent, the oldest whole messages left out first, starting with a question: follow-up questions almost always refer
- * to the last messages, and what was said earlier is then searched again, which is the safe direction. Its
- * reasoning effort is the one of the settings of the rewriting, which replaces the one of the model, so that a
- * reasoning model can answer it without thinking; without one, the request has the one of the client, as an answer
- * request has.
+ * The request is short and of its own: the rewriting instruction as system message, {@link #INSTRUCTION} unless another
+ * one is configured or given for a trace, then the last messages of the conversation without the system messages of
+ * the client: the last message after a few earlier questions with their answers, long answers cut, see
+ * {@link LastMessages}. Its reasoning effort is the one of the settings of the rewriting, which replaces the one of the
+ * model, so that a reasoning model can answer it without thinking; without one, the request has the one of the
+ * client, as an answer request has.
+ * <p>
+ * The questions are sent as the user typed them, also when the search results are kept in the conversation and the
+ * client gives back the earlier questions as XWiki sent them, with their documents
+ * ({@link ChatMessage#getSentUserMessage()}): with the documents, the request took about five times as many tokens to
+ * process on an AI server with prefix caching, as measured, without fewer missed searches. A search for something the
+ * documents of an earlier question contain costs only the search: the chunks already in the conversation are not sent
+ * again (see {@link SearchResultsRenderer}).
  * <p>
  * The answer is asked for as JSON following a schema ({@link #RESPONSE_FORMAT}): the boolean {@code search} first,
  * as a model that decides first misses fewer searches, then the questions. As an AI server may ignore the schema, the
- * answer is read with a JSON parser and checked either way. Without a search, questions given anyway are not used; a
+ * answer is read with a JSON parser and checked either way. The format is the same whatever the instruction: an
+ * answer in another format fails the rewriting. Without a search, questions given anyway are not used; a
  * search without question searches the last message. A term that occurs in no message of the user and not in the
  * system message of the client is the model's own, and is searched as an alternative only.
  * <p>
@@ -78,8 +84,10 @@ import com.fasterxml.jackson.databind.json.JsonMapper;
  * thinking, the second look removed nearly all missed searches, at the price of a second short call for the messages
  * that need no search.
  * <p>
- * A failure is logged at the level warning the first time for an instance, and at the level debug afterwards, so that
- * an AI server that refuses every request does not fill the log; a missing model only at the level debug. The log
+ * A failure is logged at the level warning the first time for a rewriter and the rewriters derived from it with
+ * another instruction (see {@link #withInstruction(String)}), and at the level debug afterwards, so that an AI server
+ * that refuses every request does not fill the log; a missing model only at the level debug. A failure of an
+ * instruction tried in a trace thus uses up the warning of the model's rewriter; the trace shows its failures. The log
  * contains neither the answer nor the conversation, nor the message of an error of the AI server, which can quote
  * them: the trace shows them.
  *
@@ -99,17 +107,7 @@ final class QuestionRewriter
     static final int MAX_TERM_LENGTH = 200;
 
     /**
-     * The largest number of questions of the user sent with their answers before the last message.
-     */
-    static final int MAX_EARLIER_QUESTIONS = 3;
-
-    /**
-     * The largest number of characters of the messages sent before the last message.
-     */
-    static final int MAX_EARLIER_CHARACTERS = 4000;
-
-    /**
-     * The instruction for the model, as system message before the conversation: rules in plain language and
+     * The default rewriting instruction, as system message before the conversation: rules in plain language and
      * examples, as measured with a reasoning model answering without reasoning.
      * <p>
      * Its length matters as well: AI servers that cache prompt prefixes in blocks (vLLM, for instance in blocks of
@@ -201,8 +199,6 @@ final class QuestionRewriter
 
     private static final String SYSTEM = "system";
 
-    private static final String DEVELOPER = "developer";
-
     private static final String QUESTIONS = "questions";
 
     private static final String SEARCH = "search";
@@ -218,28 +214,50 @@ final class QuestionRewriter
 
     private final String reasoningEffort;
 
+    private final String instruction;
+
     private final LongSupplier nanoTime;
 
-    private final AtomicBoolean failureLogged = new AtomicBoolean();
+    private final AtomicBoolean failureLogged;
 
     /**
      * @param reasoningEffort the reasoning effort of the rewriting request, which replaces the one of the model, or
      *     {@code null} for the one of the model
+     * @param instruction the rewriting instruction; blank or {@code null} for {@link #INSTRUCTION}
      */
-    QuestionRewriter(String reasoningEffort)
+    QuestionRewriter(String reasoningEffort, String instruction)
     {
-        this(reasoningEffort, System::nanoTime);
+        this(reasoningEffort, instruction, System::nanoTime);
     }
 
     /**
      * @param reasoningEffort the reasoning effort of the rewriting request, which replaces the one of the model, or
      *     {@code null} for the one of the model
+     * @param instruction the rewriting instruction; blank or {@code null} for {@link #INSTRUCTION}
      * @param nanoTime the clock that measures the duration of the rewriting, in nanoseconds
      */
-    QuestionRewriter(String reasoningEffort, LongSupplier nanoTime)
+    QuestionRewriter(String reasoningEffort, String instruction, LongSupplier nanoTime)
+    {
+        this(reasoningEffort, instruction, nanoTime, new AtomicBoolean());
+    }
+
+    private QuestionRewriter(String reasoningEffort, String instruction, LongSupplier nanoTime,
+        AtomicBoolean failureLogged)
     {
         this.reasoningEffort = reasoningEffort;
+        this.instruction = StringUtils.isBlank(instruction) ? INSTRUCTION : instruction;
         this.nanoTime = nanoTime;
+        this.failureLogged = failureLogged;
+    }
+
+    /**
+     * @param otherInstruction the rewriting instruction; blank or {@code null} for {@link #INSTRUCTION}
+     * @return a rewriter like this one with the given instruction, sharing the logging of failures of this one (see
+     *     the class)
+     */
+    QuestionRewriter withInstruction(String otherInstruction)
+    {
+        return new QuestionRewriter(this.reasoningEffort, otherInstruction, this.nanoTime, this.failureLogged);
     }
 
     /**
@@ -309,8 +327,8 @@ final class QuestionRewriter
     private ChatCompletionRequest buildRequest(ChatCompletionRequest request)
     {
         List<ChatMessage> messages = new ArrayList<>();
-        messages.add(new ChatMessage(SYSTEM, INSTRUCTION));
-        messages.addAll(getLastMessages(request.messages()));
+        messages.add(new ChatMessage(SYSTEM, this.instruction));
+        messages.addAll(LastMessages.of(request.messages()));
         ChatCompletionRequest.Builder builder = ChatCompletionRequest.builder()
             .model(request.model())
             .messages(messages)
@@ -321,38 +339,6 @@ final class QuestionRewriter
             builder.reasoningEffort(request.reasoningEffort());
         }
         return builder.build();
-    }
-
-    /**
-     * @return the last message of the conversation, after the messages before it within the limits of the earlier
-     *     questions and characters, starting with a question; without the system messages of the client
-     */
-    private static List<ChatMessage> getLastMessages(List<ChatMessage> messages)
-    {
-        List<ChatMessage> conversation = messages.stream()
-            .filter(message -> !SYSTEM.equals(message.getRole()) && !DEVELOPER.equals(message.getRole())).toList();
-        List<ChatMessage> selected = new ArrayList<>();
-        selected.add(conversation.get(conversation.size() - 1));
-        int questions = 0;
-        int characters = 0;
-        // From the newest to the oldest: the first message that does not fit leaves out all older ones.
-        for (int i = conversation.size() - 2; i >= 0 && questions < MAX_EARLIER_QUESTIONS; i--) {
-            ChatMessage message = conversation.get(i);
-            characters += StringUtils.length(message.getContent());
-            if (characters > MAX_EARLIER_CHARACTERS) {
-                break;
-            }
-            if (USER.equals(message.getRole())) {
-                questions++;
-            }
-            selected.add(0, message);
-        }
-        // Starting with a question: chat templates that require the messages after the system message to start with
-        // the user and to alternate would refuse an answer whose question was left out.
-        while (selected.size() > 1 && !USER.equals(selected.get(0).getRole())) {
-            selected.remove(0);
-        }
-        return List.copyOf(selected);
     }
 
     private static String getContent(ChatCompletionResult result)
@@ -441,7 +427,7 @@ final class QuestionRewriter
 
     /**
      * @return the JSON inside a single fence of the language {@code json} around the whole content, or the content
-     *     when it has no such fence; a content with any other fence remains invalid JSON
+     *     when it has no such fence; an answer with any other fence remains invalid JSON
      */
     private static String unwrapFence(String content)
     {

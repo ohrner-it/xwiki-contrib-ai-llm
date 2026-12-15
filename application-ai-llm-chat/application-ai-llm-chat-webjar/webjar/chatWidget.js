@@ -17,7 +17,14 @@ let conversationHistory = [];
 let modelsById = new Map();
 // Number of messages of the conversation left out of the last request, to tell the user when it grows.
 let omittedMessages = 0;
+// The conversation functions of conversation.js of the chat WebJar, or null when the page did not load it before this
+// script.
+const llmConversation = window.XWikiLLMConversation ?? null;
+// Which models keep the search results in the conversation, learned from their answers.
+const searchResultsKeeping = llmConversation === null ? null : llmConversation.searchResultsKeeping();
 let missingConversationScriptReported = false;
+// Whether the user was told that the browser cannot keep the current conversation.
+let conversationNotKeptReported = false;
 let userSettings = {
     model: '',
     // null means "not set": the request carries no temperature and the model provider applies its own default.
@@ -51,6 +58,8 @@ const scriptTag = document.getElementById('chat-widget');
 const translations = {
     earlierMessagesLeftOut: 'This conversation has become too long for the model, which no longer receives its '
         + 'earliest messages ({0} in total). Start a new conversation if the model needs them.',
+    conversationNotKept: 'This conversation has become too long for the browser to keep it: it is lost when you '
+        + 'leave the page. Start a new conversation to keep the next one.',
     ...JSON.parse(scriptTag.dataset.translations || '{}')
 };
 
@@ -119,26 +128,23 @@ function createToggleChatButton() {
     return toggleChatButtonElement;
 }
 
-// Build a list of links from a newline-separated sources string, keeping only http(s) URLs
+// Build a list of links to the sources of an answer (see answerSources in conversation.js)
 function buildSourceList(sources) {
     const list = document.createElement('ul');
-    sources.split('\n')
-        .map(source => source.trim())
-        .filter(source => /^https?:\/\//i.test(source))
-        .forEach(source => {
-            const item = document.createElement('li');
-            const link = document.createElement('a');
-            link.href = source;
-            link.target = '_blank';
-            link.rel = 'noopener noreferrer';
-            link.textContent = source;
-            item.appendChild(link);
-            list.appendChild(item);
-        });
+    sources.forEach(source => {
+        const item = document.createElement('li');
+        const link = document.createElement('a');
+        link.href = source;
+        link.target = '_blank';
+        link.rel = 'noopener noreferrer';
+        link.textContent = source;
+        item.appendChild(link);
+        list.appendChild(item);
+    });
     return list;
 }
 
-// Create an expandable bubble with sources
+// Create an expandable bubble with the sources of an answer, a list of URLs
 function createSourcesBubble(sources) {
     const sourcesBubble = document.createElement('div');
     sourcesBubble.classList.add('sources-bubble');
@@ -277,6 +283,7 @@ function startNewConversation() {
     // Clear the conversation history
     conversationHistory = [];
     omittedMessages = 0;
+    conversationNotKeptReported = false;
     chatStatus.textContent = '';
     saveConversationHistory();
 
@@ -292,10 +299,14 @@ function handleChatInputKeydown(event) {
     }
 }
 
-// Toggle the visibility of the chat widget. The style sheet hides the widget until it has the "open" class.
+// Toggle the visibility of the chat widget. The style sheet hides the widget until it has the "open" class. Opening
+// the widget moves the keyboard focus to its message field, so the user can type at once.
 function toggleChatWidget() {
     const isOpen = chatWidget.classList.toggle('open');
     toggleChatButton.setAttribute('aria-expanded', String(isOpen));
+    if (isOpen) {
+        chatInput.focus();
+    }
 }
 
 // Handle chat input focus event
@@ -341,7 +352,8 @@ function sendMessage() {
     if (userMessage === '') return;
 
     // Add user message to conversation history
-    conversationHistory.push({ role: 'user', content: userMessage });
+    const question = { role: 'user', content: userMessage };
+    conversationHistory.push(question);
 
     // Select the messages that fit into the context of the model, and tell the user when more are left out
     const selection = selectMessagesToSend();
@@ -369,16 +381,17 @@ function sendMessage() {
     );
 
     // Display the assistant message container in the chat history
-    const assistantMessageElement = displayAssistantMessage('', modelSelect.options[modelSelect.selectedIndex].text, 0);
+    const modelName = modelSelect.options[modelSelect.selectedIndex].text;
+    const assistantMessageElement = displayAssistantMessage('', modelName, 0);
 
     // Show the waiting animation
     showWaitingAnimation();
 
     // Send the request to the API
     if (request.stream) {
-        handleStreamingRequest(request, signal, assistantMessageElement);
+        handleStreamingRequest(request, signal, assistantMessageElement, question, modelName);
     } else {
-        handleNonStreamingRequest(request, signal, assistantMessageElement);
+        handleNonStreamingRequest(request, signal, assistantMessageElement, question, modelName);
     }
 
     // Disable the send button and show the stop button
@@ -389,66 +402,102 @@ function sendMessage() {
 }
 
 // Select the latest messages of the conversation that fit into the context size of the selected model, with
-// conversation.js of the chat WebJar. A page that loads the widget without that script gets the whole conversation
-// sent, whatever the context size of the model.
+// conversation.js of the chat WebJar, as the messages of a request. A page that loads the widget without that script
+// gets the whole conversation sent, whatever the context size of the model.
 function selectMessagesToSend() {
-    if (typeof XWikiLLMConversation === 'undefined') {
+    if (llmConversation === null) {
         if (!missingConversationScriptReported) {
             console.warn('The chat widget sends the whole conversation with every question, whatever the context '
                 + 'size of the model: load conversation.js of the chat WebJar before chatWidget.js.');
             missingConversationScriptReported = true;
         }
-        return { messages: conversationHistory.slice(), omitted: 0 };
+        // The role and the content only: the chat completion API refuses other properties, such as the display
+        // properties of an answer stored by a page that loads that script.
+        return { messages: conversationHistory.map(({ role, content }) => ({ role, content })), omitted: 0 };
     }
     const model = modelsById.get(modelSelect.value);
-    const budget = XWikiLLMConversation.conversationBudget(model ? model.context_length : null);
-    return XWikiLLMConversation.fitConversation(conversationHistory, budget);
+    const budget = llmConversation.conversationBudget(model ? model.context_length : null);
+    const selection = llmConversation.fitConversation(conversationHistory, budget,
+        searchResultsKeeping.keeps(modelSelect.value));
+    return { messages: llmConversation.toRequestMessages(selection.messages), omitted: selection.omitted };
+}
+
+// Store the question of the user with the message the server sent to the model for it, when the server returned it
+// (the search results of a model that keeps them in the conversation): it is given back with the following questions,
+// so that the conversation only grows at its end. Whether it returned one tells whether the model keeps them.
+function storeSentQuestion(question, model, sentUserMessage) {
+    if (llmConversation === null) {
+        return;
+    }
+    searchResultsKeeping.learn(model, sentUserMessage);
+    const index = conversationHistory.indexOf(question);
+    if (sentUserMessage && index >= 0) {
+        conversationHistory[index] = llmConversation.userMessage(question.content, sentUserMessage);
+    }
+}
+
+// The answer to store in the conversation and to show: without the sources the server put in front of it, which are
+// shown apart and which the model would otherwise get again with the following questions, and with its display
+// properties, if given (see answerMessage in conversation.js).
+function answerToStore(content, sourcesText, display) {
+    return llmConversation === null ? { role: 'assistant', content }
+        : llmConversation.answerMessage(content, sourcesText, display);
+}
+
+// The sources of an answer to show: the pages of the search results sent to the model (context of the answer).
+function sourcesOf(context) {
+    return llmConversation === null ? [] : llmConversation.answerSources(context);
+}
+
+// Show the sources of an answer, a list of URLs, in front of the answer, unless there are none.
+function displaySources(sources, assistantMessageElement) {
+    if (sources.length > 0) {
+        assistantMessageElement.parentElement.insertBefore(createSourcesBubble(sources), assistantMessageElement);
+    }
 }
 
 // Handle streaming request
-function handleStreamingRequest(request, signal, assistantMessageElement) {
-    let messageText = '';
-    let sourcesText = '';
+function handleStreamingRequest(request, signal, assistantMessageElement, question, modelName) {
+    // The content of all chunks, and the text the server put in front of the answer, given by the first chunk: null
+    // until the first chunk arrives.
+    let received = '';
+    let sourcesText = null;
+    let sources = [];
     const startTime = new Date().getTime();
     let updateTimer;
-    let sourcesBubble = null;
 
     const assistantInfoElement = assistantMessageElement.previousElementSibling;
     updateTimer = setInterval(() => {
-        updateResponseTime(startTime, assistantInfoElement);
+        updateResponseTime(startTime, assistantInfoElement, modelName);
     }, 100);
 
     XWikiAiAPI.getCompletions(request, messageChunk => {
         if (messageChunk.choices.length > 0 && messageChunk.choices[0].delta.content !== null) {
-            const content = messageChunk.choices[0].delta.content;
-            
-            if (content.startsWith("Sources:")) {
-                sourcesText += content.replace("Sources:", "").trim();
-                if (!sourcesBubble) {
-                    sourcesBubble = createSourcesBubble(sourcesText);
-                    assistantMessageElement.parentElement.insertBefore(sourcesBubble, assistantMessageElement);
-                } else {
-                    const sourcesContent = sourcesBubble.querySelector('.sources-content');
-                    sourcesContent.querySelectorAll('ul').forEach(list => list.remove());
-                    sourcesContent.appendChild(buildSourceList(sourcesText));
-                }
-            } else {
-                messageText += content;
-                assistantMessageElement.innerHTML = DOMPurify.sanitize(marked.parse(messageText), CHAT_SANITIZE_OPTIONS);
+            const delta = messageChunk.choices[0].delta;
+            if (sourcesText === null) {
+                // The first chunk has the search results and the text the server put in front of the answer, and, for
+                // a model that keeps the search results in the conversation, the question as the server sent it.
+                storeSentQuestion(question, request.model, delta.sent_user_message);
+                sourcesText = delta.sources_text ?? '';
+                sources = sourcesOf(delta.context);
+                displaySources(sources, assistantMessageElement);
             }
+            received += delta.content;
+            const answer = answerToStore(received, sourcesText).content;
+            assistantMessageElement.innerHTML = DOMPurify.sanitize(marked.parse(answer), CHAT_SANITIZE_OPTIONS);
 
             removeWaitingAnimation();
         }
     }, signal)
     .then((usageData) => {
-        if (messageText !== '') {
-            conversationHistory.push({ role: 'assistant', content: assistantMessageElement.textContent });
-            saveConversationHistory();
-        }
+        const responseTime = endTimer(startTime);
         clearInterval(updateTimer);
+        displayAnswerInfo(assistantInfoElement, modelName, responseTime, usageData);
 
-        if (usageData) {
-            displayUsageInfo(assistantInfoElement, usageData, startTime);
+        const answer = answerToStore(received, sourcesText, { sources, model: modelName, responseTime });
+        if (answer.content !== '') {
+            conversationHistory.push(answer);
+            saveConversationHistory();
         }
     })
     .catch(error => {
@@ -477,11 +526,13 @@ function assistantLabelContent(modelName, textSuffix, emSuffix) {
     return fragment;
 }
 
-// Display usage information
-function displayUsageInfo(assistantLabel, usageData, startTime) {
-    const responseTime = endTimer(startTime);
-    assistantLabel.replaceChildren(
-        assistantLabelContent(modelSelect.options[modelSelect.selectedIndex].text, '', ` - ΔT ${responseTime.toFixed(1)}s `));
+// Show the model and the response time of a received answer in its label, with the token usage when the server
+// gave it.
+function displayAnswerInfo(assistantLabel, modelName, responseTime, usageData) {
+    assistantLabel.replaceChildren(assistantLabelContent(modelName, '', ` - ΔT ${responseTime.toFixed(1)}s `));
+    if (!usageData) {
+        return;
+    }
 
     const usageSpan = document.createElement('span');
     usageSpan.classList.add('usage');
@@ -504,12 +555,13 @@ function displayUsageInfo(assistantLabel, usageData, startTime) {
 
 
 // Handle non-streaming request
-function handleNonStreamingRequest(request, signal, assistantMessageElement) {
+function handleNonStreamingRequest(request, signal, assistantMessageElement, question, modelName) {
     const startTime = new Date().getTime();
 
     XWikiAiAPI.getCompletions(request, null, signal)
         .then(response => {
-            handleNonStreamingResponse(response, startTime, assistantMessageElement);
+            storeSentQuestion(question, request.model, response.choices[0].message.sent_user_message);
+            handleNonStreamingResponse(response, endTimer(startTime), assistantMessageElement, modelName);
         })
         .catch(error => {
             handleRequestError(error);
@@ -520,41 +572,23 @@ function handleNonStreamingRequest(request, signal, assistantMessageElement) {
 }
 
 // Handle non-streaming response
-function handleNonStreamingResponse(response, startTime, assistantMessageElement) {
-    const endTime = new Date().getTime();
-    const responseTime = (endTime - startTime) / 1000;
+function handleNonStreamingResponse(response, responseTime, assistantMessageElement, modelName) {
+    const message = response.choices[0].message;
+    console.debug('LLM memory before response:', message.memory);
 
-    const assistantMessage = response.choices[0].message.content;
-    const llmMemory = response.choices[0].message.memory;
-    console.debug('LLM memory before response:', llmMemory);
+    // The label of the answer, taken before the sources are put between it and the answer.
+    const assistantInfoElement = assistantMessageElement.previousElementSibling;
+    displayAnswerInfo(assistantInfoElement, modelName, responseTime, response.usage);
 
-    const sourcesMatch = assistantMessage.match(/Sources:([\s\S]*?)(?=\n\n|$)/);
-    if (sourcesMatch) {
-        const sources = sourcesMatch[1].trim();
-        const content = assistantMessage.replace(sourcesMatch[0], '').trim();
-        const sourcesBubble = createSourcesBubble(sources);
-        assistantMessageElement.parentElement.insertBefore(sourcesBubble, assistantMessageElement);
-        assistantMessageElement.innerHTML = DOMPurify.sanitize(marked.parse(content), CHAT_SANITIZE_OPTIONS);
-    } else {
-        assistantMessageElement.innerHTML = DOMPurify.sanitize(marked.parse(assistantMessage), CHAT_SANITIZE_OPTIONS);
-    }
+    const sources = sourcesOf(message.context);
+    displaySources(sources, assistantMessageElement);
+    const answer = answerToStore(message.content, message.sources_text, { sources, model: modelName, responseTime });
+    assistantMessageElement.innerHTML = DOMPurify.sanitize(marked.parse(answer.content), CHAT_SANITIZE_OPTIONS);
 
-    conversationHistory.push({ role: 'assistant', content: assistantMessage });
+    conversationHistory.push(answer);
     chatHistory.scrollTop = chatHistory.scrollHeight;
     removeWaitingAnimation();
     saveConversationHistory();
-
-    const assistantInfoElement = assistantMessageElement.previousElementSibling.querySelector('.msg-info');
-    if (assistantInfoElement) {
-        assistantInfoElement.replaceChildren(
-            assistantLabelContent(modelSelect.options[modelSelect.selectedIndex].text, ' - ', `ΔT ${responseTime.toFixed(1)}s `));
-
-        if (response.usage) {
-            displayUsageInfo(assistantInfoElement, response.usage, startTime);
-        }
-    } else {
-        console.warn('Assistant info element not found');
-    }
 }
 
 function endTimer(startTime) {
@@ -636,11 +670,9 @@ function displayAssistantMessage(message, modelName = '', responseTime = null) {
 
 
 // Update the response time in the assistant label
-function updateResponseTime(startTime, assistantInfoElement) {
-    const currentTime = new Date().getTime();
-    const elapsedTime = (currentTime - startTime) / 1000;
+function updateResponseTime(startTime, assistantInfoElement, modelName) {
     assistantInfoElement.replaceChildren(
-        assistantLabelContent(modelSelect.options[modelSelect.selectedIndex].text, ` - ΔT ${elapsedTime.toFixed(1)}s:`, ''));
+        assistantLabelContent(modelName, ` - ΔT ${endTimer(startTime).toFixed(1)}s:`, ''));
 }
 
 // Display error message in the chat history
@@ -711,12 +743,26 @@ function loadUserSettings() {
 }
 
 
-// Save conversation history to local storage
+// Save conversation history to local storage, which keeps a few megabytes per site: a conversation that no longer
+// fits is kept in the page only, and the user is told.
 function saveConversationHistory() {
     if (conversationHistory.length === 0) {
         localStorage.removeItem('conversationHistory');
-    } else {
+        return;
+    }
+    try {
         localStorage.setItem('conversationHistory', JSON.stringify(conversationHistory));
+    } catch (error) {
+        if (error.name !== 'QuotaExceededError') {
+            throw error;
+        }
+        // The conversation stored before lacks the latest messages: remove it rather than show it incomplete later.
+        localStorage.removeItem('conversationHistory');
+        if (!conversationNotKeptReported) {
+            console.warn('The browser cannot store the conversation:', error);
+            displayNotice(translations.conversationNotKept);
+            conversationNotKeptReported = true;
+        }
     }
 }
 
@@ -729,7 +775,14 @@ function loadLastConversation() {
             if (message.role === 'user') {
                 displayUserMessage(message.content);
             } else if (message.role === 'assistant') {
-                displayAssistantMessage(message.content);
+                // Answers stored by earlier versions have no display properties: plain label, no sources.
+                const display = message.display ?? {};
+                const assistantMessageElement = displayAssistantMessage(message.content);
+                if (display.model && Number.isFinite(display.responseTime)) {
+                    displayAnswerInfo(assistantMessageElement.previousElementSibling, display.model,
+                        display.responseTime, null);
+                }
+                displaySources(display.sources ?? [], assistantMessageElement);
             }
         });
 }
