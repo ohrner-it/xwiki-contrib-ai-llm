@@ -109,6 +109,13 @@
       <plugin>
         <groupId>org.apache.maven.plugins</groupId>
         <artifactId>maven-failsafe-plugin</artifactId>
+        <configuration>
+          <!-- One JVM per suite (AllIT): before XWiki 18.10.0 (XWIKI-25590), the Docker test framework leaves the
+               containers of a suite running until the JVM exits, so the browser of a later suite can reach the wiki of
+               an earlier one through the shared network alias "xwikiweb". Remove once the project builds on XWiki
+               18.10.0 or later. -->
+          <reuseForks>false</reuseForks>
+        </configuration>
       </plugin>
     </plugins>
   </build>
