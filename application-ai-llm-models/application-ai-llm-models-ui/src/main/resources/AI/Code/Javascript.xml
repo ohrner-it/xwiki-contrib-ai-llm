@@ -419,26 +419,24 @@
 
 
     /**
-     *
+     * Append the loading animation to the end of the chat.
      * @param {HTMLElement} chatContent The current chat window of the interface.
-     * @return {HTMLDivElement} An HTML representation of the loading animation.
-     *
      */
     function addLoading(chatContent) {
-        chatContent.innerHTML += `&lt;div class="waiting-line"&gt;
-  &lt;div class="dot dot1"&gt;&lt;/div&gt;
-  &lt;div class="dot dot2"&gt;&lt;/div&gt;
-  &lt;div class="dot dot3"&gt;&lt;/div&gt;
-  &lt;/div&gt;
-  `;
+        const loadingLine = document.createElement('div');
+        loadingLine.classList.add('waiting-line');
+        [1, 2, 3].forEach((number) =&gt; {
+            const dot = document.createElement('div');
+            dot.classList.add('dot', `dot${number}`);
+            loadingLine.appendChild(dot);
+        });
+        chatContent.appendChild(loadingLine);
         scrollToBottom();
     }
 
     /**
-     *
-     * Remove the last Loading animation added from the chat.
+     * Remove the loading animation from the chat.
      * @param {HTMLElement} chatContent The current chat window of the interface.
-     *
      */
     function removeLoading(chatContent) {
         const loadingLine = chatContent.querySelector('.waiting-line');
