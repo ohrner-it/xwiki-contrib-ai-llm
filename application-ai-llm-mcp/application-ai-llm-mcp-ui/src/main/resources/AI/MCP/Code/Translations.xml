@@ -105,6 +105,7 @@ AI.MCP.Code.spaceFilter.intro=Scope these tools to specific spaces and documents
 AI.MCP.Code.spaceFilter.spaces.label=Spaces (each covers its subtree)
 AI.MCP.Code.spaceFilter.documents.label=Documents (matched exactly)
 AI.MCP.Code.spaceFilter.empty=None selected yet.
+AI.MCP.Code.spaceFilter.hiddenPagesHint=Hidden pages appear in the tree only when "{0}" is enabled in your profile preferences. Selected hidden pages stay selected either way.
 AI.MCP.Code.spaceFilter.remove=Remove
 AI.MCP.Code.spaceFilter.crossWikiHint=Cross-wiki reach is enabled for this endpoint, so you can also scope spaces and documents in other wikis; those are stored with their wiki prefix.
 </content>

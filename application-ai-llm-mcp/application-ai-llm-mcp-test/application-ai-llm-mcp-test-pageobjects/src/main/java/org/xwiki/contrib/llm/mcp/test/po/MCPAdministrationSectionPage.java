@@ -137,6 +137,15 @@ public class MCPAdministrationSectionPage extends AdministrationSectionPage
     }
 
     /**
+     * @return the hint above the tree of the space picker, telling how hidden pages are shown; call
+     *     {@link #getSpacePicker()} first, which opens the section holding it
+     */
+    public String getSpacePickerHiddenPagesHint()
+    {
+        return getDriver().findElement(By.className("mcp-hidden-pages-hint")).getText();
+    }
+
+    /**
      * Types the name of the group into the picker and selects the group once it is suggested: the picker shows the
      * typed text as a choice of its own before the matching groups arrive.
      */
