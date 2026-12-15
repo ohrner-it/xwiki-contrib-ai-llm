@@ -125,7 +125,33 @@
       <cache>long</cache>
     </property>
     <property>
-      <code>define("xwiki-llm", ['jquery', 'xwiki-llm-conversation', 'xwiki-events-bridge'], function ($, llmConversation) {
+      <code>// Keys of the translation messages of the LLM application's scripts, loaded through xwiki-l10n!llm-translation. Defined
+// at the top level and listed in the bundles parameter of this page's RequireJS module UI extension, so that RequireJS
+// loads it from this script even when it is required before xwiki-llm.
+define('llm-translation', {
+    prefix: 'llm.',
+    keys: [
+        "ui.copy",
+        "ui.include",
+        "ui.copyLabel",
+        "ui.includeLabel",
+        "ui.assistantInfoName",
+        "ui.editButton",
+        "ui.editLabel",
+        "ui.settingsTitle",
+        "editor.modal.title",
+        "editor.modal.failedToLoadForm",
+        "ui.tempSlide",
+        "ui.sysPromptLabel",
+        "ui.userPromptLabel",
+        "ui.featureMenuPlaceholder",
+        "quickaction.name",
+        "quickaction.hint",
+    ]
+});
+
+define("xwiki-llm", ['jquery', 'xwiki-llm-conversation', 'xwiki-l10n!llm-translation', 'xwiki-events-bridge'],
+    function ($, llmConversation, l10n) {
     // Set Markdown options
     marked.use({
       breaks: true
@@ -158,51 +184,16 @@
     // the question as sent to the model and the sources the server put in front of the answer.
     let pendingAnswer = null;
 
-    define('llm-translation', {
-        prefix: 'llm.',
-        keys: [
-            "ui.copy",
-            "ui.include",
-            "ui.copyLabel",
-            "ui.includeLabel",
-            "ui.assistantInfoName",
-            "ui.editButton",
-            "ui.editLabel",
-            "ui.settingsTitle",
-            "editor.modal.title",
-            "editor.modal.failedToLoadForm",
-            "ui.tempSlide",
-            "ui.sysPromptLabel",
-            "ui.userPromptLabel",
-            "ui.featureMenuPlaceholder",
-            "quickaction.name",
-            "quickaction.hint",
-        ]
-    });
-    let copyBtnValue;
-    let copyBtnLabel
-    let includeBtnValue;
-    let includeBtnLabel;
-    let assistInfoName;
-    let editButtonValue;
-    let editButtonLabel;
-    let settingsTitle;
-    let sliderLabel;
-    let sysPrptDisLabel;
-    let userPrptDisLabel;
-    require(['xwiki-l10n!llm-translation'], function (l10n) {
-        copyBtnValue = l10n.get('ui.copy');
-        includeBtnValue = l10n.get('ui.include');
-        copyBtnLabel = l10n.get('ui.copyLabel');
-        includeBtnLabel = l10n.get('ui.includeLabel');
-        assistInfoName = l10n.get('ui.assistantInfoName');
-        editButtonValue = l10n.get('ui.editButton');
-        editButtonLabel = l10n.get('ui.editLabel');
-        settingsTitle = l10n.get('ui.settingsTitle');
-        sliderLabel = l10n.get('ui.tempSlide');
-        sysPrptDisLabel = l10n.get('ui.sysPromptLabel');
-        userPrptDisLabel = l10n.get('ui.userPromptLabel');
-    });
+    const copyBtnValue = l10n.get('ui.copy');
+    const includeBtnValue = l10n.get('ui.include');
+    const copyBtnLabel = l10n.get('ui.copyLabel');
+    const includeBtnLabel = l10n.get('ui.includeLabel');
+    const assistInfoName = l10n.get('ui.assistantInfoName');
+    const editButtonValue = l10n.get('ui.editButton');
+    const editButtonLabel = l10n.get('ui.editLabel');
+    const settingsTitle = l10n.get('ui.settingsTitle');
+    const sliderLabel = l10n.get('ui.tempSlide');
+    const sysPrptDisLabel = l10n.get('ui.sysPromptLabel');
 
 
 
@@ -702,7 +693,7 @@
 
     /**
      * Handle a chunk of reply comming from the stream communication with the LLM model.
-     * @param {string} jsonMessages The string representation of the chunk of the reply to treat.
+     * @param {string[]} jsonMessages The JSON texts of the messages received.
      * @param {string} completedReply The string containing the full reply until now.
      * @param {boolean} beginRep State if the answer already started or not. 
      * @param {boolean} isErr State if the chunk received is an error or not. 
@@ -766,7 +757,7 @@
      * @param {Object} obj An object with 'done' and 'value'. 'done' is a boolean true if the request has ended, else false. 'value' is the last string value communicated.
      * @param {HTMLElement} chatContent The chat box element.
      * @param {string} completedReply The string containing the full reply until now.
-     * @param {string} accumulatedChunks The string containing every json representation of the received chunk.
+     * @param {string} accumulatedChunks The incomplete last line received, to be parsed together with the next read.
      * @param {string} isErr State if the chunk received is an error or not. 
      * @param {string} beginRep State if the answer already started or not. 
      * @param {any} reader The reader used to read the stream.
@@ -791,38 +782,21 @@
                         throw new Error('The model finished without responding. Please make sure the model can be loaded correctly on the server side. The server may have run out of capacity while running the model.');
                     }
                 }
-                else {
-                    if (isJSON(accumulatedChunks)) {
-                        let message = JSON.parse(accumulatedChunks);
-                        errorCatcher(chatContent, message.error);
-                        removeLoading(chatContent);
-                    }
-                }
                 changeBtnState();
                 return;
             }
             else {
                 accumulatedChunks += value;
 
-                // Extract complete JSON messages
-                let jsonMessages;
-                let isValidChunk = true;
-                if (accumulatedChunks.indexOf('data: ') !== -1) {
-                    jsonMessages = accumulatedChunks.split('data: ').filter(Boolean);
-                }
-                else {
-                    isValidChunk = false;
-                }
-                // Process complete JSON messages
-                if (isValidChunk) {
-                    accumulatedChunks = jsonMessages.pop(); // Keep the incomplete message for the next iteration
-                    ({ isErr, beginRep, completedReply } = handleValidChunk(jsonMessages, completedReply, beginRep, isErr, model, startTime));
-                    return reader.read().then(value =&gt;
-                        processStream(value, chatContent, completedReply, accumulatedChunks, isErr, beginRep, reader, model, startTime, userText));
-                }
-                else
-                    return reader.read().then(value =&gt;
-                        processStream(value, chatContent, completedReply, accumulatedChunks, true, beginRep, reader, model, startTime, userText));
+                // Each message is a line "data: &lt;JSON&gt;". A JSON text contains no raw line break, so splitting at
+                // line breaks never cuts a message, whereas "data: " may occur inside its strings.
+                const lines = accumulatedChunks.split(/\r?\n/);
+                accumulatedChunks = lines.pop(); // Keep the incomplete line for the next iteration
+                const jsonMessages = lines.filter(line =&gt; line.startsWith('data: ') &amp;&amp; line !== 'data: [DONE]')
+                    .map(line =&gt; line.substring('data: '.length));
+                ({ isErr, beginRep, completedReply } = handleValidChunk(jsonMessages, completedReply, beginRep, isErr, model, startTime));
+                return reader.read().then(value =&gt;
+                    processStream(value, chatContent, completedReply, accumulatedChunks, isErr, beginRep, reader, model, startTime, userText));
             }
         } catch (error) {
             console.error('error stream : ', error);
@@ -862,8 +836,16 @@
      */
     function streamingRequest(chatContent, URI, options, startTime, model, userText) {
         addLoading(chatContent);
-        fetch(URI, options).then((response) =&gt; {
+        fetch(URI, options).then(async (response) =&gt; {
+            // The server answers an error with a JSON object instead of a stream of events.
+            if (!response.ok) {
+                const body = await response.text();
+                const error = isJSON(body) ? JSON.parse(body).error : null;
+                throw new Error(error ? error.message : response.status + ' ' + response.statusText);
+            }
             const reader = response.body.getReader();
+            // One decoder for the whole stream, which decodes a character whose bytes are split between two reads.
+            const decoder = new TextDecoder();
             return new ReadableStream({
                 start(controller) {
                     function push() {
@@ -872,7 +854,7 @@
                                 controller.close();
                                 return;
                             }
-                            const chunk = new TextDecoder().decode(value);
+                            const chunk = decoder.decode(value, { stream: true });
                             controller.enqueue(chunk);
                             push();
                         });
@@ -886,6 +868,7 @@
             if (error.name !== 'AbortError') {
                 console.error('Error:', error);
                 errorCatcher(chatContent, error);
+                removeLoading(chatContent);
                 changeBtnState();
             }
         });
@@ -1809,6 +1792,7 @@
     </property>
     <property>
       <parameters>id=xwiki-llm
+bundles=llm-translation
 path=$xwiki.getURL('AI.Code.Javascript', 'jsx', $escapetool.url({'language': $xcontext.locale, 'docVersion': $xwiki.getDocument('AI.Code.Javascript').version}))</parameters>
     </property>
     <property>
