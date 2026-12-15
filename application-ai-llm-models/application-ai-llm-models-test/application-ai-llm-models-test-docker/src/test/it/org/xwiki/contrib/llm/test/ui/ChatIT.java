@@ -117,6 +117,8 @@ class ChatIT
         setup.login(CHAT_USER, PASSWORD);
         setup.gotoPage(testReference);
         ChatWidgetElement chat = new ChatWidgetElement().open();
+        // Opened with its button, the widget moves the keyboard focus to its message field.
+        assertTrue(chat.isMessageFieldFocused(), "The message field should have the keyboard focus after opening");
         assertThat(chat.getModels(), hasItem(MODEL_NAME));
 
         // The answer is streamed in two parts.

@@ -273,10 +273,14 @@ function handleChatInputKeydown(event) {
     }
 }
 
-// Toggle the visibility of the chat widget. The style sheet hides the widget until it has the "open" class.
+// Toggle the visibility of the chat widget. The style sheet hides the widget until it has the "open" class. Opening
+// the widget moves the keyboard focus to its message field, so the user can type at once.
 function toggleChatWidget() {
     const isOpen = chatWidget.classList.toggle('open');
     toggleChatButton.setAttribute('aria-expanded', String(isOpen));
+    if (isOpen) {
+        chatInput.focus();
+    }
 }
 
 // Handle chat input focus event

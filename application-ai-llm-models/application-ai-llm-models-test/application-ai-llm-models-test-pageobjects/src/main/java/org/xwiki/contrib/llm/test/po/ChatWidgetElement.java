@@ -42,6 +42,8 @@ public class ChatWidgetElement extends BaseElement
 
     private static final By MODEL_SELECT = By.id("model-select");
 
+    private static final By MESSAGE_FIELD = By.id("chat-input");
+
     private static final By SEND_BUTTON = By.id("send-button");
 
     private static final By ANSWER = By.cssSelector("#chat-history .assistant .message-text");
@@ -60,6 +62,14 @@ public class ChatWidgetElement extends BaseElement
         getDriver().findElement(TOGGLE_BUTTON).click();
         getDriver().waitUntilElementIsVisible(WIDGET);
         return this;
+    }
+
+    /**
+     * @return whether the keyboard focus is in the message field, so that what the user types goes there
+     */
+    public boolean isMessageFieldFocused()
+    {
+        return getDriver().findElement(MESSAGE_FIELD).equals(getDriver().switchTo().activeElement());
     }
 
     /**
@@ -102,7 +112,7 @@ public class ChatWidgetElement extends BaseElement
     public ChatWidgetElement send(String message)
     {
         int answers = getDriver().findElementsWithoutWaiting(ANSWER).size();
-        getDriver().findElement(By.id("chat-input")).sendKeys(message);
+        getDriver().findElement(MESSAGE_FIELD).sendKeys(message);
         getDriver().findElement(SEND_BUTTON).click();
         // The send button is disabled while the request runs; a new answer element appears when it starts.
         getDriver().waitUntilCondition(driver -> getDriver().findElementsWithoutWaiting(ANSWER).size() > answers
