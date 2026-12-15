@@ -144,13 +144,10 @@
         if (modalBody.is(':empty') &amp;&amp; !modalBody.hasClass('loading')) {
           modalBody.addClass('loading');
           // Require the translation messages using the dedicated loader.
-          const translationPromise = new Promise((resolve, reject) =&gt; {
-            require(['xwiki-l10n!llm-translation'], function(l10n) {
-              modal.find('.modal-title').text(l10n.get('editor.modal.title'));
-              resolve();
-            }, reject);
+          const l10n = await new Promise((resolve, reject) =&gt; {
+            require(['xwiki-l10n!llm-translation'], resolve, reject);
           });
-          await translationPromise;
+          modal.find('.modal-title').text(l10n.get('editor.modal.title'));
           var formURL = modal.data('input').formURL;
           var editor = modal.data('input').editor; // Access the editor instance
           $.get(formURL).done(function(html) {
