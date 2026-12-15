@@ -19,6 +19,8 @@
  */
 package org.xwiki.contrib.llm.test.po;
 
+import java.util.List;
+
 import org.openqa.selenium.By;
 import org.openqa.selenium.WebElement;
 import org.openqa.selenium.support.ui.Select;
@@ -41,6 +43,10 @@ public class ChatPage extends BaseElement
     private static final By CONVERSATION = By.id("chatContent");
 
     private static final By ANSWER = By.cssSelector("#chatContent .assistant-message .message-content");
+
+    private static final By QUESTION = By.cssSelector("#chatContent .user-message [id^='user-content-']");
+
+    private static final By TRACE_PANEL = By.cssSelector("#chatContent details.llm-rag-trace-chat");
 
     /**
      * Opens the chat page as the current user and waits until it has loaded the models the user may chat with.
@@ -90,6 +96,37 @@ public class ChatPage extends BaseElement
         getDriver().waitUntilCondition(driver -> getDriver().findElementsWithoutWaiting(ANSWER).size() > answers
             && getDriver().findElementWithoutWaiting(SUBMIT_BUTTON).isEnabled());
         return this;
+    }
+
+    /**
+     * @return the messages the user sent, as shown in the conversation
+     */
+    public List<String> getQuestions()
+    {
+        return getDriver().findElementsWithoutWaiting(QUESTION).stream().map(WebElement::getText).toList();
+    }
+
+    /**
+     * Opens the trace of the search for the last answer, which the chat shows to administrators of the models for
+     * answers of a model with a context search, and waits until it is shown. All answers of the conversation must be
+     * answers of such a model.
+     *
+     * @return what the trace says about each page whose chunks were left out because the conversation already contains
+     *     them, in the order shown
+     */
+    public List<String> getLastAnswerTraceNotices()
+    {
+        // Each answer of a model with a context search gets a panel when it is complete.
+        getDriver().waitUntilCondition(driver -> getDriver().findElementsWithoutWaiting(TRACE_PANEL).size()
+            == getDriver().findElementsWithoutWaiting(ANSWER).size());
+        List<WebElement> panels = getDriver().findElementsWithoutWaiting(TRACE_PANEL);
+        WebElement panel = panels.get(panels.size() - 1);
+        getDriver().findElementWithoutWaiting(panel, By.tagName("summary")).click();
+        getDriver().waitUntilCondition(
+            driver -> !getDriver().findElementsWithoutWaiting(panel, By.className("llm-rag-trace")).isEmpty());
+        // The text content, as the text of an element in a closed step is not displayed.
+        return getDriver().findElementsWithoutWaiting(panel, By.className("llm-rag-trace-in-conversation")).stream()
+            .map(notice -> notice.getAttribute("textContent")).toList();
     }
 
     private Select getModelMenu()

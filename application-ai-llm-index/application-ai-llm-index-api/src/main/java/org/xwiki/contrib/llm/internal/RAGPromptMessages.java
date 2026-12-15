@@ -34,6 +34,10 @@ import org.xwiki.contrib.llm.openai.ChatMessage;
  * conversation for the next question (prefix caching). The search results are text written by the editors of the
  * indexed pages; in the user message, between {@code <documents>} and {@code </documents>}, they get the authority of
  * the user's message, not of the system message.
+ * <p>
+ * When the search results are kept in the conversation, the client gives back the earlier questions as XWiki sent
+ * them, with their documents, beside the questions as typed ({@link ChatMessage#getSentUserMessage()}): the model gets
+ * them in place of the questions as typed ({@link #withSentUserMessages(List)}).
  *
  * @version $Id$
  * @since 1.0.2
@@ -43,7 +47,8 @@ final class RAGPromptMessages
     /**
      * The text that takes the place of the placeholder {@code {{search_results}}} in the context prompt. As the
      * documents come in the user message, it says that an automatic search added them, so that the model does not take
-     * them for something the user wrote or knows.
+     * them for something the user wrote or knows. The same text serves whether or not the search results are kept in
+     * the conversation.
      */
     static final String REFERENCE = "Messages of the user may start with documents between <documents> and "
         + "</documents>: the results of an automatic search for the question of that message, added after the user "
@@ -65,6 +70,17 @@ final class RAGPromptMessages
         information was found only when the question asks for information that is not general knowledge.
         The answer must be written in the language of the user's question formatted using markdown syntax.
         """;
+
+    /**
+     * The start of a user message with documents: the documents follow, up to {@link #DOCUMENTS_END}.
+     */
+    private static final String DOCUMENTS_START = "<" + DOCUMENTS_ELEMENT + ">\n";
+
+    /**
+     * The end of the documents, followed by the text of the user. The search results cannot contain it: see
+     * {@link SearchResultsRenderer}.
+     */
+    private static final String DOCUMENTS_END = "</" + DOCUMENTS_ELEMENT + ">\n\n";
 
     private static final String PLACEHOLDER = "{{search_results}}";
 
@@ -115,6 +131,53 @@ final class RAGPromptMessages
     }
 
     /**
+     * @param messages the messages of a chat request, which are not modified
+     * @return the messages with each user message before the last one that gives the message XWiki sent for it
+     *     ({@link ChatMessage#getSentUserMessage()}) replaced by a message with that content; the last message, a
+     *     question as typed, and the other messages as they are
+     */
+    static List<ChatMessage> withSentUserMessages(List<ChatMessage> messages)
+    {
+        List<ChatMessage> result = new ArrayList<>(messages.size());
+        for (int i = 0; i < messages.size(); i++) {
+            ChatMessage message = messages.get(i);
+            boolean sent = i < messages.size() - 1 && USER.equals(message.getRole())
+                && message.getSentUserMessage() != null;
+            result.add(sent ? new ChatMessage(message.getRole(), message.getSentUserMessage()) : message);
+        }
+        return result;
+    }
+
+    /**
+     * The documents at the start of the user messages before the last one: the search results of earlier messages,
+     * as XWiki sent them (see {@link #withSentUserMessages(List)}). They end at the first {@link #DOCUMENTS_END}, which
+     * the search results cannot contain, so a closing tag typed by the user does not end them.
+     *
+     * @param messages the messages of a chat request, the earlier questions as XWiki sent them
+     * @return the documents, without the tags around them, in the order of the messages
+     */
+    static List<String> getEarlierDocuments(List<ChatMessage> messages)
+    {
+        List<String> result = new ArrayList<>();
+        for (ChatMessage message : messages.subList(0, Math.max(0, messages.size() - 1))) {
+            int end = USER.equals(message.getRole()) ? getDocumentsEnd(message.getContent()) : -1;
+            if (end >= 0) {
+                result.add(message.getContent().substring(DOCUMENTS_START.length(), end));
+            }
+        }
+        return result;
+    }
+
+    /**
+     * @param content the content of a user message
+     * @return the position of {@link #DOCUMENTS_END} when the content starts with documents, otherwise -1
+     */
+    private static int getDocumentsEnd(String content)
+    {
+        return content == null || !content.startsWith(DOCUMENTS_START) ? -1 : content.indexOf(DOCUMENTS_END);
+    }
+
+    /**
      * The part of the request that is the same for every question of a conversation.
      *
      * @param messages the messages of a chat request, which are not modified
@@ -150,7 +213,7 @@ final class RAGPromptMessages
         String documents = searchResults.endsWith(NL) ? searchResults : searchResults + NL;
         List<ChatMessage> result = new ArrayList<>(messages.subList(0, messages.size() - 1));
         result.add(new ChatMessage(last.getRole(),
-            "<" + DOCUMENTS_ELEMENT + ">\n" + documents + "</" + DOCUMENTS_ELEMENT + ">\n\n" + question,
+            DOCUMENTS_START + documents + DOCUMENTS_END + question,
             last.getContext(), last.getMemory()));
         return result;
     }

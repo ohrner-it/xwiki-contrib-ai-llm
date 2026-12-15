@@ -96,7 +96,7 @@ class RAGChatRequestFilterSheetPageTest extends PageTest
 
     private static final List<String> PROPERTIES = List.of("collections", "maxResults", "minSemanticScore",
         "maxKeywordResults", "maxSearchResultsLength", "rewriteQuestions", "rewriteReasoningEffort",
-        "rewritingInstruction", "contextPrompt", "chunkTemplate");
+        "rewritingInstruction", "keepSearchResults", "contextPrompt", "chunkTemplate");
 
     private final SkinExtensionPluginApi jsx = mock();
 
@@ -248,6 +248,17 @@ class RAGChatRequestFilterSheetPageTest extends PageTest
         assertEquals("llm.rag.filter.rewritingInstruction.startFromDefault", button.text());
         assertFalse(button.hasAttr("disabled"));
         verify(this.jsx).use("AI.Code.TextWithDefaultDisplayer");
+    }
+
+    @Test
+    void keepingTheSearchResultsIsAnExplainedCheckbox() throws Exception
+    {
+        Document page = renderModel(true, true);
+
+        Element label = page.selectFirst("label[for=AI.Code.RAGChatRequestFilterClass_0_keepSearchResults]");
+        assertEquals("AI.Code.RAGChatRequestFilterClass_keepSearchResults_hint",
+            label.parent().selectFirst(".xHint").text());
+        assertEquals("checkbox", page.getElementById(FIELD + "keepSearchResults").attr("type"));
     }
 
     @Test

@@ -227,7 +227,7 @@ class DefaultRAGTraceResourceTest
 
     private RAGChatRequestFilter createFilter(QuestionRewriting rewriting) throws Exception
     {
-        return new RAGChatRequestFilter(List.of(COLLECTION), FILTER_PARAMETERS, null, null, null, rewriting,
+        return new RAGChatRequestFilter(List.of(COLLECTION), FILTER_PARAMETERS, null, null, null, rewriting, false,
             new WikiReference(WIKI), this.filterComponentManager);
     }
 

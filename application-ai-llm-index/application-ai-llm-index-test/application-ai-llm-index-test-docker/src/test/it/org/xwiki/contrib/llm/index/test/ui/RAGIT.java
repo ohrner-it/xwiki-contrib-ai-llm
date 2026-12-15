@@ -42,6 +42,7 @@ import org.junit.jupiter.api.Test;
 import org.openqa.selenium.TimeoutException;
 import org.xwiki.contrib.llm.test.AIFixtures;
 import org.xwiki.contrib.llm.test.OpenAIStubServer;
+import org.xwiki.contrib.llm.test.po.ChatPage;
 import org.xwiki.contrib.llm.test.po.ChatWidgetElement;
 import org.xwiki.contrib.llm.test.po.RAGTraceFormElement;
 import org.xwiki.contrib.llm.test.po.TextWithDefaultPropertyPane;
@@ -101,6 +102,8 @@ class RAGIT
 
     private static final String SAVED_INSTRUCTION = "Write the search questions for the lighthouse wiki.";
 
+    private static final String KEEPING_MODEL = "Keeping model";
+
     /** The answer of the rewriting that the message needs no search. */
     private static final String NO_SEARCH = "{\"search\": false, \"questions\": []}";
 
@@ -110,6 +113,10 @@ class RAGIT
 
     /** The start of the search results in a user message. */
     private static final String DOCUMENTS = "<documents>\n";
+
+    /** What the model gets instead of the chunks of a page that the conversation already contains. */
+    private static final String IN_CONVERSATION =
+        "Passages of this page found for this question are already in the documents of an earlier message.";
 
     /** The text around the search results in the last user message, before the question. */
     private static final String DOCUMENTS_WRAPPING = "<documents>\n</documents>\n\n";
@@ -583,6 +590,101 @@ class RAGIT
         assertEquals(defaultPrompt, contextPrompt.getValue());
         assertFalse(contextPrompt.canStartFromTheDefault());
         contextPrompt.clickCancel();
+    }
+
+    @Test
+    @Order(7)
+    void searchResultsKeptInTheConversationLetEachRequestStartWithThePreviousOne(TestUtils setup,
+        TestConfiguration configuration, TestReference testReference)
+    {
+        // Models of the collection of the first scenario that keep the search results in the conversation, one of
+        // them on an AI server without streaming, for the chat page.
+        setup.login(ADMIN, PASSWORD);
+        SpaceReference testSpace = testReference.getLastSpaceReference();
+        addKeepingModel(setup, new DocumentReference("KeepingModel", testSpace), KEEPING_MODEL, SERVER);
+        AIFixtures.addAIServer(setup, "StubWithoutStreaming", AIFixtures.stubURL(configuration, AI_SERVER_PORT),
+            false);
+        addKeepingModel(setup, new DocumentReference("KeepingModelWithoutStreaming", testSpace),
+            "Keeping model without streaming", "StubWithoutStreaming");
+
+        // The chat widget, with and without streaming.
+        setup.login("RAGUser", PASSWORD);
+        setup.gotoPage(testReference);
+        ChatWidgetElement chat = new ChatWidgetElement().open().startNewConversation().selectModel(KEEPING_MODEL);
+        List<String> questions = List.of(KEEPER_QUESTION, DUTIES_QUESTION, FOLLOW_UP);
+        int before = aiServer.getChatRequests().size();
+        chat.setStream(true).send(questions.get(0));
+        chat.setStream(false).send(questions.get(1));
+        chat.setStream(true).send(questions.get(2));
+        // The collection has one page: the first question gets its text, the following ones a notice that their
+        // documents are already in the conversation.
+        assertEachRequestStartsWithThePreviousOne(before, questions, true);
+        // The user sees the questions as typed, also after a reload of the page, and the conversation goes on.
+        assertEquals(questions, chat.getQuestions());
+        setup.gotoPage(testReference);
+        chat = new ChatWidgetElement().open();
+        assertEquals(questions, chat.getQuestions());
+        chat.send("Is the Blauberg lighthouse still lit?");
+        assertEachRequestStartsWithThePreviousOne(before + 2,
+            List.of(questions.get(2), "Is the Blauberg lighthouse still lit?"), false);
+
+        // The chat page, with and without streaming.
+        for (String model : List.of(KEEPING_MODEL, "Keeping model without streaming")) {
+            ChatPage chatPage = ChatPage.gotoPage().selectModel(model);
+            int beforePage = aiServer.getChatRequests().size();
+            chatPage.send(KEEPER_QUESTION).send(FOLLOW_UP);
+            assertEachRequestStartsWithThePreviousOne(beforePage, List.of(KEEPER_QUESTION, FOLLOW_UP), true);
+            assertEquals(List.of(KEEPER_QUESTION, FOLLOW_UP), chatPage.getQuestions());
+        }
+
+        // The trace of an answer, which administrators of the models see on the chat page, shows which chunks the
+        // conversation already contains.
+        setup.login(ADMIN, PASSWORD);
+        ChatPage chatPage = ChatPage.gotoPage().selectModel(KEEPING_MODEL).send(KEEPER_QUESTION).send(FOLLOW_UP);
+        List<String> notices = chatPage.getLastAnswerTraceNotices();
+        assertEquals(1, notices.size(), notices.toString());
+        assertThat(notices.get(0), startsWith(
+            "Chunks of the page not sent again, as they are already in the conversation: 1."));
+    }
+
+    private static void addKeepingModel(TestUtils setup, DocumentReference page, String title, String server)
+    {
+        AIFixtures.addChatModel(setup, page, title, server, "stub-chat", ALL_USERS);
+        setup.addObject(page, "AI.Code.RAGChatRequestFilterClass", "collections", COLLECTION, "maxResults", "3",
+            "keepSearchResults", "1");
+    }
+
+    /**
+     * Checks the chat requests the AI server received since the given number of requests, one for each question: each
+     * ends with the documents found and the question, and starts with all the messages of the one before it. The
+     * documents of the first request of a conversation have the page with the fact, those of the following requests
+     * a notice that the conversation already contains it. The earlier answers come without the sources XWiki put in
+     * front of them.
+     *
+     * @param newConversation whether the first request starts a conversation
+     */
+    private static void assertEachRequestStartsWithThePreviousOne(int before, List<String> questions,
+        boolean newConversation)
+    {
+        List<JsonNode> requests = aiServer.getChatRequests();
+        assertEquals(before + questions.size(), requests.size());
+        for (int i = 0; i < questions.size(); i++) {
+            List<JsonNode> messages = messages(requests.get(before + i));
+            String last = messages.get(messages.size() - 1).path("content").asText();
+            assertThat(last, allOf(startsWith(DOCUMENTS), containsString("/Content/Lighthouse"),
+                endsWith(questions.get(i))));
+            if (i == 0 && newConversation) {
+                assertThat(last, containsString(FACT));
+            } else {
+                assertThat(last, allOf(not(containsString(FACT)), containsString(IN_CONVERSATION)));
+            }
+            if (i > 0) {
+                List<JsonNode> previous = messages(requests.get(before + i - 1));
+                assertEquals(previous, messages.subList(0, previous.size()), "Request " + (i + 1));
+            }
+            messages.stream().filter(message -> "assistant".equals(message.path("role").asText()))
+                .forEach(answer -> assertThat(answer.path("content").asText(), not(startsWith("Sources:"))));
+        }
     }
 
     private static void addRewritingModel(TestUtils setup, DocumentReference page, String title,

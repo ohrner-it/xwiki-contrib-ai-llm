@@ -49,6 +49,12 @@ public class ChatMessage
 
     private String memory;
 
+    @JsonInclude(JsonInclude.Include.NON_NULL)
+    private String sentUserMessage;
+
+    @JsonInclude(JsonInclude.Include.NON_NULL)
+    private String sourcesText;
+
     /**
      * Creates a new chat message.
      */
@@ -166,6 +172,58 @@ public class ChatMessage
     public void setMemory(String memory)
     {
         this.memory = memory;
+    }
+
+    /**
+     * A user message as XWiki sent it to the model of a context search that keeps the search results in the
+     * conversation: the question with the documents found for it in front. An answer of such a model has the last user
+     * message of its request here. A client that gives it back here, on that user message of its following requests,
+     * makes each request start with the previous one, which AI servers with prefix caching can then reuse whole, and
+     * lets the model see the documents of the earlier questions. The content of a user message stays the question as
+     * typed: the context search sends the message given here to the model in its place, for the user messages before
+     * the last one. Without context search, or when it does not keep the search results, the model gets the content.
+     * JSON {@code sent_user_message}.
+     *
+     * @return the user message as XWiki sent it to the model, or {@code null} in an answer whose request did not keep
+     *     its search results or did not end with a question, and in a request for a message not given back
+     * @since 1.0.2
+     */
+    public String getSentUserMessage()
+    {
+        return this.sentUserMessage;
+    }
+
+    /**
+     * @param sentUserMessage the user message as XWiki sent it to the model, see {@link #getSentUserMessage()}
+     * @since 1.0.2
+     */
+    public void setSentUserMessage(String sentUserMessage)
+    {
+        this.sentUserMessage = sentUserMessage;
+    }
+
+    /**
+     * The text XWiki put in front of the answer of the model, in an answer of a model with a context search: the
+     * sources of the answer. The content of the answer starts with it; in a streamed answer, it is the content of the
+     * first chunk. A client that keeps the conversation stores the answer without exactly this text at its start, so
+     * that the model neither gets the sources again with the following questions nor imitates them. JSON
+     * {@code sources_text}.
+     *
+     * @return the text XWiki put in front of the answer, or {@code null} when it put nothing there
+     * @since 1.0.2
+     */
+    public String getSourcesText()
+    {
+        return this.sourcesText;
+    }
+
+    /**
+     * @param sourcesText the text XWiki put in front of the answer, see {@link #getSourcesText()}
+     * @since 1.0.2
+     */
+    public void setSourcesText(String sourcesText)
+    {
+        this.sourcesText = sourcesText;
     }
 
     @Override

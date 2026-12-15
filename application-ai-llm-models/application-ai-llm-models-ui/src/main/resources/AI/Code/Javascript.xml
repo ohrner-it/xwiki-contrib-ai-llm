@@ -141,6 +141,8 @@
     var nbAssistMsg = 0;
     // The questions and answers of the conversation, as messages of a chat completion request.
     let conversation = [];
+    // Which models keep the search results in the conversation, learned from their answers.
+    const searchResultsKeeping = llmConversation.searchResultsKeeping();
     let btnEnabled = true;
     // Number of tokens the conversation may take when the model has no context size.
     const BUDGET_WITHOUT_CONTEXT_SIZE = 2000;
@@ -152,7 +154,8 @@
     let settingsTemp = 'default';
     let promptData;
     let userRef;
-    // The request of the answer being received, and the search results the server sent with it, if any.
+    // The request of the answer being received, and what the server returned with it, if anything: the search results,
+    // the question as sent to the model and the sources the server put in front of the answer.
     let pendingAnswer = null;
 
     define('llm-translation', {
@@ -450,7 +453,7 @@
      * For streaming request, update the corresponding assistant chat with the new informations.
      * @param {number} msgIdNum The assistant chat ID to update.
      * @param {number} updatedTime The new time to display since the beginning of the interaction in seconde.
-     * @param {string} chunkReply The chunk of the answer to add.
+     * @param {string} chunkReply The content of the chunks of the answer received so far.
      * @param {string} model The LLM model answering.
      *
      */
@@ -461,28 +464,9 @@
             document.querySelector('#mod-inf-' + msgIdNum).textContent = `${assistInfoName} (${model}) - ${updatedTime} sec`;
 
         const messageContent = document.querySelector('#msg-content-' + msgIdNum);
-        const sourcesMatch = chunkReply.match(/Sources:([\s\S]*?)(?=\n\n|$)/);
-        if (sourcesMatch) {
-            const sources = sourcesMatch[1].trim();
-            const content = chunkReply.replace(sourcesMatch[0], '').trim();
-
-            let sourcesBubble = messageContent.previousElementSibling;
-            if (!sourcesBubble || !sourcesBubble.classList.contains('sources-bubble')) {
-                sourcesBubble = createSourcesBubble(sources, msgIdNum);
-                messageContent.parentElement.insertBefore(sourcesBubble, messageContent);
-            } else {
-                // Update existing sources bubble
-                const sourcesContent = sourcesBubble.querySelector('.sources-content');
-                sourcesContent.querySelectorAll('ul').forEach(list =&gt; list.remove());
-                sourcesContent.appendChild(buildSourceList(sources));
-                messageSourcesMap.set(msgIdNum, sources);
-            }
-
-            messageContent.innerHTML = DOMPurify.sanitize(marked.parse(content), CHAT_SANITIZE_OPTIONS);
-        } else {
-            messageContent.innerHTML = DOMPurify.sanitize(marked.parse(chunkReply), CHAT_SANITIZE_OPTIONS);
-        }
-        attachSourcesBubbleListeners();
+        // Without the sources the server put in front of the answer, which are shown apart.
+        const answer = llmConversation.answerMessage(chunkReply, pendingAnswer.sourcesText).content;
+        messageContent.innerHTML = DOMPurify.sanitize(marked.parse(answer), CHAT_SANITIZE_OPTIONS);
     }
 
 
@@ -637,21 +621,29 @@
      */
     function updateChat(chatContent, generatedContent, model, elapsedTime, userText) {
         removeLoading(chatContent);
-        const sourcesMatch = generatedContent.match(/Sources:([\s\S]*?)(?=\n\n|$)/);
-        if (sourcesMatch) {
-            const sources = sourcesMatch[1].trim();
-            const content = generatedContent.replace(sourcesMatch[0], '').trim();
-            const sourcesBubble = createSourcesBubble(sources, nbAssistMsg + 1);
-            chatContent.appendChild(sourcesBubble);
-            chatContent.appendChild(addAssistantChat(content, model, elapsedTime));
-        } else {
-            chatContent.appendChild(addAssistantChat(generatedContent, model, elapsedTime));
+        // The sources the server put in front of the answer are shown apart.
+        const answer = llmConversation.answerMessage(generatedContent, pendingAnswer.sourcesText);
+        const sources = llmConversation.answerSources(pendingAnswer.context);
+        if (sources.length &gt; 0) {
+            chatContent.appendChild(createSourcesBubble(sources));
         }
+        chatContent.appendChild(addAssistantChat(answer.content, model, elapsedTime));
         let actualMsgID = nbAssistMsg;
         document.querySelector('#copy-button-' + actualMsgID).style.display = "block";
         document.querySelector('#include-button-' + actualMsgID).style.display = "block";
-        conversation.push({ role: 'user', content: userText }, { role: 'assistant', content: generatedContent });
+        storeQuestion(userText);
+        conversation.push(answer);
         attachSourcesBubbleListeners();
+    }
+
+    /**
+     * Add the question of the answer received to the conversation, with the message the server sent to the model for
+     * it, if it returned it: whether it did tells whether the model keeps the search results in the conversation.
+     * @param {string} userText The question as typed.
+     */
+    function storeQuestion(userText) {
+        searchResultsKeeping.learn(pendingAnswer.request.model, pendingAnswer.sentUserMessage);
+        conversation.push(llmConversation.userMessage(userText, pendingAnswer.sentUserMessage));
     }
 
     /**
@@ -662,6 +654,13 @@
     function initChatOnStream(chatContent, model) {
         removeLoading(chatContent);
         chatContent.appendChild(addAssistantChat('', model, 0));
+        // The first chunk has the search results, whose pages are the sources of the answer.
+        const sources = llmConversation.answerSources(pendingAnswer.context);
+        if (sources.length &gt; 0) {
+            const messageContent = document.querySelector('#msg-content-' + nbAssistMsg);
+            messageContent.parentElement.insertBefore(createSourcesBubble(sources), messageContent);
+            attachSourcesBubbleListeners();
+        }
         scrollToBottom();
     }
 
@@ -670,7 +669,7 @@
      * @param {string} completedReply The full reply at the end of the communication.
      */
     function updateChatOnStream(completedReply) {
-        conversation.push({ role: 'assistant', content: completedReply });
+        conversation.push(llmConversation.answerMessage(completedReply, pendingAnswer.sourcesText));
         scrollToBottom();
     }
 
@@ -732,6 +731,15 @@
                     if (message.choices[0].delta.context) {
                         pendingAnswer.context = message.choices[0].delta.context;
                     }
+                    // For a model that keeps the search results in the conversation, XWiki returns the question as it
+                    // sent it to the model with the first chunk: it is given back with the following questions.
+                    if (message.choices[0].delta.sent_user_message) {
+                        pendingAnswer.sentUserMessage = message.choices[0].delta.sent_user_message;
+                    }
+                    // The sources the server put in front of the answer, which the conversation keeps without them.
+                    if (message.choices[0].delta.sources_text) {
+                        pendingAnswer.sourcesText = message.choices[0].delta.sources_text;
+                    }
                 }
 
                 // Handle the generated reply as desired
@@ -773,7 +781,7 @@
                     const copyBtn = document.querySelector('#copy-button-' + nbAssistMsg);
                     const includeBtn = document.querySelector('#include-button-' + nbAssistMsg);
                     if (copyBtn &amp;&amp; includeBtn) {
-                        conversation.push({ role: 'user', content: userText });
+                        storeQuestion(userText);
                         copyBtn.style.display = "block";
                         includeBtn.style.display = "block";
                         updateChatOnStream(completedReply);
@@ -909,8 +917,10 @@
                     const memory = data.choices[0].message;
                     console.debug("LLM memory before response:");
                     console.debug(data.choices[0].message.memory)
-                    updateChat(chatContent, content, model, elapsedTime, userText);
+                    pendingAnswer.sentUserMessage = data.choices[0].message.sent_user_message;
+                    pendingAnswer.sourcesText = data.choices[0].message.sources_text;
                     pendingAnswer.context = data.choices[0].message.context;
+                    updateChat(chatContent, content, model, elapsedTime, userText);
                     notifyAnswer();
 
                 }
@@ -1300,10 +1310,12 @@
         const contextBudget = llmConversation.conversationBudget(contextLength);
         const budget = contextBudget === null ? BUDGET_WITHOUT_CONTEXT_SIZE : contextBudget;
         const question = {"role": "user", "content": userText};
-        messages.push(...llmConversation.fitConversation([...conversation, question], budget).messages);
+        const selection = llmConversation.fitConversation([...conversation, question], budget,
+            searchResultsKeeping.keeps(model));
+        messages.push(...llmConversation.toRequestMessages(selection.messages));
 
         const params = getRequestParams(messages, model, temp);
-        pendingAnswer = { request: params, context: undefined };
+        pendingAnswer = { request: params, context: undefined, sentUserMessage: undefined, sourcesText: undefined };
         const options = {
             method: 'POST',
             body: JSON.stringify(params),
@@ -1555,41 +1567,34 @@
         })
     }
 
-    let messageSourcesMap = new Map();
-
     /**
-     * Build a list of links from a newline-separated sources string, keeping only http(s) URLs.
-     * @param {string} sources The sources string
+     * Build a list of links to the sources of an answer.
+     * @param {Array&lt;string&gt;} sources The URLs of the sources (see answerSources of xwiki-llm-conversation)
      * @return {HTMLUListElement} The list element
      */
     function buildSourceList(sources) {
         const list = document.createElement('ul');
-        sources.split('\n')
-            .map(source =&gt; source.trim())
-            .filter(source =&gt; /^https?:\/\//i.test(source))
-            .forEach(source =&gt; {
-                const item = document.createElement('li');
-                const link = document.createElement('a');
-                link.href = source;
-                link.target = '_blank';
-                link.rel = 'noopener noreferrer';
-                link.textContent = source;
-                item.appendChild(link);
-                list.appendChild(item);
-            });
+        sources.forEach(source =&gt; {
+            const item = document.createElement('li');
+            const link = document.createElement('a');
+            link.href = source;
+            link.target = '_blank';
+            link.rel = 'noopener noreferrer';
+            link.textContent = source;
+            item.appendChild(link);
+            list.appendChild(item);
+        });
         return list;
     }
 
     /**
      * Create an expandable bubble with sources
-     * @param {string} sources The sources string
-     * @param {number} msgId The message ID
+     * @param {Array&lt;string&gt;} sources The URLs of the sources
      * @return {HTMLElement} The sources bubble element
      */
-    function createSourcesBubble(sources, msgId) {
+    function createSourcesBubble(sources) {
         const sourcesBubble = document.createElement('div');
         sourcesBubble.classList.add('sources-bubble');
-        sourcesBubble.dataset.msgId = msgId;
 
         const header = document.createElement('div');
         header.classList.add('sources-header');
@@ -1606,22 +1611,7 @@
         sourcesBubble.appendChild(header);
         sourcesBubble.appendChild(content);
 
-        messageSourcesMap.set(msgId, sources);
-
         return sourcesBubble;
-    }
-
-    /**
-     * Attach click event listener to sources bubble
-     * @param {HTMLElement} sourcesBubble The sources bubble element
-     */
-    function attachSourcesBubbleListener(sourcesBubble) {
-        const header = sourcesBubble.querySelector('.sources-header');
-        header.addEventListener('click', function() {
-            const content = this.nextElementSibling;
-            content.classList.toggle('hidden');
-            this.querySelector('.expand-icon').textContent = content.classList.contains('hidden') ? '+' : '-';
-        });
     }
 
     /**

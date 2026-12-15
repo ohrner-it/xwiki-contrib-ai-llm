@@ -83,6 +83,32 @@ class ChunkJoinerTest
         assertEquals(Separation.NOT_INDEXED_FOR_JOINING, ChunkJoiner.getSeparation(next, previous));
     }
 
+    @Test
+    void newTextOfAContinuingChunkIsItsTextAfterThePrefixAndTheOverlap()
+    {
+        // A piece of a table repeats the header row of the table, which the passage has once, at its start.
+        Context next = chunk(1, PREFIX + "| A |\n| 3 |", PREFIX.length(), new Continuation("", "| A |\n".length()));
+
+        assertEquals("| 3 |", ChunkJoiner.getNewText(next));
+    }
+
+    @Test
+    void newTextOfAChunkThatDoesNotContinueIsItsContent()
+    {
+        Context chunk = chunk(0, PREFIX + "One.", PREFIX.length(), null);
+
+        assertEquals(PREFIX + "One.", ChunkJoiner.getNewText(chunk));
+    }
+
+    @Test
+    void newTextOfAChunkIndexedBeforeThePrefixWasRecordedIsItsContent()
+    {
+        Context chunk = new Context("handbook", "doc", "en", "url", "One two.", 0.5, null, 1, null,
+            new Continuation("", "One".length()));
+
+        assertEquals("One two.", ChunkJoiner.getNewText(chunk));
+    }
+
     private static Context chunk(int index, String content, int prefixLength, Continuation continuation)
     {
         return new Context("handbook", "doc", "en", "url", content, 0.5, null, index, prefixLength, continuation);

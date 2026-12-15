@@ -105,6 +105,17 @@ class QuestionRewriterTest
         return ChatCompletionRequest.builder().model(MODEL).messages(List.of(messages)).build();
     }
 
+    /**
+     * @return a question as typed, with the message XWiki sent for it, the given documents in front of the question,
+     *     as a client that keeps the search results in the conversation gives it back
+     */
+    private static ChatMessage sentQuestion(String typed, String documents)
+    {
+        ChatMessage question = new ChatMessage(USER, typed);
+        question.setSentUserMessage(documents + typed);
+        return question;
+    }
+
     private static ChatCompletionRequest question()
     {
         return request(new ChatMessage(USER, QUESTION));
@@ -332,6 +343,23 @@ class QuestionRewriterTest
         assertEquals(List.of(new ChatMessage(SYSTEM, QuestionRewriter.INSTRUCTION), second,
             new ChatMessage(ASSISTANT, "x".repeat(994) + "\n[...]"), third, thirdAnswer, last),
             this.sent.get(0).messages());
+    }
+
+    @Test
+    void questionsAreSentAsTypedWithoutTheMessageXWikiSentForThem()
+    {
+        ChatMessage earlier = sentQuestion("Question 1", "<documents>\nDocuments\n</documents>\n\n");
+        ChatMessage answer = new ChatMessage(ASSISTANT, "Answer 1");
+        ChatMessage last = sentQuestion(QUESTION, "<documents>\nOld documents\n</documents>\n\n");
+
+        rewrite(request(earlier, answer, last), ONE_QUESTION);
+
+        List<ChatMessage> messages = this.sent.get(0).messages();
+        assertEquals(List.of(new ChatMessage(SYSTEM, QuestionRewriter.INSTRUCTION), new ChatMessage(USER, "Question 1"),
+            answer, new ChatMessage(USER, QUESTION)), messages);
+        // The rewriting trace shows the messages sent.
+        assertNull(messages.get(1).getSentUserMessage());
+        assertNull(messages.get(3).getSentUserMessage());
     }
 
     @Test
@@ -691,6 +719,22 @@ class QuestionRewriterTest
 
         assertEquals(List.of(question("How to install the LDAP authenticator?", List.of("Authenticator"),
             List.of("Active Directory", "LDAP"))), rewriting.questions());
+    }
+
+    @Test
+    void termOnlyInTheMessageXWikiSentForAnEarlierQuestionBecomesAnAlternative()
+    {
+        ChatCompletionRequest request = request(sentQuestion("Which authenticator do I need?",
+            "<documents>\n<document>Use the LDAP authenticator.</document>\n</documents>\n\n"),
+            new ChatMessage(ASSISTANT, "The one in the documents."), new ChatMessage(USER, "How do I install it?"));
+
+        Rewriting rewriting = rewrite(request, "{\"search\":true,\"questions\":[{\"question\":"
+            + "\"How to install the LDAP authenticator?\",\"terms\":[\"LDAP\",\"Authenticator\"],"
+            + "\"alternatives\":[]}]}");
+
+        // Typed by the user: a term; only in the documents XWiki sent with the question: an alternative.
+        assertEquals(List.of(question("How to install the LDAP authenticator?", List.of("Authenticator"),
+            List.of("LDAP"))), rewriting.questions());
     }
 
     @Test

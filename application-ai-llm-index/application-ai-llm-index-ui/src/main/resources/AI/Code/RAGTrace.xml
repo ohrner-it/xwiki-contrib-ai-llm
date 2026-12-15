@@ -181,6 +181,8 @@
     'ui.chunks',
     'ui.chunkNumber',
     'ui.leftOutChunks',
+    'ui.inConversation',
+    'ui.summary.inConversation',
     'ui.use.USED',
     'ui.use.CUT',
     'ui.use.LEFT_OUT',
@@ -695,19 +697,39 @@ define('xwiki-llm-rag-trace', ['xwiki-l10n!xwiki-llm-rag-trace-messages'], funct
     if (passage.separation) {
       details.appendChild(element('div', null, l10n.get('ui.separation.' + passage.separation)));
     }
-    let use = l10n.get('ui.use.' + passage.use);
-    if (passage.use === 'CUT') {
-      use = l10n.get('ui.use.CUT', passage.sent_length, passage.context.content.length);
-    }
-    details.appendChild(element('div', 'llm-rag-trace-use')).appendChild(element('strong', null, use));
+    details.appendChild(useElement(passage));
     return details;
   }
 
   /**
-   * The number of passages used, the length of the search results, and how many passages the maximum length cut or
-   * left out.
+   * Whether a passage or a notice is in the search results.
    */
-  function searchResultsSummary(searchResults, passages) {
+  function useElement(passage) {
+    let use = l10n.get('ui.use.' + passage.use);
+    if (passage.use === 'CUT') {
+      use = l10n.get('ui.use.CUT', passage.sent_length, passage.context.content.length);
+    }
+    const result = element('div', 'llm-rag-trace-use');
+    result.appendChild(element('strong', null, use));
+    return result;
+  }
+
+  /**
+   * The chunks a notice stands for, which the conversation already contains, and whether the notice is sent.
+   */
+  function noticeDetails(notice) {
+    const details = element('div', 'xHint');
+    details.appendChild(element('div', 'llm-rag-trace-in-conversation',
+      l10n.get('ui.inConversation', chunkNumbers(notice.chunks))));
+    details.appendChild(useElement(notice));
+    return details;
+  }
+
+  /**
+   * The number of passages used, the length of the search results, how many passages the maximum length cut or left
+   * out, and how many pages have chunks already in the conversation.
+   */
+  function searchResultsSummary(searchResults, passages, notices) {
     const count = use =&gt; passages.filter(passage =&gt; passage.use === use).length;
     const parts = [l10n.get('ui.summary.searchResults', passages.length - count('LEFT_OUT'), passages.length,
       searchResults.length)];
@@ -716,6 +738,9 @@ define('xwiki-llm-rag-trace', ['xwiki-l10n!xwiki-llm-rag-trace-messages'], funct
     }
     if (count('LEFT_OUT') &gt; 0) {
       parts.push(l10n.get('ui.summary.leftOut', count('LEFT_OUT')));
+    }
+    if (notices.length &gt; 0) {
+      parts.push(l10n.get('ui.summary.inConversation', notices.length));
     }
     return parts.join(', ');
   }
@@ -735,7 +760,8 @@ define('xwiki-llm-rag-trace', ['xwiki-l10n!xwiki-llm-rag-trace-messages'], funct
       }
     }
     const passages = searchResults.pages.flatMap(page =&gt; page.passages);
-    if (passages.length === 0) {
+    const notices = searchResults.pages.map(page =&gt; page.in_conversation).filter(Boolean);
+    if (passages.length === 0 &amp;&amp; notices.length === 0) {
       children.push(paragraph(l10n.get('ui.noResults')));
     } else {
       // With one question, its pages, whose score shows the part of each search; with several, the merged pages.
@@ -745,9 +771,11 @@ define('xwiki-llm-rag-trace', ['xwiki-l10n!xwiki-llm-rag-trace-messages'], funct
       const rows = [];
       searchResults.pages.forEach((page, pageIndex) =&gt; {
         const pageResult = pageResults.get(pageKey(page));
-        page.passages.forEach((passage, passageIndex) =&gt; {
+        // The passages of the page, then the notice that the conversation already contains its other chunks.
+        const results = page.in_conversation ? [...page.passages, page.in_conversation] : page.passages;
+        results.forEach((passage, passageIndex) =&gt; {
           const passageCell = cell(chunkBlock(passage.context.content));
-          passageCell.appendChild(passageDetails(passage));
+          passageCell.appendChild(passage === page.in_conversation ? noticeDetails(passage) : passageDetails(passage));
           const cells = passageIndex === 0 ? [cell(pageIndex + 1),
             cell(pageResult &amp;&amp; maximumScore &gt; 0 ? pageScore(pageResult, maximumScore) : '',
               'llm-rag-trace-score'),
@@ -762,8 +790,8 @@ define('xwiki-llm-rag-trace', ['xwiki-l10n!xwiki-llm-rag-trace-messages'], funct
       children.push(table([l10n.get('ui.column.rank'), l10n.get('ui.pageScore'), l10n.get('ui.column.page'),
         l10n.get('ui.column.passage')], rows));
     }
-    const result = step(number, l10n.get('ui.step.searchResults'), searchResultsSummary(searchResults, passages), true,
-      ...children);
+    const result = step(number, l10n.get('ui.step.searchResults'),
+      searchResultsSummary(searchResults, passages, notices), true, ...children);
     result.classList.add('llm-rag-trace-search-results');
     return result;
   }

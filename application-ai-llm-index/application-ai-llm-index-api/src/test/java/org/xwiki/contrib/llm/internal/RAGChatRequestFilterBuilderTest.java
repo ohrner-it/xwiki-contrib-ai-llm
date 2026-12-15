@@ -76,6 +76,11 @@ class RAGChatRequestFilterBuilderTest
 {
     private static final String QUESTION = "How do I install zsh?";
 
+    /**
+     * The question as XWiki sent it to the model, with the documents found for it.
+     */
+    private static final String SENT_QUESTION = "<documents>\nInstall it with apt.\n</documents>\n\n" + QUESTION;
+
     private static final String MODEL = "AI.Models.Assistant";
 
     private static final List<String> COLLECTIONS = List.of("handbook");
@@ -321,6 +326,40 @@ class RAGChatRequestFilterBuilderTest
         when(this.object.getIntValue("rewriteQuestions")).thenReturn(0);
 
         assertFalse(((RAGChatRequestFilter) this.builder.build(this.object).get(0)).rewritesQuestions());
+    }
+
+    @Test
+    void filterKeepsTheSearchResultsWhenTheSettingIsOn() throws Exception
+    {
+        when(this.object.getIntValue("keepSearchResults")).thenReturn(1);
+
+        assertEquals(SENT_QUESTION, traceEarlierQuestion());
+    }
+
+    @Test
+    void searchResultsAreNotKeptWithoutTheSetting() throws Exception
+    {
+        // The value of an unset boolean property.
+        when(this.object.getIntValue("keepSearchResults")).thenReturn(0);
+
+        assertEquals(QUESTION, traceEarlierQuestion());
+    }
+
+    /**
+     * @return the earlier question of a conversation as a trace of the filter built from the object sends it to the
+     *     model: as XWiki sent it, with its documents, when the filter keeps the search results, otherwise as typed
+     */
+    private String traceEarlierQuestion() throws Exception
+    {
+        RAGChatRequestFilter filter = (RAGChatRequestFilter) this.builder.build(this.object).get(0);
+        ChatMessage earlier = new ChatMessage("user", QUESTION);
+        earlier.setSentUserMessage(SENT_QUESTION);
+        List<ChatMessage> messages =
+            List.of(earlier, new ChatMessage("assistant", "Use apt."), new ChatMessage("user", "And on a Mac?"));
+
+        // The first message is the system message of the filter.
+        return filter.trace(ChatCompletionRequest.builder().model(MODEL).messages(messages).build()).messages().get(1)
+            .getContent();
     }
 
     @Test

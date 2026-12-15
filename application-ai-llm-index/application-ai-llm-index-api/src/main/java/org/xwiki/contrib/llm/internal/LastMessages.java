@@ -30,11 +30,12 @@ import org.xwiki.contrib.llm.openai.ChatMessage;
 /**
  * The last messages of a conversation that {@link QuestionRewriter} sends to the model with its instruction. Before
  * the last message, at most {@value #MAX_EARLIER_QUESTIONS} earlier questions are sent with their answers, within
- * {@value #MAX_EARLIER_CHARACTERS} characters: each question whole, each answer without the sources the RAG filter puts
- * before it and, when it is long, cut to its start within {@value #MAX_ANSWER_CHARACTERS} characters. The newest
- * answer may use the room the other earlier messages leave. A question with its answers that does not fit is left out
- * with all older ones. Follow-up questions mostly refer to the last messages, and the start of an answer usually holds
- * the direct answer; what is left out is searched again when a question refers to it, which is the safe direction.
+ * {@value #MAX_EARLIER_CHARACTERS} characters: each question whole, as the user typed it, each answer without the
+ * sources the RAG filter puts before it and, when it is long, cut to its start within {@value #MAX_ANSWER_CHARACTERS}
+ * characters. The newest answer may use the room the other earlier messages leave. A question with its answers that
+ * does not fit is left out with all older ones. Follow-up questions mostly refer to the last messages, and the start
+ * of an answer usually holds the direct answer; what is left out is searched again when a question refers to it, which
+ * is the safe direction.
  *
  * @version $Id$
  * @since 1.0.2
@@ -65,9 +66,11 @@ final class LastMessages
 
     /**
      * The sources text of {@link RAGChatRequestFilter} (see {@link RAGChatRequestFilter#SOURCES_PREFIX}) at the start
-     * of an answer, as clients send the answer back. At least one empty line after it is enough, and several blocks
-     * are removed: models imitate the block at the start of their answer, as recorded conversations show. A URL with
-     * whitespace in it, which the text cannot delimit, makes it not match, and the answer is then sent as it is.
+     * of an answer, as a client sends the answer back when it keeps the text the answer gave as
+     * {@link ChatMessage#getSourcesText()}, such as an external client of the chat completion API. At least one empty
+     * line after it is enough, and several blocks are removed: models imitate the block at the start of their answer,
+     * as recorded conversations show. A URL with whitespace in it, which the text cannot delimit, makes it not match,
+     * and the answer is then sent as it is.
      */
     private static final Pattern SOURCES = Pattern.compile(
         "\\A(?:" + Pattern.quote(RAGChatRequestFilter.SOURCES_PREFIX) + "(?:\\S+ \\r?\\n)+\\r?\\n\\s*)+");
@@ -87,7 +90,8 @@ final class LastMessages
      * @param messages the messages of the conversation, the last message at the end
      * @return the last message of the conversation, after the earlier questions with their answers within the limits
      *     of questions and characters, each starting with its question (see the class); without the system messages of
-     *     the client. An answer that is cut or loses its sources is a new message with only the role and the text.
+     *     the client. Answers that are cut or lose their sources, and questions given with the message XWiki sent for
+     *     them ({@link ChatMessage#getSentUserMessage()}), are new messages with only the role and the text.
      */
     static List<ChatMessage> of(List<ChatMessage> messages)
     {
@@ -105,7 +109,7 @@ final class LastMessages
         int question = findQuestion(conversation, end);
         while (question >= 0 && questions < MAX_EARLIER_QUESTIONS) {
             List<ChatMessage> exchange = new ArrayList<>();
-            exchange.add(conversation.get(question));
+            exchange.add(typed(conversation.get(question)));
             conversation.subList(question + 1, end).forEach(answer -> exchange.add(cut(answer, MAX_ANSWER_CHARACTERS)));
             int length = getLength(exchange);
             if (characters + length > MAX_EARLIER_CHARACTERS) {
@@ -123,8 +127,17 @@ final class LastMessages
             selected.add(cut(conversation.get(last - 1),
                 StringUtils.length(newest.getContent()) + MAX_EARLIER_CHARACTERS - characters));
         }
-        selected.add(conversation.get(last));
+        selected.add(typed(conversation.get(last)));
         return List.copyOf(selected);
+    }
+
+    /**
+     * @return the question as the user typed it, without the message XWiki sent for it, which has the documents
+     */
+    private static ChatMessage typed(ChatMessage question)
+    {
+        return question.getSentUserMessage() == null ? question
+            : new ChatMessage(question.getRole(), question.getContent());
     }
 
     /**

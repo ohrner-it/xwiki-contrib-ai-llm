@@ -25,6 +25,7 @@ import java.util.UUID;
 
 import javax.inject.Provider;
 
+import org.apache.commons.lang3.StringUtils;
 import org.apache.commons.lang3.function.FailableConsumer;
 import org.apache.commons.lang3.function.FailableSupplier;
 import org.slf4j.Logger;
@@ -56,6 +57,17 @@ import com.xpn.xwiki.XWikiContext;
  * search questions (see {@link QuestionRewriter}), which are searched instead of the message; when the message needs no
  * search, the request gets no search results. The rewriting is a request of its own, without streaming, before the
  * answer.
+ * <p>
+ * When the search results are kept in the conversation, the answer gives the last user message as XWiki sent it to
+ * the model, with its documents, in the first chunk of a streamed answer ({@link ChatMessage#getSentUserMessage()}).
+ * The chunks
+ * found that the documents of the earlier user messages already contain are then not sent again: a notice with the URL
+ * of their page takes their place, in the documents and in the context of the answer (see
+ * {@link SearchResultsRenderer}).
+ * <p>
+ * The sources of the answer, the URLs of the search results sent to the model, start the content of the answer, and
+ * are the content of the first chunk of a streamed answer; the answer gives them as
+ * {@link ChatMessage#getSourcesText()} as well.
  *
  * @version $Id$
  * @since 0.3
@@ -98,6 +110,8 @@ public class RAGChatRequestFilter extends AbstractChatRequestFilter
      *     {@code null} or 0 or less for no maximum
      * @param rewriting whether the model rewrites the last message into search questions before the search, with
      *     which reasoning effort and instruction
+     * @param keepSearchResults whether the search results are kept in the conversation: the answer gives the last
+     *     user message as sent
      * @param wiki the wiki where the filter is defined
      * @param componentManager the component manager to get components from
      */
@@ -109,6 +123,7 @@ public class RAGChatRequestFilter extends AbstractChatRequestFilter
         String chunkTemplate,
         Integer maxSearchResultsLength,
         QuestionRewriting rewriting,
+        boolean keepSearchResults,
         WikiReference wiki,
         ComponentManager componentManager) throws ComponentLookupException
     {
@@ -120,9 +135,8 @@ public class RAGChatRequestFilter extends AbstractChatRequestFilter
         this.wikiReference = wiki;
         this.collectionManager = componentManager.getInstance(CollectionManager.class);
         this.contextProvider = componentManager.getInstance(XWikiContext.TYPE_PROVIDER);
-        this.contextSearch =
-            new ContextSearch(contextPrompt, chunkTemplate, rewriting.reasoningEffort(), rewriting.instruction())
-                .with(this.maxSearchResultsLength, rewriting.enabled(), null);
+        this.contextSearch = new ContextSearch(contextPrompt, chunkTemplate, rewriting.reasoningEffort(),
+            rewriting.instruction(), keepSearchResults).with(this.maxSearchResultsLength, rewriting.enabled(), null);
     }
 
     /**
@@ -320,7 +334,10 @@ public class RAGChatRequestFilter extends AbstractChatRequestFilter
         String id = UUID.randomUUID().toString();
 
         // The first chunk carries the context and the memory, also when it has no text.
-        ChatMessage chatMessage = new ChatMessage("assistant", sourcesText(request, preparation), preparation.sent());
+        String sourcesText = sourcesText(request, preparation);
+        ChatMessage chatMessage = new ChatMessage("assistant", sourcesText, preparation.sent());
+        chatMessage.setSentUserMessage(preparation.sentUserMessage());
+        chatMessage.setSourcesText(StringUtils.defaultIfEmpty(sourcesText, null));
 
         ChatCompletionChunkChoice choice = new ChatCompletionChunkChoice(0, chatMessage, null);
         ChatCompletionChunk sourcesResponse = new ChatCompletionChunk(id, timestamp, request.model(), List.of(choice));
@@ -349,20 +366,22 @@ public class RAGChatRequestFilter extends AbstractChatRequestFilter
         if (!response.choices().isEmpty()) {
             ChatMessage message = response.choices().get(0).message();
             message.setContext(preparation.sent());
+            message.setSentUserMessage(preparation.sentUserMessage());
             // Add full memory to the message
             message.setMemory(llmCurrentMemoryState);
             String sourcesText = sourcesText(request, preparation);
             if (!sourcesText.isEmpty()) {
                 message.setContent(sourcesText + message.getContent());
+                message.setSourcesText(sourcesText);
             }
         }
         return response;
     }
 
     /**
-     * The text has a format of its own, which {@link LastMessages} reads to remove it from earlier answers: the
-     * {@link #SOURCES_PREFIX}, then for each search result sent to the model its URL, a space and a line break, then
-     * two line breaks.
+     * The text has a format of its own, which {@link LastMessages} reads to remove it from earlier answers that a
+     * client sends back with it: the {@link #SOURCES_PREFIX}, then for each search result sent to the model its URL, a
+     * space and a line break, then two line breaks.
      *
      * @return the text that starts the answer; empty when no search result was sent, or when the client asked the
      *     answer to have a format, which the text would break

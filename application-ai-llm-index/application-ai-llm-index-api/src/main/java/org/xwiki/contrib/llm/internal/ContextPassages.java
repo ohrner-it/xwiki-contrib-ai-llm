@@ -26,6 +26,8 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
+import java.util.function.Predicate;
+import java.util.stream.Collectors;
 
 import org.xwiki.contrib.llm.openai.Context;
 import org.xwiki.contrib.llm.rest.RAGTrace;
@@ -35,7 +37,10 @@ import org.xwiki.contrib.llm.rest.RAGTrace.Separation;
  * Turns the chunks found by a hybrid search whose limits count pages into the passages of the search results: the
  * best chunks of each page, the neighbouring ones joined with {@link ChunkJoiner}.
  * <p>
- * The same content found on several pages is used at most once, as {@link RAGTrace.Page} describes.
+ * The same content found on several pages is used at most once, as {@link RAGTrace.Page} describes. Chunks that the
+ * conversation already contains are left out before the best chunks of a page are chosen: they do not count towards
+ * {@link #MAX_CHUNKS_PER_PAGE}, so the next best chunks of the page take their place. A page with such chunks gets a
+ * notice instead of them, which tells the model where they are.
  *
  * @version $Id$
  * @since 1.0.2
@@ -49,17 +54,33 @@ final class ContextPassages
     static final int MAX_CHUNKS_PER_PAGE = 5;
 
     /**
+     * The text of the notice sent instead of the chunks of a page that the conversation already contains.
+     */
+    static final String IN_CONVERSATION = "Passages of this page found for this question are already in the "
+        + "documents of an earlier message.";
+
+    /**
+     * The order of the chunks of a page. Chunks without position, which no search of this application returns, stay in
+     * the order of their rank.
+     */
+    private static final Comparator<Context> IN_PAGE_ORDER =
+        Comparator.comparing(Context::chunkIndex, Comparator.nullsLast(Comparator.naturalOrder()));
+
+    /**
      * The passages of a page.
      *
      * @param collectionId the collection of the page
      * @param documentId the identifier of the page in the collection
      * @param url the URL of the page
      * @param passages the passages, in the order of the page
-     * @param leftOutChunks the chunks of the page beyond its best ones, best first, except those whose content a page
-     *     before it uses
+     * @param leftOutChunks the chunks of the page beyond its best ones that the conversation does not contain yet,
+     *     best first, except those whose content a page before it uses
+     * @param inConversation the notice sent instead of the chunks of the page that the conversation already contains,
+     *     as {@link RAGTrace.Page#inConversation()} describes, ranked by its best chunk; {@code null} when there are
+     *     none
      */
     record PagePassages(String collectionId, String documentId, String url, List<JoinedPassage> passages,
-        List<Context> leftOutChunks)
+        List<Context> leftOutChunks, JoinedPassage inConversation)
     {
     }
 
@@ -83,11 +104,12 @@ final class ContextPassages
 
     /**
      * @param chunks the chunks found, ordered by page, best first; the same content can be found on several pages
+     * @param inConversation whether the conversation already contains a chunk
      * @return the pages of the chunks, in the order of their first chunk, each with the passages made of its best
-     *     chunks whose content no page before it uses; a page whose chunks are all used by pages before it is left
-     *     out
+     *     chunks that the conversation does not contain yet, and the notice for those it contains, both without the
+     *     chunks whose content a page before it uses; a page whose chunks are all used by pages before it is left out
      */
-    static List<PagePassages> of(List<Context> chunks)
+    static List<PagePassages> of(List<Context> chunks, Predicate<Context> inConversation)
     {
         Map<List<String>, List<Context>> chunksByPage = new LinkedHashMap<>();
         for (Context chunk : chunks) {
@@ -99,14 +121,37 @@ final class ContextPassages
             List<Context> pageChunks =
                 foundChunks.stream().filter(chunk -> !usedContents.contains(chunk.content())).toList();
             if (!pageChunks.isEmpty()) {
-                List<Context> best = pageChunks.subList(0, Math.min(MAX_CHUNKS_PER_PAGE, pageChunks.size()));
+                Map<Boolean, List<Context>> byConversation =
+                    pageChunks.stream().collect(Collectors.partitioningBy(inConversation));
+                List<Context> newChunks = byConversation.get(false);
+                List<Context> best = newChunks.subList(0, Math.min(MAX_CHUNKS_PER_PAGE, newChunks.size()));
                 best.forEach(chunk -> usedContents.add(chunk.content()));
+                byConversation.get(true).forEach(chunk -> usedContents.add(chunk.content()));
                 Context first = pageChunks.get(0);
                 result.add(new PagePassages(first.collectionId(), first.documentId(), first.url(),
-                    join(best, chunks), List.copyOf(pageChunks.subList(best.size(), pageChunks.size()))));
+                    join(best, chunks), List.copyOf(newChunks.subList(best.size(), newChunks.size())),
+                    getNotice(byConversation.get(true), chunks)));
             }
         }
         return result;
+    }
+
+    /**
+     * @param inConversation chunks of one page that the conversation already contains, best first
+     * @param chunks the chunks that give the rank of the notice, best first: those found by the search
+     * @return the notice that the conversation contains the chunks, or {@code null} when there are none
+     */
+    private static JoinedPassage getNotice(List<Context> inConversation, List<Context> chunks)
+    {
+        if (inConversation.isEmpty()) {
+            return null;
+        }
+        Context best = inConversation.get(0);
+        Context notice = new Context(best.collectionId(), best.documentId(), best.language(), best.url(),
+            IN_CONVERSATION, best.similarityScore(), null);
+        List<Context> inPageOrder = new ArrayList<>(inConversation);
+        inPageOrder.sort(IN_PAGE_ORDER);
+        return new JoinedPassage(notice, List.copyOf(inPageOrder), null, chunks.indexOf(best));
     }
 
     /**
@@ -118,8 +163,7 @@ final class ContextPassages
     static List<JoinedPassage> join(List<Context> best, List<Context> chunks)
     {
         List<Context> inPageOrder = new ArrayList<>(best);
-        // Chunks without position, which no search of this application returns, stay in the order of their rank.
-        inPageOrder.sort(Comparator.comparing(Context::chunkIndex, Comparator.nullsLast(Comparator.naturalOrder())));
+        inPageOrder.sort(IN_PAGE_ORDER);
 
         List<JoinedPassage> result = new ArrayList<>();
         List<Context> passageChunks = new ArrayList<>();
