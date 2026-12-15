@@ -105,7 +105,7 @@ final class ContextSearch
     /**
      * A context search without maximum length of the search results and without rewriting of questions.
      *
-     * @param contextPrompt the context prompt, see {@link RAGPromptMessages#RAGPromptMessages(String, boolean)}
+     * @param contextPrompt the context prompt, see {@link RAGPromptMessages#RAGPromptMessages(String)}
      * @param chunkTemplate the template of a search result; blank for the default template
      * @param rewritingReasoningEffort the reasoning effort of the rewriting of questions, or {@code null} for the one
      *     of the model
@@ -116,7 +116,7 @@ final class ContextSearch
     ContextSearch(String contextPrompt, String chunkTemplate, String rewritingReasoningEffort,
         String rewritingInstruction, boolean keepSearchResults)
     {
-        this(new RAGPromptMessages(contextPrompt, keepSearchResults), chunkTemplate, null,
+        this(new RAGPromptMessages(contextPrompt), chunkTemplate, null,
             new QuestionRewriter(rewritingReasoningEffort, rewritingInstruction), false, null, keepSearchResults);
     }
 

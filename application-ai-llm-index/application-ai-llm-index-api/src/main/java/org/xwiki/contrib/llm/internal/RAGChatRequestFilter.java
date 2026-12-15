@@ -111,7 +111,7 @@ public class RAGChatRequestFilter extends AbstractChatRequestFilter
      * @param rewriting whether the model rewrites the last message into search questions before the search, with
      *     which reasoning effort and instruction
      * @param keepSearchResults whether the search results are kept in the conversation: the answer gives the last
-     *     user message as sent, and the instructions say that earlier user messages may have documents as well
+     *     user message as sent
      * @param wiki the wiki where the filter is defined
      * @param componentManager the component manager to get components from
      */

@@ -152,12 +152,6 @@ class RAGChatRequestFilterTest
     private static final ChatMessage INSTRUCTIONS =
         new ChatMessage(SYSTEM, "Answer with:\n" + RAGPromptMessages.REFERENCE);
 
-    /**
-     * The system message of a filter that keeps the search results in the conversation.
-     */
-    private static final ChatMessage KEPT_INSTRUCTIONS =
-        new ChatMessage(SYSTEM, "Answer with:\n" + RAGPromptMessages.REFERENCE_KEPT);
-
     private static final HybridSearchParameters PARAMETERS = new HybridSearchParameters(2, 1, null, 0.3, false);
 
     /**
@@ -777,7 +771,7 @@ class RAGChatRequestFilterTest
 
         List<ChatMessage> firstRequest = model.requests.get(0).messages();
         // The earlier message is passed on as it was sent, with its documents: the conversation only grows at its end.
-        assertEquals(List.of(new ChatMessage(SYSTEM, KEPT_INSTRUCTIONS.getContent() + "\n\nBe brief."),
+        assertEquals(List.of(new ChatMessage(SYSTEM, INSTRUCTIONS.getContent() + "\n\nBe brief."),
             new ChatMessage(USER, DOCUMENT + QUESTION)), firstRequest);
         assertEquals(List.of(firstRequest.get(0), firstRequest.get(1), answer,
             new ChatMessage(USER, NOTHING_FOUND + MAC)), model.requests.get(1).messages());

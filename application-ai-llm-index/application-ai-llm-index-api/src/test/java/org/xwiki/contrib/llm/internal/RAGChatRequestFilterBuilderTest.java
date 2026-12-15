@@ -76,6 +76,11 @@ class RAGChatRequestFilterBuilderTest
 {
     private static final String QUESTION = "How do I install zsh?";
 
+    /**
+     * The question as XWiki sent it to the model, with the documents found for it.
+     */
+    private static final String SENT_QUESTION = "<documents>\nInstall it with apt.\n</documents>\n\n" + QUESTION;
+
     private static final String MODEL = "AI.Models.Assistant";
 
     private static final List<String> COLLECTIONS = List.of("handbook");
@@ -328,7 +333,7 @@ class RAGChatRequestFilterBuilderTest
     {
         when(this.object.getIntValue("keepSearchResults")).thenReturn(1);
 
-        assertEquals(RAGPromptMessages.REFERENCE_KEPT, traceInstructions());
+        assertEquals(SENT_QUESTION, traceEarlierQuestion());
     }
 
     @Test
@@ -337,20 +342,24 @@ class RAGChatRequestFilterBuilderTest
         // The value of an unset boolean property.
         when(this.object.getIntValue("keepSearchResults")).thenReturn(0);
 
-        assertEquals(RAGPromptMessages.REFERENCE, traceInstructions());
+        assertEquals(QUESTION, traceEarlierQuestion());
     }
 
     /**
-     * @return the system message of a trace of the filter built from the object, with the context prompt
-     *     {@code {{search_results}}}: the reference to the documents
+     * @return the earlier question of a conversation as a trace of the filter built from the object sends it to the
+     *     model: as XWiki sent it, with its documents, when the filter keeps the search results, otherwise as typed
      */
-    private String traceInstructions() throws Exception
+    private String traceEarlierQuestion() throws Exception
     {
-        when(this.object.getLargeStringValue("contextPrompt")).thenReturn("{{search_results}}");
         RAGChatRequestFilter filter = (RAGChatRequestFilter) this.builder.build(this.object).get(0);
+        ChatMessage earlier = new ChatMessage("user", QUESTION);
+        earlier.setSentUserMessage(SENT_QUESTION);
+        List<ChatMessage> messages =
+            List.of(earlier, new ChatMessage("assistant", "Use apt."), new ChatMessage("user", "And on a Mac?"));
 
-        return filter.trace(ChatCompletionRequest.builder().model(MODEL)
-            .messages(List.of(new ChatMessage("user", QUESTION))).build()).messages().get(0).getContent();
+        // The first message is the system message of the filter.
+        return filter.trace(ChatCompletionRequest.builder().model(MODEL).messages(messages).build()).messages().get(1)
+            .getContent();
     }
 
     @Test
